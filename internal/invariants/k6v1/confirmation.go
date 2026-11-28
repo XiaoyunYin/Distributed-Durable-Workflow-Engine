@@ -39,6 +39,7 @@ var controlLegacyEnv = map[string]string{
 	"RUNTIME_J9A_STAGE_TIMINGS":     "0",
 	"J4_PROVIDER_RESILIENCE":        "0",
 	"J4_RECORDED_LLM_ACTIVITY":      "0",
+	"RUNTIME_PUBLIC_API_AUTH":       "0",
 	"RUNTIME_TIMEOUT_RETRY_POLICY":  "0",
 	"RUNTIME_KAFKA_GENERATION":      "",
 	"RUNTIME_RELAY_FULL_BATCH_LOOP": "0",

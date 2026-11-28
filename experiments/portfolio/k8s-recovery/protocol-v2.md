@@ -1909,3 +1909,12 @@ legacy Prometheus response bytes. The J9a comparison enables literal `1`
 in both candidate arms. The registered K overlays continue to use their
 existing settings. Review this disclosure before running registered K
 profiles from the changed checkout.
+
+### D037 disclosure - J12 public API authentication
+
+Pending independent review before use by a registered K job. J12 introduces
+`RUNTIME_PUBLIC_API_AUTH` and the J12-only requester migration 000026. K5/K6
+and J5 select the legacy routes and credentials, with the switch absent or a
+witnessed literal `0` and the J12 migration excluded. J12 JWT trust settings
+are outside the K6 control inventory. The registry lists the profile and links
+to the [J12 listener and credential matrix](../public-api-auth/protocol.md).
