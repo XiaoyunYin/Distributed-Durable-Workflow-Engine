@@ -1887,3 +1887,15 @@ and hashes, coordinator observations, and both group descriptions when reached.
 Individual payloads are capped at 16 KiB. The retained-output credential scan
 also checks the decoded member bytes. The diagnostics are outside the checker
 bundle. This CI reliability change preserves registered K values and verdict rules.
+
+### J9a runtime switch disclosure (2026-11-28, pending review)
+
+The [runtime registry](../../../deploy/runtime-switches.json) records
+`RUNTIME_RELAY_FULL_BATCH_LOOP`. K5, K6 and J5 profiles require absent or
+literal `0` under the existing rendered and running environment checks.
+Unset and `0` select one pass per wakeup. Literal `1` enables the
+[J9a relay loop](../relay-throughput/protocol.md) for registered J
+profiles outside the K campaign ledger. The existing K manifests,
+database migrations, routes and scrape contract receive no change in
+this slice. Review this disclosure before running registered K profiles
+from the changed checkout.
