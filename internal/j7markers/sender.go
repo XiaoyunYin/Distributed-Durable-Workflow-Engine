@@ -205,7 +205,7 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 			sent-intentDone, sent-scheduled)
 	default:
 		out.SentNS = sent
-		if err := receive(client, req.WithContext(reqCtx), ledger, f, marker, &out, failure); err != nil {
+		if err := receive(client, req.WithContext(reqCtx), ledger.NowNS, f, marker, &out, failure); err != nil {
 			failure.Class = "ledger"
 			return 0, failure
 		}
@@ -234,7 +234,7 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 	return synced, nil
 }
 
-func receive(client *http.Client, req *http.Request, ledger Journal,
+func receive(client *http.Client, req *http.Request, now restoreledger.Clock,
 	f Fixture, marker Marker, out *restoreledger.Outcome, failure *Failure) error {
 	resp, err := client.Do(req)
 	if err != nil {
@@ -255,7 +255,7 @@ func receive(client *http.Client, req *http.Request, ledger Journal,
 		}
 		return nil
 	}
-	completed, err := ledger.NowNS()
+	completed, err := now()
 	if err != nil {
 		return err
 	}

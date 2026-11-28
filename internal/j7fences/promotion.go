@@ -1,0 +1,144 @@
+package j7fences
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"durable-agent-execution-engine/internal/restoreledger"
+	"durable-agent-execution-engine/internal/state"
+)
+
+// PromotionState is a bounded read of the scoped lease, workflow, node,
+// attempt, history and outbox relations. Worker credentials are fingerprinted.
+type PromotionState struct {
+	Scope          Scope                   `json:"scope"`
+	Database       Database                `json:"database"`
+	StartedNS      int64                   `json:"started_ns"`
+	CompletedNS    int64                   `json:"completed_ns"`
+	DBTime         time.Time               `json:"database_time"`
+	Lease          restoreledger.LeaseRef  `json:"lease"`
+	Expires        time.Time               `json:"expires_at"`
+	Revision       int64                   `json:"revision"`
+	Claim          *restoreledger.ClaimRef `json:"claim,omitempty"`
+	ResultRecorded bool                    `json:"result_recorded"`
+	RowsSHA        string                  `json:"scope_rows_sha256"`
+}
+
+// ObservePromotion reads through the same independent SQL snapshot as J7.
+func (p *Probe) ObservePromotion(ctx context.Context, scope Scope, db Database) (PromotionState, error) {
+	var out PromotionState
+	s, err := p.observe(ctx, scope, db, true, true)
+	if err != nil {
+		return out, err
+	}
+	w, err := s.workflow()
+	if err != nil {
+		return out, err
+	}
+	l, err := s.lease()
+	if err != nil {
+		return out, err
+	}
+	rows, err := json.Marshal(s.Rows)
+	if err != nil {
+		return out, err
+	}
+	out = PromotionState{Scope: scope, Database: db, StartedNS: s.StartedNS, CompletedNS: s.CompletedNS,
+		DBTime: s.DBTime, Lease: l.ref(scope.Partition), Expires: l.Expires, Revision: w.Revision, RowsSHA: restoreledger.SHA256(rows)}
+	attempts, err := s.attempts()
+	if err != nil {
+		return out, err
+	}
+	for _, a := range attempts {
+		if a.Node != scope.Node || a.Iteration != scope.Iteration || !a.Current || a.TokenSHA == "" {
+			continue
+		}
+		if out.Claim != nil {
+			return out, errors.New("multiple current claims in promotion witness")
+		}
+		ref := a.ref()
+		out.Claim = &ref
+		out.ResultRecorded = hasResult(a.Result)
+	}
+	return out, nil
+}
+
+type PromotionMutation struct {
+	Request string         `json:"request_id"`
+	Before  PromotionState `json:"before"`
+	After   PromotionState `json:"after"`
+}
+
+func (p *Probe) promotionOperation(authority string, op restoreledger.Operation, raw []byte) (operation, error) {
+	op.Authority = authority
+	op.RequestSHA256 = restoreledger.SHA256(raw)
+	if _, err := p.journal.RecordSend(op); err != nil {
+		return operation{}, err
+	}
+	at, err := p.journal.NowNS()
+	return operation{journal: p.journal, start: at, id: op.RequestID}, err
+}
+
+// AcquirePromotionLease records a client-observed store result. Keep a
+// separate flush/replay witness to show which commits survive the promotion.
+func (p *Probe) AcquirePromotionLease(ctx context.Context, scope Scope, authority, request, owner string, ttl time.Duration) (state.Lease, error) {
+	var none state.Lease
+	op, err := p.promotionOperation(authority, restoreledger.Operation{RequestID: request, Kind: restoreledger.AcquireLease,
+		Phase: "j10-acquire", WorkflowID: scope.Workflow, Namespace: scope.Namespace}, payload(struct {
+		Partition int16
+		Owner     string
+		TTL       time.Duration
+	}{scope.Partition, owner, ttl}))
+	if err != nil {
+		return none, err
+	}
+	l, ok, err := p.repo.AcquireLease(ctx, scope.Partition, owner, ttl)
+	if err != nil {
+		return none, errors.Join(err, op.outcome(restoreledger.Outcome{Disposition: restoreledger.Ambiguous, Code: "LEASE_ACQUIRE_UNCERTAIN"}, nil))
+	}
+	if !ok {
+		return none, errors.Join(errors.New("promotion lease still held"),
+			op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Rejected, Code: "LEASE_HELD"}, l))
+	}
+	ref := restoreledger.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
+	return l, op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Acknowledged, DurableID: scope.Workflow, Lease: &ref}, l)
+}
+
+// ChallengePromotionOwner deliberately supplies the current workflow revision
+// with the selected reference. A successful stale mutation is retained as an
+// observation so the independent verifier can classify the unsafe outcome.
+func (p *Probe) ChallengePromotionOwner(ctx context.Context, scope Scope, db Database, ref restoreledger.LeaseRef, request string) (PromotionMutation, error) {
+	out := PromotionMutation{Request: request}
+	var err error
+	out.Before, err = p.ObservePromotion(ctx, scope, db)
+	if err != nil {
+		return out, err
+	}
+	input := state.OwnerTransitionInput{Lease: stateRef(ref), WorkflowID: scope.Workflow, ExpectedRevision: out.Before.Revision,
+		NewState: state.StateRunnable, ActorID: "j10-owner-probe", Reason: "J10_OWNER_PROBE"}
+	op, err := p.promotionOperation(p.journal.Header().Target, restoreledger.Operation{RequestID: request,
+		Kind: restoreledger.OwnerWrite, Phase: "j10-owner", WorkflowID: scope.Workflow, Namespace: scope.Namespace, Lease: &ref}, payload(input))
+	if err != nil {
+		return out, err
+	}
+	err = p.repo.ApplyOwnerTransition(ctx, input)
+	switch {
+	case errors.Is(err, state.ErrLeaseNotOwned):
+		err = op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Rejected, Code: "LEASE_NOT_OWNED"},
+			map[string]string{"code": "LEASE_NOT_OWNED"})
+	case err == nil:
+		err = op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Acknowledged, DurableID: scope.Workflow},
+			map[string]int64{"revision": input.ExpectedRevision + 1})
+	default:
+		err = errors.Join(fmt.Errorf("lease probe outcome was not typed: %w", err),
+			op.outcome(restoreledger.Outcome{Disposition: restoreledger.Ambiguous, Code: "OWNER_WRITE_UNPROVED"}, nil))
+	}
+	if err != nil {
+		return out, err
+	}
+	out.After, err = p.ObservePromotion(ctx, scope, db)
+	return out, err
+}
