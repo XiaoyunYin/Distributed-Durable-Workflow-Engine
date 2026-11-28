@@ -6,7 +6,7 @@
       "task": "J12",
       "unset_default": "0",
       "values": {"0": "legacy routes and credentials", "1": "tenant JWT and stored namespace authorisation with separate TokenReview and demand listeners"},
-      "permitted_enabled_profiles": ["J12"],
+      "permitted_enabled_profiles": ["J12", "J8"],
       "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
       "routes_added": [
         "POST /v1/workflows/{workflowID}/cancel-request",
@@ -72,6 +72,7 @@
       "base": "runtime_base",
       "additional": ["migrations/j12/000026_j12_workflow_requesters.up.sql"]
     },
+    "J8": {"base": "J12", "additional": []},
     "J19": {"base": "runtime_base", "additional": []},
     "j4-core": {"base": "runtime_base", "additional": []},
     "j4-b2": {

@@ -77,7 +77,7 @@ const requesterMigration = "migrations/j12/000026_j12_workflow_requesters.up.sql
 func migrationInventory(r registry, base []string) ([]string, error) {
 	row, profile := r.Switches[authSwitch], r.Inventories["J12"]
 	baseProfile := r.Inventories["runtime_base"]
-	if row.Task != "J12" || row.Default != "0" || row.Values["1"] == "" || !slices.Equal(row.Profiles, []string{"J12"}) ||
+	if row.Task != "J12" || row.Default != "0" || row.Values["1"] == "" || !slices.Contains(row.Profiles, "J12") ||
 		profile.Base != "runtime_base" || !slices.Equal(profile.Additional, []string{requesterMigration}) ||
 		!slices.Equal(profile.Additional, row.Migrations) || len(base) != 23 ||
 		string(baseProfile.Source) != `"migrations/*.up.sql"` || baseProfile.Versions != "000001-000023 inclusive" {

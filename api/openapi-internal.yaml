@@ -1,0 +1,1519 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Durable Engine private APIs",
+    "version": "1",
+    "description": "J8 profile route inventory."
+  },
+  "servers": [
+    {
+      "url": "http://operator:8080",
+      "description": "Private operator listener."
+    },
+    {
+      "url": "http://worker-control:8080",
+      "description": "Private worker listener."
+    },
+    {
+      "url": "http://demand:8080",
+      "description": "Private demand listener."
+    }
+  ],
+  "x-operational-endpoints": {
+    "/healthz": "Process liveness",
+    "/readyz": "Dependencies and drain readiness",
+    "/metrics": "Operational Prometheus metrics"
+  },
+  "paths": {
+    "/v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/approval": {
+      "post": {
+        "operationId": "createApproval",
+        "description": "Private operator operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "operator",
+        "servers": [
+          {
+            "url": "http://operator:8080",
+            "description": "Private operator listener."
+          }
+        ],
+        "security": [
+          {
+            "OperatorTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nodeID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iteration",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals/{intentID}/apply": {
+      "post": {
+        "operationId": "applyApproval",
+        "description": "Private operator operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "operator",
+        "servers": [
+          {
+            "url": "http://operator:8080",
+            "description": "Private operator listener."
+          }
+        ],
+        "security": [
+          {
+            "OperatorTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "intentID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cancellations/{requestID}/apply": {
+      "post": {
+        "operationId": "applyCancellation",
+        "description": "Private operator operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "operator",
+        "servers": [
+          {
+            "url": "http://operator:8080",
+            "description": "Private operator listener."
+          }
+        ],
+        "security": [
+          {
+            "OperatorTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "requestID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancellationApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/worker-deliveries": {
+      "post": {
+        "operationId": "workerDelivery",
+        "description": "Private worker-control operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "worker-control",
+        "servers": [
+          {
+            "url": "http://worker-control:8080",
+            "description": "Private worker listener."
+          }
+        ],
+        "security": [
+          {
+            "WorkerTokenReview": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerDelivery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/claim": {
+      "post": {
+        "operationId": "claimAttempt",
+        "description": "Private worker-control operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "worker-control",
+        "servers": [
+          {
+            "url": "http://worker-control:8080",
+            "description": "Private worker listener."
+          }
+        ],
+        "security": [
+          {
+            "WorkerTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nodeID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iteration",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Claim"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/heartbeat": {
+      "post": {
+        "operationId": "heartbeatAttempt",
+        "description": "Private worker-control operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "worker-control",
+        "servers": [
+          {
+            "url": "http://worker-control:8080",
+            "description": "Private worker listener."
+          }
+        ],
+        "security": [
+          {
+            "WorkerTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nodeID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iteration",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Heartbeat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeartbeatReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/result": {
+      "post": {
+        "operationId": "resultAttempt",
+        "description": "Private worker-control operation. Credential uses the listener's configured TokenReview trust and pod-bound identity.",
+        "x-listener": "worker-control",
+        "servers": [
+          {
+            "url": "http://worker-control:8080",
+            "description": "Private worker listener."
+          }
+        ],
+        "security": [
+          {
+            "WorkerTokenReview": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nodeID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iteration",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Result"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/demand": {
+      "get": {
+        "operationId": "getDurableDemand",
+        "description": "Private fresh demand sample. Uses only its dedicated opaque bearer.",
+        "x-listener": "demand",
+        "servers": [
+          {
+            "url": "http://demand:8080",
+            "description": "Private demand listener."
+          }
+        ],
+        "security": [
+          {
+            "DemandBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Demand"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "x-error-codes": [
+              "DEMAND_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headDurableDemand",
+        "description": "Private fresh demand sample. Uses only its dedicated opaque bearer.",
+        "x-listener": "demand",
+        "servers": [
+          {
+            "url": "http://demand:8080",
+            "description": "Private demand listener."
+          }
+        ],
+        "security": [
+          {
+            "DemandBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ]
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "x-error-codes": [
+              "DEMAND_UNAVAILABLE"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "OperatorTokenReview": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Bound service account token"
+      },
+      "WorkerTokenReview": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Bound service account token"
+      },
+      "DemandBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Opaque demand credential"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "current_revision": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "required": [
+          "IntentID",
+          "WorkflowID",
+          "ProposalHash",
+          "Decision",
+          "ApproverID"
+        ],
+        "properties": {
+          "IntentID": {
+            "type": "string"
+          },
+          "WorkflowID": {
+            "type": "string"
+          },
+          "ProposalHash": {
+            "type": "string"
+          },
+          "Decision": {
+            "type": "string"
+          },
+          "ApproverID": {
+            "type": "string"
+          }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "required": [
+          "partition_id",
+          "owner_id",
+          "epoch",
+          "expected_revision",
+          "target",
+          "canonical_arguments",
+          "valid_until"
+        ],
+        "properties": {
+          "partition_id": {
+            "type": "integer"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "canonical_arguments": {},
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "expected_resource_revision": {
+            "type": "string"
+          }
+        }
+      },
+      "ApprovalApply": {
+        "type": "object",
+        "required": [
+          "partition_id",
+          "owner_id",
+          "epoch",
+          "expected_revision",
+          "logical_effect_key"
+        ],
+        "properties": {
+          "partition_id": {
+            "type": "integer"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "logical_effect_key": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "intent_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CancellationApply": {
+        "type": "object",
+        "required": [
+          "partition_id",
+          "owner_id",
+          "epoch"
+        ],
+        "properties": {
+          "partition_id": {
+            "type": "integer"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "actor_id": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkerDelivery": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "topic",
+          "partition",
+          "offset",
+          "event_type",
+          "schema_version",
+          "payload"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "partition": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "payload": {
+            "type": "string",
+            "contentEncoding": "base64"
+          }
+        }
+      },
+      "Claim": {
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "worker_id": {
+            "type": "string"
+          },
+          "expected_attempt": {
+            "type": "integer"
+          },
+          "attempt_lease_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "Heartbeat": {
+        "type": "object",
+        "required": [
+          "attempt_number",
+          "claim_token"
+        ],
+        "properties": {
+          "attempt_number": {
+            "type": "integer"
+          },
+          "claim_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "extension_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "Result": {
+        "type": "object",
+        "required": [
+          "attempt_number",
+          "claim_token",
+          "attempt_state",
+          "payload"
+        ],
+        "properties": {
+          "attempt_number": {
+            "type": "integer"
+          },
+          "claim_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attempt_state": {
+            "type": "string"
+          },
+          "payload": {},
+          "event_type": {
+            "type": "string"
+          },
+          "reconciliation_ref": {
+            "type": "string"
+          }
+        }
+      },
+      "ApprovalGrant": {
+        "type": "object",
+        "required": [
+          "IntentID",
+          "GrantToken",
+          "GrantScopeHash",
+          "ExpiresAt"
+        ],
+        "properties": {
+          "IntentID": {
+            "type": "string"
+          },
+          "GrantToken": {
+            "type": "string"
+          },
+          "GrantScopeHash": {
+            "type": "string"
+          },
+          "ExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Workflow": {
+        "type": "object",
+        "required": [
+          "WorkflowID",
+          "Namespace",
+          "DefinitionID",
+          "Revision",
+          "State"
+        ],
+        "properties": {
+          "WorkflowID": {
+            "type": "string"
+          },
+          "Namespace": {
+            "type": "string"
+          },
+          "DefinitionID": {
+            "type": "string"
+          },
+          "Revision": {
+            "type": "integer"
+          },
+          "State": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryReceipt": {
+        "type": "object",
+        "required": [
+          "disposition",
+          "commit_offset",
+          "next_offset",
+          "task"
+        ],
+        "properties": {
+          "disposition": {
+            "type": "string"
+          },
+          "commit_offset": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "type": "integer"
+          },
+          "task": {
+            "anyOf": [
+              {"type": "object"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "ClaimReceipt": {
+        "type": "object",
+        "required": [
+          "attempt_number",
+          "claim_token",
+          "effect_class",
+          "heartbeat_deadline"
+        ],
+        "properties": {
+          "attempt_number": {
+            "type": "integer"
+          },
+          "claim_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "effect_class": {
+            "type": "string"
+          },
+          "heartbeat_deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HeartbeatReceipt": {
+        "type": "object",
+        "required": [
+          "heartbeat_deadline"
+        ],
+        "properties": {
+          "heartbeat_deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ResultReceipt": {
+        "type": "object",
+        "required": [
+          "Disposition",
+          "WorkflowID",
+          "NodeID",
+          "Iteration",
+          "AttemptNumber",
+          "AttemptState",
+          "Payload"
+        ],
+        "properties": {
+          "Disposition": {
+            "type": "string"
+          },
+          "WorkflowID": {
+            "type": "string"
+          },
+          "NodeID": {
+            "type": "string"
+          },
+          "Iteration": {
+            "type": "integer"
+          },
+          "AttemptNumber": {
+            "type": "integer"
+          },
+          "AttemptState": {
+            "type": "string"
+          },
+          "Payload": {}
+        }
+      },
+      "Demand": {
+        "type": "object",
+        "required": [
+          "namespace",
+          "sampled_at",
+          "active_claims",
+          "claimable_attempts",
+          "demand",
+          "oldest_claimable_age_seconds"
+        ],
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "sampled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "active_claims": {
+            "type": "integer"
+          },
+          "claimable_attempts": {
+            "type": "integer"
+          },
+          "demand": {
+            "type": "integer"
+          },
+          "oldest_claimable_age_seconds": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

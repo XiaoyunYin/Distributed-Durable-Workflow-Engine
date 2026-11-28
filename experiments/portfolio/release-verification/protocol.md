@@ -1,6 +1,8 @@
 # J8 verifiable release registration
 
-Slice 0 incorporates Claude's Round 687 review and is pending re-review.
+Claude accepted slice 0 in Round 689. The implementation uses the
+[J8 release workflow](../../../.github/workflows/j8.yml) and
+[operator instructions](../../../deploy/j8/README.md).
 The registration base is `bd5664f660a4f23a1b239edc4bd484c6ea1c54d8`. J8 uses
 the scoped DUR-054 pull-forward in PLAN §18 and the D037 B4 amendment. D036 preserves the release
 tier, DUR-046, scan disposition and owner authorization gates. D037 and D038
@@ -350,10 +352,11 @@ checksum assets are immutable. [Dependabot options](https://docs.github.com/en/c
 
 ## Publication authorization and permissions
 
-The [workflow draft](release-workflow.draft.yml) stays outside the Actions
-workflow directory, with every job disabled and each step deliberately
-failing. Claude reviews its implementation and the protected workflow and
-environment setup before activation.
+The [release workflow](../../../.github/workflows/j8.yml) runs read-only
+tooling on pull requests. Claude reviews the exact implementation and the
+protected default-branch workflow and environment setup before release
+qualification. Its three publication jobs require successful admission of
+the same owner grant.
 
 Request **one owner grant** covering exactly the three outward publication
 stages in the table below. Claude records that grant in main-checkout
@@ -429,5 +432,4 @@ dispositions, provenance bundles and control verdicts, cold clocks/profile and
 schema observations, OpenAPI/client hashes and replay manifests. Record results
 under `experiments/portfolio/release-verification/<release-tag>/` after review.
 Mark unpublished stages and missing evidence explicitly. Keep fixtures,
-claims and time outside the K ledger. This slice registers the test and its
-gates; the hosted results are pending.
+claims and time outside the K ledger. Hosted results are pending.

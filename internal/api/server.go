@@ -100,8 +100,11 @@ func (s *Server) WithPublicAPIAuth(enabled bool, verifier *TenantJWTVerifier) *S
 	return s
 }
 
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+type routeRegistrar interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
+func (s *Server) registerRoutes(mux routeRegistrar) {
 	legacyCombined := s.routes == RoutesCombined && !s.publicAPIAuth
 	legacyOperator := s.routes == RoutesOperator && !s.publicAPIAuth
 	if s.routes == RoutesPublic || legacyCombined || legacyOperator {
@@ -133,6 +136,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route was not found", nil)
 	})
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
 	var handler http.Handler = mux
 	if s.publicAPIAuth {
 		handler = s.j12CredentialHandler(mux)
