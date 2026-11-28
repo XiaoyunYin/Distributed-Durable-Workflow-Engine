@@ -96,22 +96,37 @@ func Package(repository, role string) string {
 	return "ghcr.io/" + owner + "/distributed-durable-workflow-engine-" + role
 }
 
-func (g Grant) CheckImages(binding Binding, build BuildReceipt, actual map[string]Image) error {
-	if build.Binding != binding || !build.DispositionsPass || len(build.Images) != 2 || len(actual) != 2 {
+func (g Grant) CheckImageReceipt(binding Binding, build BuildReceipt) error {
+	if build.Binding != binding || !build.DispositionsPass || len(build.Images) != 2 {
 		return errors.New("unbound build receipt or no passing scan disposition")
 	}
 	for _, role := range []string{"runtime", "worker"} {
-		got, want := actual[role], build.Images[role]
-		if got.Name != Package(binding.Repository, role) || got.Name != want.Name ||
-			!digest.MatchString(got.Digest) || !digest.MatchString(got.Config) || !sha.MatchString(got.Archive) ||
-			got.Digest != want.Digest || got.Config != want.Config || got.Archive != want.Archive ||
-			!slices.Equal(got.Layers, want.Layers) ||
-			(len(g.Images) > 0 && g.Images[role] != got.Digest) {
-			return fmt.Errorf("actual %s OCI image differs from the grant or sealed build", role)
+		image := build.Images[role]
+		if image.Name != Package(binding.Repository, role) || !digest.MatchString(image.Digest) ||
+			(len(g.Images) > 0 && g.Images[role] != image.Digest) {
+			return fmt.Errorf("sealed %s subject differs from the grant", role)
 		}
 	}
-	if actual["runtime"].Digest == actual["worker"].Digest {
+	if build.Images["runtime"].Digest == build.Images["worker"].Digest {
 		return errors.New("release image digests must differ")
+	}
+	return nil
+}
+
+func (g Grant) CheckImages(binding Binding, build BuildReceipt, actual map[string]Image) error {
+	if err := g.CheckImageReceipt(binding, build); err != nil {
+		return err
+	}
+	if len(actual) != 2 {
+		return errors.New("expected exactly two actual release images")
+	}
+	for _, role := range []string{"runtime", "worker"} {
+		got, want := actual[role], build.Images[role]
+		if got.Name != want.Name || !digest.MatchString(got.Config) || !sha.MatchString(got.Archive) ||
+			got.Digest != want.Digest || got.Config != want.Config || got.Archive != want.Archive ||
+			!slices.Equal(got.Layers, want.Layers) {
+			return fmt.Errorf("actual %s OCI image differs from the grant or sealed build", role)
+		}
 	}
 	return nil
 }

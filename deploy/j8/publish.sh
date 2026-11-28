@@ -86,12 +86,23 @@ case "$stage" in
   registry)
     load_grant
     check_gate
+    receipt_sha=$(sha256sum "$dir/build.json" | cut -d' ' -f1)
     printf '%s' "$GH_TOKEN" | skopeo login --authfile "$work/auth.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
     for role in runtime worker; do
       image=$(jq -er --arg role "$role" '.Images[$role].Name+"@"+.Images[$role].Digest' "$dir/build.json")
       skopeo copy --authfile "$work/auth.json" --preserve-digests "oci-archive:$dir/$role.tar" "docker://$image"
       actual=$(skopeo inspect --raw --authfile "$work/auth.json" "docker://$image" | sha256sum | cut -d' ' -f1)
       test "$image" = "${image%@*}@sha256:$actual"
+    done
+    echo "build_receipt_sha=$receipt_sha" >> "$GITHUB_OUTPUT"
+    ;;
+  provenance)
+    load_grant
+    check_gate "${J8_BUILD_RECEIPT_SHA:?}" > "$work/subjects.json"
+    for role in runtime worker; do
+      name=$(jq -er --arg role "$role" '.[$role].Name' "$work/subjects.json")
+      digest=$(jq -er --arg role "$role" '.[$role].Digest' "$work/subjects.json")
+      printf '%s_name=%s\n%s_digest=%s\n' "$role" "$name" "$role" "$digest" >> "$GITHUB_OUTPUT"
     done
     ;;
   tag)

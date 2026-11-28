@@ -20,8 +20,18 @@ route. Check the dependency upkeep for pinned image references in
 [the tools lock](../k8s/tools.lock.json), Kustomize descriptors and
 [release Compose](compose.yaml) when reviewing Docker updates.
 
-Configure the protected environments in the workflow to admit only the reviewed
-default branch. Claude supplies the admission environment secret
+### Release-time owner checklist
+
+1. Enable GitHub private vulnerability reporting for this repository. `SECURITY.md`
+   directs reporters there.
+2. Create `j8-admission`, `j8-ghcr`, `j8-provenance`, `j8-tag`,
+   `j8-release-draft`, `j8-release-assets` and `j8-release-publish`.
+   Restrict each environment to `main` and leave required reviewers unset.
+   Claude's protected grant check supplies publication approval.
+3. Make both GHCR packages public after their first push so the cold
+   quickstarts can pull the granted digests anonymously.
+
+Claude supplies the admission environment secret
 `J8_REVIEW_RECEIPT` with the candidate and workflow SHAs (`candidate`,
 `workflow`), `tier` (`Full v1`), main REVIEW entry (`review`), `j19_review`,
 `ci_run` and `j12_run`, the `j12_evidence_sha256`, and true values for
@@ -30,18 +40,19 @@ record and looks up the registered hosted CI and J12 qualification runs.
 
 The three cold quickstarts pull public GHCR release digests. They therefore run
 after the grant-backed registry stage and before the tag or release publication.
-Confirm the two GHCR package destinations can be read anonymously. The
-qualification job verifies this with the granted digest references.
 Request one owner grant for the exact repository, candidate SHA, workflow SHA,
 version tag, the two GHCR image digests or `sealed-j8-linux-amd64-oci-v1`
 derivation, and the asset inventory. Claude records that grant in `REVIEW.md`.
-Provide the same `J8_RELEASE_GRANT` secret to `j8-admission`, `j8-ghcr`,
-`j8-tag` and `j8-release-publish`. Use the grant model in
+The grant covers four writes: GHCR push, provenance attestation, annotated tag
+push and release publication with assets. Public-repository attestations go
+to Sigstore's immutable public transparency log. After owner approval, Claude
+can use `gh` to set the same `J8_RELEASE_GRANT` secret in `j8-admission`,
+`j8-ghcr`, `j8-provenance`, `j8-tag` and `j8-release-publish`. Use the grant model in
 [grant.go](../../internal/j8release/grant.go), schema `j8.release-grant.v1`.
 Each `Assets` row has `Name`, `Producer` and an optional known `SHA256`.
 The inventory and producer names are defined by `RequiredAssets`.
 The dispatch input `authorization_record` selects that grant's `ID`.
-Without a matching protected grant the three outward-write jobs are ineligible.
+Without a matching protected grant the four outward-write jobs are ineligible.
 
 Use a reviewed SHA that is the selected protected main tip. This is the
 qualification command once the relevant records are in place.

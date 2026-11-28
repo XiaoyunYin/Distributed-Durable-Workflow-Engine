@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -268,6 +269,12 @@ func checkGate(stage, dir, observed string, g j8release.Grant, b j8release.Bindi
 			}
 		}
 		return g.CheckImages(b, build, actual)
+	case "provenance":
+		images, err := provenanceSubjects(filepath.Join(dir, "build.json"), observed, g, b)
+		if err != nil {
+			return err
+		}
+		return write(images)
 	case "tag":
 		tag, err := j8release.ReadJSON[j8release.TagReceipt](filepath.Join(dir, "tag.json"))
 		if err != nil {
@@ -306,6 +313,24 @@ func checkGate(stage, dir, observed string, g j8release.Grant, b j8release.Bindi
 	default:
 		return errors.New("invalid grant gate stage")
 	}
+}
+
+func provenanceSubjects(path, registrySHA string, grant j8release.Grant, binding j8release.Binding) (map[string]j8release.Image, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != registrySHA {
+		return nil, errors.New("provenance receipt differs from the registry-verified build")
+	}
+	var build j8release.BuildReceipt
+	if err := json.Unmarshal(data, &build); err != nil {
+		return nil, err
+	}
+	if err := grant.CheckImageReceipt(binding, build); err != nil {
+		return nil, err
+	}
+	return build.Images, nil
 }
 
 func measure(script, out string) error {

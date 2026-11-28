@@ -139,6 +139,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      build_receipt_sha: ${{ steps.push.outputs.build_receipt_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -154,6 +156,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
       - name: Verify actual OCI digests against the grant before GHCR push
+        id: push
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
           J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
@@ -164,7 +167,7 @@ jobs:
 
   provenance:
     needs: [admission, build_scan, registry]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: j8-provenance
@@ -173,18 +176,25 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: j8-scan-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-scan
-      - name: Bind provenance to both same-run build subjects
+      - name: Verify both provenance subjects against the protected grant
         id: images
+        env:
+          J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
+          J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
+          J8_BUILD_RECEIPT_SHA: ${{ needs.registry.outputs.build_receipt_sha }}
         run: |
-          for role in runtime worker; do
-            f="$RUNNER_TEMP/j8-scan/$role.image.json"
-            printf '%s_name=%s\n' "$role" "$(jq -er .Name "$f")" >> "$GITHUB_OUTPUT"
-            printf '%s_digest=%s\n' "$role" "$(jq -er .Digest "$f")" >> "$GITHUB_OUTPUT"
-          done
+          CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
+          bash deploy/j8/publish.sh provenance "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-scan"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: runtime
         with:
@@ -242,7 +252,7 @@ jobs:
           mkdir "$RUNNER_TEMP/j8-contract"
           sha256sum internal/j8contract/{client,spec}.go api/{openapi,openapi-internal}.yaml |
             jq -Rn '[inputs|split("  ")|{path:.[1],sha256:.[0]}]' > "$RUNNER_TEMP/j8-contract/contract-inputs.json"
-          go test -p 1 -count=1 -json ./internal/api ./internal/j8release -run '^TestJ8' |
+          go test -p 1 -count=1 -json ./internal/api ./internal/j8release ./cmd/j8-release -run '^TestJ8' |
             tee "$RUNNER_TEMP/j8-contract/contract.jsonl"
           jq -s -e '([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestJ8PostgresHTTPContract/")))]|length)==9 and
             all(.[]; .Action!="fail" and .Action!="skip")' "$RUNNER_TEMP/j8-contract/contract.jsonl" >/dev/null

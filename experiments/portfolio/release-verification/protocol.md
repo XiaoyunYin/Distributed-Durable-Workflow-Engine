@@ -155,9 +155,11 @@ the registered scan decision at its database cut.
 Generate a GitHub SLSA build provenance attestation for each sealed `subject-name`
 and `subject-digest` from the same hosted workflow run that built the image.
 Bind staged archives to that build run, candidate SHA and reviewed workflow
-identity before approval. Write the attestations to GitHub's attestation store.
-The registered workflow uses GitHub's `actions/attest` with a reviewed immutable
-action pin and `push-to-registry: false`. Verify with `gh attestation verify`
+identity before approval. The provenance job checks both subjects against the
+registry-verified build receipt and the owner grant. The pinned
+`actions/attest` writes to GitHub's attestation store and Sigstore's immutable
+public transparency log for this public repository. Keep
+`push-to-registry: false`. Verify with `gh attestation verify`
 against the actual digest-addressed OCI image and same-run bundle, matching the
 expected repository, signer workflow, source SHA and GitHub-hosted builder.
 Both runtime and worker must pass. For the negative, keep the valid runtime
@@ -167,7 +169,9 @@ worker's own bundle to pass before running the substitution. Require a
 subject-digest rejection with a healthy verifier and registry; a missing image,
 bad signer input or tool failure yields no negative-control pass. Record
 command inputs, verified subjects, exit statuses and scrubbed diagnostics.
-[GitHub provenance documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) · [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+Keep the offline check of the locally signed fixture and its substituted-digest
+negative case runnable without the grant.
+[GitHub public attestation documentation](https://docs.github.com/en/actions/concepts/security/artifact-attestations#how-github-generates-artifact-attestations) · [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
 
 ## B4 cold release quickstart
 
@@ -355,10 +359,10 @@ checksum assets are immutable. [Dependabot options](https://docs.github.com/en/c
 The [release workflow](../../../.github/workflows/j8.yml) runs read-only
 tooling on pull requests. Claude reviews the exact implementation and the
 protected default-branch workflow and environment setup before release
-qualification. Its three publication jobs require successful admission of
+qualification. Its four publication jobs require successful admission of
 the same owner grant.
 
-Request **one owner grant** covering exactly the three outward publication
+Request **one owner grant** covering exactly the four outward publication
 stages in the table below. Claude records that grant in main-checkout
 `REVIEW.md` and makes a matching record available to the protected workflow.
 Bind it to the repository, exact candidate SHA and workflow SHA, release
@@ -383,13 +387,24 @@ gates without another owner approval prompt. [GitHub environment protections](ht
 
 | Stage | Handling and permissions |
 | --- | --- |
-| **GHCR image or attestation push** | **Covered by the one owner grant.** Compare the actual OCI manifest digests, destinations and scan dispositions to the grant and its sealed build record before writing. Apply the same check to subject and destination for any GHCR attestation push. Use the protected GHCR job with `contents: read` and `packages: write`. The registered provenance job uses the GitHub attestation store. |
+| **GHCR push** | **Covered by the one owner grant.** Compare the actual OCI manifest digests, destinations and scan dispositions to the grant and its sealed build record before writing. Use the protected GHCR job with `contents: read` and `packages: write`. |
+| **Provenance attestation** | **Covered by the same owner grant.** Match both subject names and digests to the same-run registry-verified build receipt and the grant's exact digests or derivation rule before either attestation. Limit `contents: read`, `id-token: write` and `attestations: write` to this job. `actions/attest` writes to GitHub's store and Sigstore's immutable public transparency log. Keep `push-to-registry: false`. |
 | **Annotated tag push** | **Covered by the same owner grant.** Create the annotated tag locally under Claude review. Before pushing, inspect the actual object, annotated tag name and target. Compare the name and candidate SHA to the grant, join the exact object SHA to the reviewed local creation receipt and verify the remote ref is unused. Push that object with `contents: write` in the protected tag job. Force, replacement and implicit release-tool tag creation are prohibited. |
 | **GitHub release publication with assets** | **Covered by the same owner grant.** Derive the expected draft ID from the reviewed same-run creation receipt for the granted repository and tag. Fetch that exact draft ID from GitHub and verify draft state, tag and peeled commit, reviewed notes, and the attached assets against the grant inventory and sealed checksums. Publish that draft with `contents: write` in the protected publication job. |
 | Workflow dispatch, scrubbed logs and per-run Actions artifacts | Internal CI under Claude review. Default token is `contents: read`. Use the per-run artifact mechanism with short retention for sealed candidate transport and scrubbed evidence. Exclude credentials and private keys. |
-| GitHub attestation-store provenance | Internal under Claude review. Verify same-run digest binding. Limit `contents: read`, `id-token: write` and `attestations: write` to the provenance job. Keep `push-to-registry: false`. |
 | Draft creation and asset staging on an unpublished GitHub release | Internal under Claude review. Use the existing verified tag, seal the returned draft ID with the run and tag, and stage reviewed assets on that unpublished draft. Scope `contents: write` to the separate draft and asset jobs. Verify that the draft is still unpublished and the upload matches the reviewed inventory. |
 | Public claim-map update | Ordinary reviewed commit to the tracked claim map using the reviewed, run-bound results for C1–C7. |
+
+### Release-time owner checklist
+
+1. Enable GitHub private vulnerability reporting for the reporting route in
+   `SECURITY.md`.
+2. Create `j8-admission`, `j8-ghcr`, `j8-provenance`, `j8-tag`,
+   `j8-release-draft`, `j8-release-assets` and `j8-release-publish`.
+   Restrict all seven to `main` and leave required reviewers unset. Claude's
+   protected grant check supplies publication approval.
+3. Make both GHCR packages public after their first push. The cold quickstarts
+   and public verification use anonymous digest pulls.
 
 Avoid shared workflow PATs, standing write grants, global write permissions
 and persisted checkout credentials. If a later gate stops, preserve the
