@@ -36,6 +36,7 @@ type ControlPod struct {
 // Nonempty values allow a witnessed literal legacy setting. An empty
 // value requires absence from the registered PodSpec.
 var controlLegacyEnv = map[string]string{
+	"RUNTIME_J9A_STAGE_TIMINGS":     "0",
 	"J4_PROVIDER_RESILIENCE":        "0",
 	"J4_RECORDED_LLM_ACTIVITY":      "0",
 	"RUNTIME_TIMEOUT_RETRY_POLICY":  "0",
