@@ -1,10 +1,13 @@
 import base64
 import io
 import json
+import os
 import shutil
+import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 
 import pytest
@@ -805,3 +808,30 @@ def test_measure_budget_forecast_fits_with_existing_early_barrier(campaign, ceil
     )
     assert cutoff - ready == barrier
     assert cutoff + limits["episode"] + limits["closeout"] == ceiling <= limits["cap"]
+
+
+def test_measure_replay_anchor_retains_clock_without_a_verdict(tmp_path):
+    if sys.platform == "win32":
+        git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
+        git_bash = git_exec.parents[2] / "usr" / "bin" / "bash.exe"
+        bash = str(git_bash) if git_bash.is_file() else None
+    else:
+        bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("requires Bash or Git for Windows Bash")
+    workflow = Path(__file__).resolve().parents[3] / ".github/workflows/j2-load-envelope.yml"
+    job = workflow.read_text(encoding="utf-8").split("\n  measure-replay:\n", 1)[1]
+    anchor = job.split("      - name: Anchor the reporter and its final upload reserve", 1)[1]
+    script = dedent(anchor.split("        run: |\n", 1)[1].split("      - uses:", 1)[0])
+    github_env = tmp_path / "github-env"
+    subprocess.run(
+        [bash, "-eu", "-c", script],
+        check=True,
+        timeout=15,
+        env={**os.environ, "RUNNER_TEMP": tmp_path.as_posix(), "GITHUB_ENV": github_env.as_posix()},
+    )
+    env_key, value = github_env.read_text(encoding="utf-8").strip().split("=", 1)
+    assert env_key == "J2_REPLAY_START" and int(value) > 0
+    evidence = tmp_path / "j2-measure-replay"
+    assert sorted(path.name for path in evidence.iterdir()) == ["reporter-anchor.json"]
+    assert read(evidence / "reporter-anchor.json") == {"started_at_unix_seconds": int(value)}

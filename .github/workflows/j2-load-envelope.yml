@@ -1085,10 +1085,11 @@ jobs:
         timeout-minutes: 1
         shell: bash
         run: |
-          printf 'J2_REPLAY_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
+          started_at="$(date +%s)"
+          printf 'J2_REPLAY_START=%s\n' "$started_at" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/j2-measure-replay"
-          printf '{"status":"partial","reason":"reporter bootstrap has not finished"}\n' \
-            > "$RUNNER_TEMP/j2-measure-replay/reporter-start.json"
+          printf '{"started_at_unix_seconds":%s}\n' "$started_at" \
+            > "$RUNNER_TEMP/j2-measure-replay/reporter-anchor.json"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         timeout-minutes: 2
         with:
