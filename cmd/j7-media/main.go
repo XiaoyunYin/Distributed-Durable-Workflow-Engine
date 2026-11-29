@@ -80,6 +80,8 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	case "fixture-idle":
 		<-ctx.Done()
 		return nil
+	case "stage-command":
+		return runStageCommand(ctx, args[1:], out, diagnostics)
 	case "hosted-controller":
 		return runHostedController(ctx, args, out)
 	case "hosted-gate":
@@ -112,6 +114,12 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+		if len(os.Args) > 1 && os.Args[1] == "stage-command" {
+			var status stageExit
+			if errors.As(err, &status) {
+				os.Exit(int(status))
+			}
+		}
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

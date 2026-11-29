@@ -163,5 +163,15 @@ func invokeControllerStage(ctx context.Context, files stageFiles, name string, o
 	if err != nil {
 		return err
 	}
-	return run(ctx, stage.Args, out, diagnostics)
+	if ctx.Value(stageContextKey{}) == nil {
+		return run(ctx, stage.Args, out, diagnostics)
+	}
+	failure := &observedToolFailure{argv: append([]string{"j7-media"}, stage.Args...)}
+	failure.err = run(ctx, stage.Args, io.MultiWriter(out, &failure.stdout), io.MultiWriter(diagnostics, &failure.stderr))
+	var inner *observedToolFailure
+	if failure.err == nil || errors.As(failure.err, &inner) {
+		return failure.err
+	}
+	_, _ = io.WriteString(&failure.stderr, failure.err.Error())
+	return failure
 }

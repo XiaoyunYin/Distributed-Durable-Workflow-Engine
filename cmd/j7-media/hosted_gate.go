@@ -33,7 +33,7 @@ type hostedCandidate struct {
 var hostedCandidateFiles = []string{
 	"deploy/j7/controller", "deploy/j7/source-overlay.json", "deploy/j7/target-overlay.json",
 	"deploy/j7/workload.json", "deploy/j7/kind.json", "deploy/runtime-switches.json",
-	"deploy/k8s/tools.lock.json", "experiments/portfolio/postgres-restore/protocol.md",
+	"deploy/k8s/tools.lock.json", "experiments/portfolio/postgres-restore/protocol.md", "scripts/j7_hosted.sh",
 }
 
 func selectRelay(registry map[string]registeredSwitch) (string, registeredSwitch, error) {

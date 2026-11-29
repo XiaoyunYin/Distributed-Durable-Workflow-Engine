@@ -91,7 +91,7 @@ func (h fixtureHost) runDrill(ctx context.Context, drill, evidence, tool, revisi
 			_ = d.ledger.Close()
 		}
 	}()
-	if err := driveDrill(stageCtx, d.step); err != nil {
+	if err := driveObservedDrill(stageCtx, d.p.evidence, d.id, d.step); err != nil {
 		d.sampler.stop()
 		var retainErr error
 		if _, statErr := os.Stat(d.p.raw("resource-samples.json")); errors.Is(statErr, os.ErrNotExist) {

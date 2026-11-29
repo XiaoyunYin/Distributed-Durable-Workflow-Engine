@@ -274,13 +274,26 @@ func (h fixtureHost) portForward(ctx context.Context, ns, pod string, local, rem
 	run, stop := context.WithCancel(ctx)
 	args := []string{"--kubeconfig", h.kubeconfig, "--context", "kind-" + h.cluster, "-n", ns,
 		"port-forward", "--address=127.0.0.1", "pod/" + pod, fmt.Sprintf("%d:%d", local, remote)}
-	cmd := exec.CommandContext(run, filepath.Join(h.private, "bin", "kubectl"), args...)
+	program := filepath.Join(h.private, "bin", "kubectl")
+	cmd := exec.CommandContext(run, program, args...)
+	observed := &observedToolFailure{argv: append([]string{program}, args...)}
+	cmd.Stdout, cmd.Stderr = &observed.stdout, &observed.stderr
 	ch := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
 		stop()
-		return nil, err
+		observed.err = err
+		return nil, observed
 	}
-	go func() { ch <- cmd.Wait(); close(ch) }()
+	go func() {
+		defer close(ch)
+		observed.err = cmd.Wait()
+		if observed.err != nil {
+			ch <- observed
+			return
+		}
+		ch <- nil
+	}()
+
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(local))
 	p := &heldProcess{stop, ch}
 	wait, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -294,10 +307,10 @@ func (h fixtureHost) portForward(ctx context.Context, ns, pod string, local, rem
 		select {
 		case err := <-ch:
 			stop()
-			return nil, fmt.Errorf("fixture port-forward exited before binding: %v", err)
+			return nil, errors.Join(errors.New("fixture port-forward exited before binding"), err)
 		case <-wait.Done():
-			p.stop()
-			return nil, errors.New("fixture port-forward did not bind")
+			stop()
+			return nil, errors.Join(errors.New("fixture port-forward did not bind"), <-ch)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

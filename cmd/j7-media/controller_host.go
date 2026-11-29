@@ -89,30 +89,49 @@ func runHostedController(ctx context.Context, args []string, out io.Writer) erro
 	if err != nil {
 		return err
 	}
-	switch cmd {
-	case "cleanup":
-		return host.teardown(ctx, "")
-	case "between":
+	if cmd == "drill" {
+		if !validControllerDrill(action[1]) || action[3] != filepath.Join(private, action[1]) {
+			return errors.New("drill evidence directory is not owned")
+		}
+		return observeStage(ctx, action[3], "drill-setup", append([]string{"j7-media"}, args...), func(ctx context.Context) error {
+			_, seal, err := checkCandidate(root)
+			if err != nil {
+				return err
+			}
+			return host.runDrill(ctx, action[1], action[3], action[4], env.revision, seal)
+		})
+	}
+	stage := cmd
+	if cmd == "between" {
 		if !validControllerDrill(action[1]) || action[3] != filepath.Join(private, action[1]) {
 			return errors.New("between requires the exact finished drill directory")
 		}
-		return errors.Join(host.teardownNamespace(ctx, action[1]), host.teardown(ctx, action[1]))
+		stage += "-" + action[1]
 	}
-	_, seal, err := checkCandidate(root)
-	if err != nil {
+	dir := filepath.Join(private, "stage-diagnostics", stage)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	if cmd == "bootstrap" {
+	return observeStage(ctx, dir, stage, append([]string{"j7-media"}, args...), func(ctx context.Context) error {
+		switch cmd {
+		case "cleanup":
+			return host.teardown(ctx, "")
+		case "between":
+			return errors.Join(host.teardownNamespace(ctx, action[1]), host.teardown(ctx, action[1]))
+		}
+		_, seal, err := checkCandidate(root)
+		if err != nil {
+			return err
+		}
+		if cmd == "pre-arm" {
+			return ctx.Err()
+		}
 		clock, boot, err := restoreledger.HostClock()
 		if err != nil {
 			return err
 		}
 		return host.bootstrap(ctx, clock, boot, seal, env.revision)
-	}
-	if cmd == "pre-arm" {
-		return ctx.Err()
-	}
-	return host.runDrill(ctx, action[1], action[3], action[4], env.revision, seal)
+	})
 }
 
 func validControllerDrill(id string) bool {
@@ -296,7 +315,7 @@ func (h fixtureHost) bootstrap(ctx context.Context, clock restoreledger.Clock, b
 		r, err := h.docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
 		id, ok := strings.CutPrefix(strings.TrimSpace(string(r)), "sha256:")
 		if err != nil || !ok || !restoreledger.IsSHA256(id) {
-			return errors.New("pinned dependency image identity could not be resolved")
+			return errors.Join(errors.New("pinned dependency image identity could not be resolved"), err)
 		}
 		w.Images[image] = strings.TrimSpace(string(r))
 	}

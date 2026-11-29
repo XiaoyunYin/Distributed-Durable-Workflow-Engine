@@ -51,6 +51,18 @@ func driveDrill(ctx context.Context, step func(context.Context, drillStep) error
 	return nil
 }
 
+func driveObservedDrill(ctx context.Context, dir, id string, step func(context.Context, drillStep) error) error {
+	return driveDrill(ctx, func(ctx context.Context, phase drillStep) error {
+		args := []string{"j7-media", "hosted-controller", "drill", id, string(phase)}
+		return observeStage(ctx, dir, string(phase), args, func(ctx context.Context) error {
+			if err := step(ctx, phase); err != nil {
+				return errors.Join(err, context.Cause(ctx))
+			}
+			return nil
+		})
+	})
+}
+
 type drillPaths struct {
 	evidence, secret, restore, orphan, bin string
 }

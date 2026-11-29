@@ -101,11 +101,11 @@ func (h fixtureHost) createOwnedContainer(ctx context.Context, drill string, d c
 	raw, err = h.docker(ctx, args...)
 	id := strings.TrimSpace(string(raw))
 	if err != nil || !dockerID.MatchString(id) {
-		return "", errors.New("failed to create owned dependency container")
+		return "", errors.Join(errors.New("failed to create owned dependency container"), err)
 	}
 	raw, err = h.docker(ctx, "container", "start", id)
 	if err != nil || strings.TrimSpace(string(raw)) != id {
-		return "", errors.New("failed to start owned dependency container")
+		return "", errors.Join(errors.New("failed to start owned dependency container"), err)
 	}
 	return id, nil
 }
@@ -193,12 +193,12 @@ func (d *drillDatabases) start(ctx context.Context, h fixtureHost, drill string,
 	}
 	source, err := waitPG(ctx, d.sourceAdmin.local(d.source, engineDatabase, d.ca, false))
 	if err != nil {
-		return err
+		return fmt.Errorf("source database readiness: %w", err)
 	}
 	defer source.Close(ctx)
 	sink, err := waitPG(ctx, d.sinkAdmin.local(d.sink, sinkDatabase, d.ca, false))
 	if err != nil {
-		return err
+		return fmt.Errorf("sink database readiness: %w", err)
 	}
 	defer sink.Close(ctx)
 	if err := d.migrateAndSeed(ctx, h, source, sink, w, clock); err != nil {
@@ -222,14 +222,18 @@ func (d *drillDatabases) start(ctx context.Context, h fixtureHost, drill string,
 func waitPG(ctx context.Context, dsn string) (*pgx.Conn, error) {
 	bound, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
+	var last error
 	for {
 		conn, err := pgx.Connect(bound, dsn)
+		if bound.Err() == nil || last == nil {
+			last = err
+		}
 		if err == nil {
 			return conn, nil
 		}
 		select {
 		case <-bound.Done():
-			return nil, errors.New("PostgreSQL did not accept the sealed TLS login")
+			return nil, fmt.Errorf("PostgreSQL did not accept the sealed TLS login: %w", last)
 		case <-time.After(150 * time.Millisecond):
 		}
 	}

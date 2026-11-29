@@ -1,7 +1,8 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -16,20 +17,22 @@ import (
 
 type controllerCA struct {
 	cert *x509.Certificate
-	key  ed25519.PrivateKey
+	key  *ecdsa.PrivateKey
 	pem  []byte
 }
 
+// PostgreSQL 18 and pgx need a certificate signature with a defined
+// tls-server-end-point digest for SCRAM channel binding.
 func newControllerCA(now time.Time) (controllerCA, error) {
 	var ca controllerCA
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return ca, err
 	}
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "J7 drill CA"},
 		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(60 * time.Minute), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
-	raw, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	raw, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
 	if err != nil {
 		return ca, err
 	}
@@ -40,7 +43,7 @@ func newControllerCA(now time.Time) (controllerCA, error) {
 
 func (ca controllerCA) certificate(name, peer string) (k6ingress.TLSFiles, error) {
 	out := k6ingress.TLSFiles{CA: ca.pem}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return out, err
 	}
@@ -59,7 +62,7 @@ func (ca controllerCA) certificate(name, peer string) (k6ingress.TLSFiles, error
 		}
 		cert.URIs = []*url.URL{u}
 	}
-	raw, err := x509.CreateCertificate(rand.Reader, cert, ca.cert, pub, ca.key)
+	raw, err := x509.CreateCertificate(rand.Reader, cert, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		return out, err
 	}

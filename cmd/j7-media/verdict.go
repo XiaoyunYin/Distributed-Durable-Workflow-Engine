@@ -433,6 +433,16 @@ func runDrillVerdictWithClock(args []string, out, diagnostics io.Writer, hostClo
 }
 
 func evaluateDrill(b evidenceBundle, boot string, now restoreledger.Clock, v *drillVerdict) error {
+	if slices.Contains(b.index.Withheld, stageFailureFile) {
+		return errors.New("controller stage failure receipt was withheld")
+	}
+	if _, present := b.files[stageFailureFile]; present {
+		var failure stageFailure
+		if b.decode(stageFailureFile, &failure) != nil || validateStageFailure(failure) != nil {
+			return errors.New("invalid controller stage failure receipt")
+		}
+		return fmt.Errorf("controller stopped in %s", failure.Stage)
+	}
 	for _, name := range b.index.Missing {
 		switch name {
 		case "verdict.json", "qualification-controls.json", "cleanup.json":
