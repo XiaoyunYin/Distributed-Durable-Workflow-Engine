@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from deploy.j4 import campaign, diagnostics
-from deploy.j4.diagnostics import REDACTED, CommandFailure, redact_argv
+from deploy.j4.diagnostics import REDACTED, CommandFailure, StartupContainerExited, redact_argv
 from deploy.j4.evidence import SECOND, registered_plan, seal, verify_index
 from deploy.j4.host import Host, Topology, archive_config_id, seal_images
 from deploy.j4.overlay import Overlay
@@ -273,6 +273,130 @@ def test_streaming_kubectl_failure_retains_stderr(monkeypatch, tmp_path, host):
     assert report["argv"] == [*ARGV[:-2], REDACTED, REDACTED]
     assert report["stderr_tail"] == "container is waiting\n"
     assert report["exit_code"] == 1
+
+
+@pytest.mark.parametrize(
+    ("role", "stage", "status"),
+    (
+        (
+            "stub",
+            "bootstrap.journal-stub-health",
+            {"restartCount": 0, "state": {"waiting": {"reason": "CrashLoopBackOff"}}},
+        ),
+        (
+            "runtime",
+            "overlay.runtime-health",
+            {"restartCount": 1, "state": {"terminated": {"exitCode": 1}}},
+        ),
+        (
+            "worker",
+            "overlay.worker-health",
+            {
+                "restartCount": 1,
+                "state": {"running": {}},
+                "lastState": {"terminated": {"exitCode": 1}},
+            },
+        ),
+    ),
+)
+def test_health_wait_retains_early_exit_and_pod_logs(
+    monkeypatch, tmp_path, host, role, stage, status
+):
+    out = tmp_path / "evidence"
+    journal = role == "stub"
+    namespace = "j4-journal" if journal else NS
+    overlay = Overlay(
+        namespace,
+        namespace,
+        "C0",
+        "j4-health",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    host.started = True
+    pod = {
+        "kind": "Pod",
+        "metadata": {"name": role},
+        "spec": {"containers": [{"name": role}]},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "True" if role == "worker" else "False"}],
+            "containerStatuses": [{"name": role, **status}],
+        },
+    }
+    status_reads = 0
+
+    def run(args, **kwargs):
+        nonlocal status_reads
+        stdout = ""
+        if args[0] == "sudo" or args[1] == "apply" or args[3:4] == ["wait"]:
+            pass
+        elif args[:2] == ["docker", "ps"]:
+            assert (out / "stage-failure.json").is_file()
+            stdout = "kind-first\n"
+        elif args[:2] == ["docker", "exec"]:
+            assert args[3:] == ["crictl", "images", "--digests"]
+        elif args[1:3] in (["delete", "ns"], ["get", "ns"]):
+            assert (out / "cluster-state.json").is_file()
+        elif args[3:5] == ["get", "service"]:
+            stdout = '{"spec": {"clusterIP": "10.96.0.3"}}'
+        elif args[3:5] == ["get", "pod"]:
+            assert args[2] == namespace and args[5] == role and kwargs["timeout"] <= 2
+            status_reads += 1
+            stdout = json.dumps(pod)
+        elif args[3:5] == ["get", "pods,events"]:
+            stdout = json.dumps({"items": [pod] if args[2] == namespace else []})
+        elif args[3:5] == ["logs", role]:
+            stdout = "startup failure\n" if "--previous" in args else "current log\n"
+        else:
+            pytest.fail(f"unexpected command {args}")
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(Topology, "health", lambda *_: None)
+    monkeypatch.setattr(Topology, "forward", lambda *_: 8080)
+    reason = f"J4_{role.upper()}_EXITED"
+    out.mkdir()
+    if journal:
+        with pytest.raises(StartupContainerExited, match=reason):
+            campaign.verify_stub_reopen(host, overlay, out / "journal-reopen")
+    else:
+        with pytest.raises(StartupContainerExited, match=reason), ExitStack() as stack:
+            topology = Topology(host, overlay, out, stack)
+            host.mark(stage, namespace)
+            with host.failure_guard(out):
+                topology.http_ready(role)
+    seal(out)
+    verify_index(out)
+    assert status_reads == 1
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stage"] == stage and report["reason"] == reason
+    assert report["timeout"] is False
+    logs = json.loads((out / "cluster-state.json").read_bytes())["container_logs"]
+    assert [(log["pod"], log["previous"], log["stdout_tail"]) for log in logs] == [
+        (role, False, "current log\n"),
+        (role, True, "startup failure\n"),
+    ]
+
+
+def test_health_wait_allows_initial_termination_before_restart_is_observed(monkeypatch, host):
+    topology = Topology.__new__(Topology)
+    topology.host = host
+    health = iter([None, {"status": "ok"}])
+    monkeypatch.setattr(topology, "health", lambda _: next(health))
+
+    def pod(*args, **_):
+        assert args == ("pod", "stub")
+        return {
+            "status": {
+                "containerStatuses": [
+                    {"name": "stub", "restartCount": 0, "state": {"terminated": {"exitCode": 1}}},
+                ],
+            },
+        }
+
+    monkeypatch.setattr(topology, "object", pod)
+    assert topology.http_ready("stub") == {"status": "ok"}
 
 
 @pytest.mark.parametrize("nodes", ([], ["kind-first", "kind-second"]))

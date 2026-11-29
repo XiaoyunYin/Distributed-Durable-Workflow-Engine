@@ -17,7 +17,12 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from deploy.j4.diagnostics import CommandFailure, capture_state, write_failure
+from deploy.j4.diagnostics import (
+    CommandFailure,
+    StartupContainerExited,
+    capture_state,
+    write_failure,
+)
 from deploy.j4.evidence import digest, read_jsonl, write_json
 from deploy.j4.overlay import ROOT, Overlay, kind_config
 from deploy.j4.qualification import (
@@ -146,7 +151,14 @@ class Host:
             )
 
         try:
-            capture_state(output, self.name, self.namespace, diagnostic, scan)
+            capture_state(
+                output,
+                self.name,
+                self.namespace,
+                diagnostic,
+                scan,
+                failed_pod=error.pod if isinstance(error, StartupContainerExited) else None,
+            )
         except Exception as exc:
             write_json(output / "cluster-state.json", {"error_type": type(exc).__name__})
 
@@ -507,8 +519,8 @@ class Topology:
         write_json(self.out / "overlay.json", self.manifests)
         self.host.apply(manifests)
 
-    def object(self, kind, name):
-        return json.loads(self.kube("get", kind, name, "-o", "json"))
+    def object(self, kind, name, **options):
+        return json.loads(self.kube("get", kind, name, "-o", "json", **options))
 
     def ip(self, role):
         return self.object("pod", role)["status"]["podIP"]
@@ -567,11 +579,38 @@ class Topology:
             return None
 
     def http_ready(self, role):
-        return wait_for(
-            lambda: self.health(role),
-            min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000),
-            f"J4 {role} health",
-        )
+        deadline = min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000)
+        next_status_poll = 0
+
+        def probe():
+            nonlocal next_status_poll
+            if report := self.health(role):
+                return report
+            now = time.monotonic_ns()
+            if not next_status_poll <= now < deadline:
+                return None
+            next_status_poll = now + 1_000_000_000
+            try:
+                status = self.object(
+                    "pod",
+                    role,
+                    timeout=min(2, (deadline - now) / 1e9),
+                ).get("status", {})
+            except CommandFailure:
+                # A status read is advisory while the application health check is pending.
+                return None
+            for container in status.get("containerStatuses", []):
+                if container.get("name") != role:
+                    continue
+                state = container.get("state", {})
+                if state.get("waiting", {}).get("reason") == "CrashLoopBackOff" or (
+                    container.get("restartCount", 0) >= 1
+                    and ("terminated" in state or "terminated" in container.get("lastState", {}))
+                ):
+                    raise StartupContainerExited(role)
+            return None
+
+        return wait_for(probe, deadline, f"J4 {role} health")
 
     def setup_infra(self):
         self.host.mark("overlay.namespace", self.overlay.namespace)

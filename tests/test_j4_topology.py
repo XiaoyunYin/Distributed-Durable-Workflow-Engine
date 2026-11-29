@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from workers import recorded_probe
@@ -300,3 +301,61 @@ def test_credential_inventory_rejects_unexpected_names_without_values(
     with pytest.raises(RuntimeError, match=key) as failure:
         recorded_probe.inventory("caller")
     assert "must-not-appear" not in str(failure.value)
+
+
+@pytest.mark.parametrize("role", ("stub", "worker", "caller"))
+@pytest.mark.parametrize("case", ("read-only", "rw-name", "rw-uuid", "stacked-rw", "extra"))
+def test_kind_dmi_mounts_require_read_only_mount_options(
+    role: str,
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dmi = "/sys/devices/virtual/dmi/id"
+    name, uuid = (f"{dmi}/{item}" for item in ("product_name", "product_uuid"))
+    unknown = f"{dmi}/product_serial"
+    rows = [
+        "290 289 0:84 / / rw,relatime - overlay overlay rw,lowerdir=/layers/base",
+        "291 290 0:91 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro",
+        f"292 291 0:84 /product_name {name} ro,relatime - overlay overlay rw",
+        f"293 291 0:84 /product_uuid {uuid} ro,relatime - overlay overlay rw",
+    ]
+    rejected = None
+    if case == "rw-name":
+        rows[2] = f"292 291 0:84 /product_name {name} rw,relatime - overlay overlay ro"
+        rejected = name
+    elif case == "rw-uuid":
+        rows[3] = f"293 291 0:84 /product_uuid {uuid} rw,relatime - overlay overlay ro"
+        rejected = uuid
+    elif case == "stacked-rw":
+        rows.insert(2, f"294 291 0:84 /product_name {name} rw,relatime - overlay overlay rw")
+        rejected = name
+    elif case == "extra":
+        rows.append(f"294 291 0:84 /product_serial {unknown} ro,relatime - overlay overlay rw")
+        rejected = unknown
+
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def proc_file(path: str) -> Path:
+        assert path == "/proc/self/mountinfo"
+        return mountinfo
+
+    monkeypatch.setattr(recorded_probe, "Path", proc_file)
+    monkeypatch.setattr(recorded_probe, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        recorded_probe,
+        "os",
+        SimpleNamespace(
+            environ={"PYTHONPATH": "/app/python"},
+            getuid=lambda: 65533 if role == "caller" else 65532,
+            access=lambda *_: False,
+            R_OK=4,
+        ),
+    )
+    if rejected:
+        with pytest.raises(RuntimeError, match=f"unexpected J4 {role} mount paths") as failure:
+            recorded_probe.inventory(role)
+        assert rejected in str(failure.value)
+    else:
+        assert recorded_probe.inventory(role)["mounts"] == ["/", "/sys", name, uuid]
