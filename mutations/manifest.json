@@ -21554,8 +21554,8 @@
       "id": "k6c-r371-auth-peer",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "log_session != session or log_peer != peer",
-      "new": "log_session != session",
+      "old": "            if line[\"peer\"] != peer:\n                continue\n",
+      "new": "",
       "command": [
         "python",
         "-m",
@@ -21571,8 +21571,8 @@
       "id": "k6c-r371-auth-session",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "log_session != session or log_peer != peer",
-      "new": "log_peer != peer",
+      "old": "                outcome = self.logged_startup(\n                    server, backend, logs_by_session.get(backend[\"startup_log\"][\"session\"], [])\n                )",
+      "new": "                outcome = self.logged_startup(\n                    server, backend, [line for lines in logs_by_session.values() for line in lines]\n                )",
       "command": [
         "python",
         "-m",
@@ -21622,8 +21622,8 @@
       "id": "k6c-r371-auth-probe-host",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "            or addr != self.smoke.trace_host\n",
-      "new": "",
+      "old": "            probe is None\n            or not addr\n            or addr != self.smoke.trace_host\n",
+      "new": "            probe is None\n            or not addr\n",
       "command": [
         "python",
         "-m",
@@ -21683,6 +21683,278 @@
         "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-wrong_server]"
       ],
       "expected": "accepted invalid denial-probe startup evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-host",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            not addr\n            or addr != self.smoke.trace_host\n",
+      "new": "            False\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[wrong_host]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-port",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not 0 < (port or 0) <= 65535\n            or backend[\"state\"] != \"starting\"\n",
+      "new": "            or backend[\"state\"] != \"starting\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[invalid_port]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-state",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or backend[\"state\"] != \"starting\"\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[not_starting]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-null-role",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not is_starting(backend[\"usename\"], backend[\"application_name\"])\n",
+      "new": "            or backend[\"application_name\"] != \"\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[named_role]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-empty-application",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not is_starting(backend[\"usename\"], backend[\"application_name\"])\n",
+      "new": "            or backend[\"usename\"] is not None\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[named_app]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-high-water",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "or witness[\"high_water_us\"] <= vanished_at",
+      "new": "or witness[\"high_water_us\"] < vanished_at",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[stale_log-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-session",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            elif source is None and self.pre_auth_exit(\n                backend, logs_by_session.get(backend[\"startup_log\"][\"session\"], [])\n            ):",
+      "new": "            elif source is None and self.pre_auth_exit(\n                backend, [line for lines in logs_by_session.values() for line in lines]\n            ):",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[missing_session-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-peer",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            line[\"peer\"] == witness[\"peer\"]\n            and line[\"sqlstate\"] == \"00000\"\n",
+      "new": "            line[\"sqlstate\"] == \"00000\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_peer-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-time",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            and self.log_timestamp_us(line) <= vanished_at\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[late_receipt-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-host",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port={port}\")",
+      "new": "receipt = re.compile(rf\"LOG:\\s+connection received: host=\\S+ port={port}\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_host-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-port",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port={port}\")",
+      "new": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port=\\d+\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_port-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-sqlstate",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            and line[\"sqlstate\"] == \"00000\"\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_sqlstate-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authentication-failure",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            line[\"sqlstate\"].startswith(\"28\")\n            or AUTHENTICATION_OR_AUTHORIZATION.match(line[\"message\"])\n",
+      "new": "            AUTHENTICATION_OR_AUTHORIZATION.match(line[\"message\"])\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authentication_failed-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authenticated",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "(?:authenticated|authorized):",
+      "new": "authorized:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authenticated-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authorized",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "(?:authenticated|authorized):",
+      "new": "authenticated:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authorization_without_app-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-vanish-budget",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            len(unresolved) <= STARTUP_VANISH_LIMIT, \"DB_STARTUP_VANISH_BUDGET_\" + server.upper()",
+      "new": "            sum(\n                not self.pre_auth_exit(b, logs_by_session.get(b[\"startup_log\"][\"session\"], []))\n                for b in unresolved\n            ) <= STARTUP_VANISH_LIMIT,\n            \"DB_STARTUP_VANISH_BUDGET_\" + server.upper()",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[over_budget-DB_STARTUP_VANISH_BUDGET_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },

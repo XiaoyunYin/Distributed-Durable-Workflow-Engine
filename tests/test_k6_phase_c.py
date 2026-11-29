@@ -808,6 +808,7 @@ def test_phase_c_startup_server_outcomes(
     ("variant", "failure"),
     [
         ("pre_auth_exit", None),
+        ("receipt_at_vanish", None),
         ("authorized", "DB_UNACCOUNTED_CLIENT_ENGINE"),
         ("authorization_without_app", "DB_STARTUP_VANISHED_ENGINE"),
         ("authenticated", "DB_STARTUP_VANISHED_ENGINE"),
@@ -815,6 +816,10 @@ def test_phase_c_startup_server_outcomes(
         ("stale_log", "DB_STARTUP_VANISHED_ENGINE"),
         ("missing_session", "DB_STARTUP_VANISHED_ENGINE"),
         ("wrong_peer", "DB_STARTUP_VANISHED_ENGINE"),
+        ("late_receipt", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_host", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_port", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_sqlstate", "DB_STARTUP_VANISHED_ENGINE"),
         ("over_budget", "DB_STARTUP_VANISH_BUDGET_ENGINE"),
     ],
 )
@@ -843,10 +848,16 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
     receipts = []
     for backend in backends:
         pid = 41 if variant == "missing_session" else backend["pid"]
-        port = 45679 if variant == "wrong_peer" else backend["client_port"]
+        peer_port = 45679 if variant == "wrong_peer" else backend["client_port"]
+        receipt_host = "192.0.2.8" if variant == "wrong_receipt_host" else host
+        receipt_port = 45679 if variant == "wrong_receipt_port" else backend["client_port"]
+        received_at = {"receipt_at_vanish": "100.100", "late_receipt": "100.101"}.get(
+            variant, "100.020"
+        )
+        sqlstate = "08006" if variant == "wrong_receipt_sqlstate" else "00000"
         receipts.append(
-            f"dur053-k6 64.{pid:x} {host}({port}) 00000 100.020|"
-            f"LOG:  connection received: host={host} port={port}"
+            f"dur053-k6 64.{pid:x} {host}({peer_port}) {sqlstate} {received_at}|"
+            f"LOG:  connection received: host={receipt_host} port={receipt_port}"
         )
     extra = {
         "authorized": (
@@ -874,8 +885,12 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
         sample_synthetic(trace, "engine")
         assert trace.rows[0]["engine"]["total"] == 1
     else:
-        with pytest.raises(SmokeFailure, match=f"^{failure}$"):
+        try:
             sample_synthetic(trace, "engine")
+        except SmokeFailure as error:
+            assert str(error) == failure
+        else:
+            pytest.fail("accepted invalid pre-auth exit evidence")
     trace.finish()
     smoke.evidence.scan()
 
@@ -900,6 +915,38 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
     else:
         assert "[REDACTED]" in witness["lines"]
     assert (receipts[0] in witness["lines"]) == (variant not in {"missing_session", "wrong_peer"})
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        pytest.param({"client_addr": "192.0.2.8"}, id="wrong_host"),
+        pytest.param({"client_port": 65536}, id="invalid_port"),
+        pytest.param({"state": "idle"}, id="not_starting"),
+        pytest.param({"usename": "durable"}, id="named_role"),
+        pytest.param({"application_name": "dur053-k6-c-fixture"}, id="named_app"),
+    ],
+)
+def test_phase_c_pre_auth_exit_rejects_ineligible_backend(override: dict[str, str | int]) -> None:
+    # Exercise the predicate directly for identities filtered by the outer sampler.
+    host = "172.18.0.1"
+    smoke = Mock(spec=Deployment, trace_host=host)
+    trace = phase_c.Trace(smoke)
+    backend = {
+        **trace_backend(42, start="1970-01-01T00:01:40.010000Z"),
+        "client_addr": host,
+        **override,
+    }
+    addr, port = backend["client_addr"], backend["client_port"]
+    peer = f"{addr}({port})"
+    line = phase_c.STARTUP_LOG.fullmatch(
+        f"dur053-k6 64.2a {peer} 00000 100.020|LOG:  connection received: host={addr} port={port}"
+    )
+    assert line is not None
+    backend.update(
+        vanished_at_us=100_100_000, startup_log={"peer": peer, "high_water_us": 100_101_000}
+    )
+    assert not trace.pre_auth_exit(backend, [line]), "accepted an ineligible pre-auth startup"
 
 
 @pytest.mark.parametrize(
