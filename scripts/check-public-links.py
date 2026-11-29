@@ -8,10 +8,11 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\((<[^>]+>|[^)]+)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+LINE_ANCHOR_RE = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
 REMOTE_SCHEMES = {"http", "https", "mailto", "tel", "data"}
 
 FENCE_RE = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
@@ -109,7 +110,16 @@ def heading_ids(path: Path) -> set[str]:
 
 def markdown_files(root: Path) -> list[Path]:
     result = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+        [
+            "git",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--deduplicate",
+            "--exclude-standard",
+            "--",
+            "*.md",
+        ],
         cwd=root,
         check=True,
         capture_output=True,
@@ -129,6 +139,7 @@ def main() -> int:
     errors: list[str] = []
     checked = 0
     slug_cache: dict[Path, set[str]] = {}
+    line_counts: dict[Path, int] = {}
     for source in files:
         if not source.is_file():
             continue
@@ -155,8 +166,26 @@ def main() -> int:
                 errors.append(f"{source.relative_to(root)}: missing local target: {target}")
                 continue
             if parsed.fragment and destination.is_file():
-                ids = slug_cache.setdefault(destination, heading_ids(destination))
                 fragment = unquote(parsed.fragment)
+                anchor = LINE_ANCHOR_RE.fullmatch(fragment)
+                plain = "1" in parse_qs(parsed.query).get("plain", [])
+                if anchor and (destination.suffix.lower() != ".md" or plain):
+                    if destination not in line_counts:
+                        line_counts[destination] = len(destination.read_bytes().splitlines())
+                    try:
+                        first = int(anchor[1])
+                        last = int(anchor[2] or anchor[1])
+                    except ValueError:
+                        first, last = 0, 0
+                    if not 1 <= first <= last <= line_counts[destination]:
+                        errors.append(
+                            f"{source.relative_to(root)}: line anchor #{fragment} out of range in "
+                            f"{destination.relative_to(root)}"
+                        )
+                    continue
+                if destination not in slug_cache:
+                    slug_cache[destination] = heading_ids(destination)
+                ids = slug_cache[destination]
                 if fragment not in ids:
                     errors.append(
                         f"{source.relative_to(root)}: missing heading #{fragment} in "

@@ -524,7 +524,10 @@ def test_phase_c_starting_trace_fails_if_backend_vanishes(
         tmp_path,
         monkeypatch,
         trace_snapshot(0, {**trace_backend(42), "client_addr": "10.7.0.2"}),
-        trace_snapshot(100_000, *replacement),
+        trace_snapshot(
+            100_000, {**trace_backend(42), "client_addr": "10.7.0.2", "wait_event": None}
+        ),
+        trace_snapshot(200_000, *replacement),
     )
     try:
         sample_synthetic(trace)
@@ -532,19 +535,43 @@ def test_phase_c_starting_trace_fails_if_backend_vanishes(
         assert str(error) == "DB_STARTUP_VANISHED_SINK", "lost original startup identity"
     else:
         pytest.fail("accepted disappearance of a starting backend")
-    first, second = trace.startups[0]["observations"]
+    first, last, second = trace.startups[0]["observations"]
     assert first["backends"][0]["pid"] == 42
     assert second["backends"] == []
+    trace.finish()
+    artifact = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+    [vanished] = artifact["rejections"][0]["vanished_backends"]
+    assert (vanished["pid"], vanished["client_addr"], vanished["client_port"]) == (
+        42,
+        "10.7.0.2",
+        45678,
+    )
+    assert (vanished["usename"], vanished["application_name"], vanished["state"]) == (
+        None,
+        "",
+        "starting",
+    )
+    assert vanished["backend_start"] == last["backends"][0]["backend_start"]
+    assert vanished["wait_event"] is None
+    assert vanished["last_seen_at_us"] == last["captured_at_us"]
 
 
-def registered_sink() -> str:
+def registered_sink(*, created: str | None = None, terminated: str | None = None) -> str:
+    metadata = {"name": "sink-pod", "uid": "sink-uid", "labels": {"app": SINK}}
+    status: dict[str, Any] = {"podIPs": [{"ip": "10.7.0.1"}]}
+    if created:
+        metadata["creationTimestamp"] = created
+    if terminated:
+        status["containerStatuses"] = [
+            {"name": SINK, "state": {"terminated": {"finishedAt": terminated}}}
+        ]
     return json.dumps(
         {
             "items": [
                 {
-                    "metadata": {"name": "sink-pod", "uid": "sink-uid", "labels": {"app": SINK}},
+                    "metadata": metadata,
                     "spec": {"nodeName": "kind-node"},
-                    "status": {"podIPs": [{"ip": "10.7.0.1"}]},
+                    "status": status,
                 }
             ]
         }
@@ -649,30 +676,53 @@ def test_phase_c_rollout_named_startup_requires_source_and_resolution(
         "sink-uid",
     )
     if variant == "vanished":
-        assert record["attributed_vanishes"] == [witness]
+        [vanished] = record["attributed_vanishes"]
+        assert all(vanished[key] == value for key, value in witness.items())
     else:
         [final] = record["observations"][-1]["backends"]
         assert (final["usename"], final["application_name"]) == (role, app)
 
 
-@pytest.mark.parametrize("translated", [False, True])
+@pytest.mark.parametrize(
+    "variant",
+    ["created", "translated", "terminated", "named", "outside", "old", "runner", "pool_full"],
+)
 def test_phase_c_attributed_startup_can_vanish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, translated: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
-    address = "172.19.0.2" if translated else "10.7.0.1"
+    address = "172.19.0.2" if variant in {"translated", "runner"} else "10.7.0.1"
+    app = "dur053-k6-sink"
+    existing = (
+        [trace_backend(pid, SINK_ROLE, app) for pid in range(8)] if variant == "pool_full" else []
+    )
+    starting = trace_backend(
+        42, app=app if variant == "named" else "", start="1970-01-01T00:01:39.980000Z"
+    )
     trace, _ = synthetic_trace(
         tmp_path,
         monkeypatch,
-        trace_snapshot(0, {**trace_backend(42), "client_addr": address}),
-        trace_snapshot(100_000),
+        trace_snapshot(0, {**starting, "client_addr": address}, *existing),
+        trace_snapshot(100_000, *existing),
     )
+    trace.rollout_window = (99_900_000, 100_050_000 if variant == "outside" else 101_000_000)
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink()
+    smoke.trace_host = address if variant == "runner" else "172.19.0.1"
+    smoke.k.return_value = registered_sink(
+        created="1970-01-01T00:01:38Z"
+        if variant in {"terminated", "old"}
+        else "1970-01-01T00:01:39.950000Z",
+        terminated="1970-01-01T00:01:40.050000Z" if variant == "terminated" else None,
+    )
     smoke.endpoint_addresses = {"sink_db": "172.19.0.3"}
     smoke.command.return_value = (
         b"tcp 6 9 CLOSE src=10.7.0.1 dst=172.19.0.3 sport=54321 dport=5432 "
         b"src=172.19.0.3 dst=172.19.0.2 sport=5432 dport=45678 [ASSURED]\n"
     )
+    if variant in {"outside", "old", "runner", "pool_full"}:
+        with pytest.raises(SmokeFailure, match="^DB_STARTUP_VANISHED_SINK$"):
+            sample_synthetic(trace)
+        assert trace.rejections[0]["vanished_backends"][0]["pid"] == 42
+        return
     sample_synthetic(trace)
     assert trace.rows[0]["sink"]["total"] == 1
     [record] = trace.startups[0]["attributed_vanishes"]
@@ -688,10 +738,16 @@ def test_phase_c_unregistered_pod_cannot_explain_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, _ = synthetic_trace(
-        tmp_path, monkeypatch, trace_snapshot(0, trace_backend(42)), trace_snapshot(100_000)
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(0, trace_backend(42, start="1970-01-01T00:01:39.980000Z")),
+        trace_snapshot(100_000),
     )
+    trace.rollout_window = (99_900_000, 101_000_000)
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink().replace(f'"app": "{SINK}"', '"app": "other"')
+    smoke.k.return_value = registered_sink(created="1970-01-01T00:01:39.950000Z").replace(
+        f'"app": "{SINK}"', '"app": "other"'
+    )
     try:
         sample_synthetic(trace)
     except SmokeFailure as error:
@@ -818,6 +874,8 @@ def test_phase_c_vanished_denial_probe_requires_witness(
         else:
             pytest.fail("accepted invalid denial-probe startup evidence")
         assert trace.startups[0]["terminal_startups"] == []
+        [last_row] = trace.rejections[0]["vanished_backends"]
+        assert all(last_row[key] == value for key, value in backend.items())
 
 
 def test_phase_c_attributed_startup_vanish_budget(
@@ -826,11 +884,14 @@ def test_phase_c_attributed_startup_vanish_budget(
     trace, _ = synthetic_trace(
         tmp_path,
         monkeypatch,
-        trace_snapshot(0, *(trace_backend(pid) for pid in (42, 43, 44))),
+        trace_snapshot(
+            0, *(trace_backend(pid, start="1970-01-01T00:01:39.980000Z") for pid in (42, 43, 44))
+        ),
         trace_snapshot(100_000),
     )
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink()
+    trace.rollout_window = (99_900_000, 101_000_000)
+    smoke.k.return_value = registered_sink(created="1970-01-01T00:01:39.950000Z")
     try:
         sample_synthetic(trace)
     except SmokeFailure as error:
