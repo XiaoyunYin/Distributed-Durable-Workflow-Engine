@@ -144,6 +144,7 @@ class Cell:
         return live_clock_proof({k: self.t.ports[k] for k in ("runtime", "worker", "stub")})
 
     def submit(self):
+        self.host.mark("cell.submit")
         fixture = case_input(self.arm)
         body = {
             "workflow_id": self.workflow,
@@ -177,6 +178,7 @@ class Cell:
         return self.t.object("pod", "worker")["status"]["containerStatuses"][0]
 
     def worker_identity(self):
+        self.host.mark("cell.worker-identity")
         status = self.container_status()
         raw = status["containerID"]
         container = raw.removeprefix("containerd://")
@@ -193,6 +195,7 @@ class Cell:
         return container, pid, stat.rsplit(")", 1)[1].split()[19]
 
     def cut(self, old_health, target):
+        self.host.mark("cell.kill-boundary")
         old, pid, start = target
         old_session = old_health["process_session"]
         deadline = self.run.get("submit", {}).get("accepted_ns", time.monotonic_ns()) + 30 * SECOND
@@ -226,6 +229,7 @@ class Cell:
             # B3's acknowledgment is the fully received headers timestamp.
             cut["boundary_ns"] = origin
         cut["request_ns"] = time.monotonic_ns()
+        self.host.mark("cell.kill")
         self.host.cmd(
             [
                 "docker",
@@ -268,6 +272,7 @@ class Cell:
                 return None
             return container, health
 
+        self.host.mark("cell.replacement")
         container, health = wait_for(
             replaced, cut["death_ns"] + 18 * SECOND, "J4 replacement readiness", interval=0.1
         )
@@ -286,6 +291,7 @@ class Cell:
         self.t.verify_worker(health)
 
     def terminal(self):
+        self.host.mark("cell.terminal")
         prior = self.run["submit"]["request_ns"]
         limit = (
             self.run["submit"]["accepted_ns"] + (120 if self.arm.startswith("B") else 90) * SECOND
@@ -304,6 +310,7 @@ class Cell:
         self.run["terminal_db"] = terminal
 
     def redeliver(self, latest: int) -> dict:
+        self.host.mark("cell.redelivery")
         rows = read_jsonl(self.t.broker_file)
         original = next(r for r in rows if r["kind"] == "notice" and r["offset"] == 0)
         ordinal = len(self.run["redelivery"]) + 1
@@ -375,6 +382,7 @@ class Cell:
                 sleep_until(latest + SECOND)
                 second = self.redeliver(latest + 3 * SECOND)
                 end = max(latest + 10 * SECOND, second["ack_ns"] + 5 * SECOND)
+        self.host.mark("cell.final-observation")
         sleep_until(end)
         # Results and task publications can finish just after the terminal state.
         sample = self.t.snapshot()
@@ -383,6 +391,7 @@ class Cell:
         self.run["clock_end"] = self.clocks()
         require_clock_continuity(self.run["clock_start"], self.run["clock_end"])
         self.persist()
+        self.host.mark("cell.checker")
         return check(self.run)
 
     def run_case(self, selection, revision):
@@ -393,7 +402,9 @@ class Cell:
         self.t.verify_worker(worker)
         self.t.parity()
         self.t.start_broker()
+        self.host.mark("cell.clock-attestation")
         self.run["clock_start"] = self.clocks()
+        self.host.mark("cell.image-attestation")
         images = {
             role: self.t.image_id(role)
             for role in (
