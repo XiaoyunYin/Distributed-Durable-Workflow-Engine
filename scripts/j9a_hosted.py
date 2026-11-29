@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from j9a_workflow import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+CLUSTER = "j9a-measure"
 SEED_URL = (
     "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/"
     "j2-load-envelope-v1-evidence/"
@@ -42,6 +44,19 @@ TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
 BYTE_CAP = 500 << 20
 REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
 RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
+
+
+def never_images(manifest: Any) -> Iterator[object]:
+    if isinstance(manifest, list):
+        for item in manifest:
+            yield from never_images(item)
+    elif isinstance(manifest, dict):
+        for field in ("containers", "initContainers", "ephemeralContainers"):
+            for container in manifest.get(field, []):
+                if container.get("imagePullPolicy") == "Never":
+                    yield container.get("image")
+        for field in ("items", "spec", "template", "jobTemplate"):
+            yield from never_images(manifest.get(field))
 
 
 def run(
@@ -126,6 +141,7 @@ class Job:
         )
         self.stage = "preflight"
         self.render: Any = None
+        self.inspected_images: set[str] = set()
         self.addresses: Any = None
         self.exporter: Any = None
         self.layout: Path = self.out / "candidate" / "runtime"
@@ -209,7 +225,7 @@ class Job:
         }
         run(["bash", str(j2 / "scripts/j2_restore_images.sh")], cwd=j2, timeout=480, env=env)
         kind = tool("j2_harness").kind
-        kind.CLUSTER, kind.LABEL = "j9a-measure", "j9a.measure=owned"
+        kind.CLUSTER, kind.LABEL = CLUSTER, "j9a.measure=owned"
         (self.out / "profile").mkdir()
         (self.scratch / "driver").mkdir()
         self.driver = tool("j2_step_rehearsal").DrainHarness(
@@ -222,7 +238,17 @@ class Job:
         self.addresses, self.exporter = tool("j2_verify_overlay").start_profile(
             self.driver, self.scratch / "j2-images-layouts", self.scratch / "j2-exporter-layouts"
         )
+        candidate = None if self.kind == "bridge" else self.candidate_image()
+        self.verify_node_images(candidate)
         self.render = self.driver.render
+
+        apply = self.driver.apply
+
+        def guarded_apply(manifest: Any) -> None:
+            self.check_never_images(manifest)
+            apply(manifest)
+
+        self.driver.apply = guarded_apply
         write(
             self.out / "registered-seeds.json",
             {
@@ -231,7 +257,6 @@ class Job:
             },
         )
         if self.kind != "bridge":
-            self.driver.images["runtime"] = self.candidate_image()
             grid = self.scratch / "grid-a.zip"
             run(
                 [
@@ -346,6 +371,69 @@ class Job:
         tool("j2_oci").retain(self.layout, reference)
         return str(reference)
 
+    def verify_node_images(self, candidate: str | None) -> None:
+        driver = self.driver
+        nodes = driver.command(["kind", "get", "nodes", "--name", CLUSTER]).stdout.split()
+        require(bool(nodes), "J9A_IMAGE_NOT_ON_NODE: no kind nodes discovered")
+        if candidate is not None:
+            driver.images["runtime"] = candidate
+        for reference in dict.fromkeys(driver.images.values()):
+            is_candidate = reference == candidate
+            reason = "J9A_CANDIDATE_NOT_ON_NODE" if is_candidate else "J9A_IMAGE_NOT_ON_NODE"
+            require(
+                re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference) is not None,
+                f"{reason}: invalid image reference {reference}",
+            )
+            for node in nodes:
+                try:
+                    if is_candidate:
+                        driver.command(
+                            [
+                                "docker",
+                                "exec",
+                                node,
+                                "ctr",
+                                "--namespace",
+                                "k8s.io",
+                                "images",
+                                "pull",
+                                "--hosts-dir",
+                                "/etc/containerd/certs.d",
+                                reference,
+                            ],
+                            timeout=180,
+                        )
+                    self.wait_for_cri_image(node, reference)
+                except (ValueError, OSError) as error:
+                    raise ValueError(f"{reason}: {node}: {reference}: {error}") from error
+            self.inspected_images.add(reference)
+
+    def wait_for_cri_image(self, node: str, reference: str) -> None:
+        # Containerd registers images pulled with ctr in the CRI store asynchronously.
+        command = ["docker", "exec", node, "crictl", "inspecti", reference]
+        deadline = time.monotonic() + 30
+        while (remaining := deadline - time.monotonic()) > 0:
+            inspected = self.driver.command(command, allowed=True, timeout=remaining)
+            if inspected.returncode == 0:
+                image = json.loads(inspected.stdout)
+                status = image.get("status") if isinstance(image, dict) else None
+                digests = status.get("repoDigests") if isinstance(status, dict) else None
+                if (
+                    isinstance(digests, list)
+                    and reference in digests
+                    and time.monotonic() < deadline
+                ):
+                    return
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+        raise TimeoutError("exact reference missing from CRI repoDigests after 30 s")
+
+    def check_never_images(self, manifest: Any) -> None:
+        for reference in never_images(manifest):
+            require(
+                isinstance(reference, str) and reference in self.inspected_images,
+                f"J9A_IMAGE_NOT_ON_NODE: unverified Never-policy image {reference!r}",
+            )
+
     def configure(self, mode: str, seeded: bool) -> None:
         original = self.render
 
@@ -381,6 +469,7 @@ class Job:
                             {"name": "j9a-marker", "mountPath": "/j9a-marker"}
                         )
                 result.append(doc)
+            self.check_never_images(result)
             return buf, result
 
         self.driver.render = render
@@ -486,6 +575,11 @@ class Job:
         driver = self.driver
         self.configure(mode, False)
         started = time.monotonic()
+        # Pinned J2 applies the application before it renders the overlay.
+        overlay = tool("j2_verify_overlay")
+        self.check_never_images(
+            overlay.render(overlay.NS, self.addresses["192.0.2.1"], self.exporter)
+        )
         identity = driver.fresh_episode(
             f"workflow-arm-{index}", self.addresses, self.exporter, None
         )
@@ -626,10 +720,38 @@ class Job:
                 self.reset("reset-pair")
 
     def closeout(self) -> bool:
-        if self.driver is None:
+        driver = self.driver
+        if driver is None:
             return False
-        self.driver.deadline = self.finish - 2 * 60
-        return bool(tool("j2_harness").closeout(self.driver))
+        driver.deadline = self.finish - 2 * 60
+        diagnostics_gap = None
+        errors = {}
+        try:
+            driver.retain_stop()
+        except Exception as error:
+            diagnostics_gap = str(error)
+        if driver.cluster_started:
+            try:
+                write(driver.output / "episode-cleanup.json", driver.remove_episode())
+            except Exception as error:
+                errors["episode_cleanup"] = str(error)
+        driver.output = driver.evidence
+        try:
+            cleanup = driver.cleanup()
+        except Exception as error:
+            errors["cluster_cleanup"] = str(error)
+            cleanup = {}
+        verified = not errors and cleanup.get("status") == "PASS"
+        write(
+            driver.evidence / "cleanup.json",
+            {
+                **cleanup,
+                "status": "PASS" if verified else "FAIL",
+                "errors": errors,
+                "diagnostics_gap": diagnostics_gap,
+            },
+        )
+        return verified
 
 
 def freeze(job: Job, cleaned: bool) -> None:
