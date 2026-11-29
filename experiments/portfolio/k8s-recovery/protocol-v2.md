@@ -1932,3 +1932,11 @@ and J5 select the legacy routes and credentials, with the switch absent or a
 witnessed literal `0` and the J12 migration excluded. J12 JWT trust settings
 are outside the K6 control inventory. The registry lists the profile and links
 to the [J12 listener and credential matrix](../public-api-auth/protocol.md).
+
+#### J12 hosted qualification status (2026-11-29)
+
+The complete reviewed J12 qualification passed at
+`caf962f5c65317797a98a883663d2041583a05c1` on the registered single-host
+fixture, identities and routes. K5/K6 and J5 select the legacy routes and
+credentials under the disclosure above. [Run-bound results](../public-api-auth/46307787503/results.md)
+· [Actions run 46307787503, attempt 1](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46307787503/attempts/1)
