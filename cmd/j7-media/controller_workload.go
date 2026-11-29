@@ -222,7 +222,10 @@ func submitFixture(ctx context.Context, j j7markers.Journal, c fixtureHTTP, auth
 }
 
 func newFixtureHTTP(origin, token string, transport *http.Transport) fixtureHTTP {
-	return fixtureHTTP{origin: origin, token: token,
-		client: &http.Client{Timeout: 4 * time.Second, Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	client := &http.Client{Timeout: 4 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if transport != nil {
+		client.Transport = transport
+	}
+	return fixtureHTTP{origin: origin, token: token, client: client}
 }

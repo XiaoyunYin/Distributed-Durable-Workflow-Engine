@@ -56,7 +56,8 @@ func driveObservedDrill(ctx context.Context, dir, id string, step func(context.C
 		args := []string{"j7-media", "hosted-controller", "drill", id, string(phase)}
 		return observeStage(ctx, dir, string(phase), args, func(ctx context.Context) error {
 			if err := step(ctx, phase); err != nil {
-				return errors.Join(err, context.Cause(ctx))
+				cause := errors.Join(err, context.Cause(ctx))
+				return errors.Join(cause, retainControllerFailure(dir, phase, cause))
 			}
 			return nil
 		})

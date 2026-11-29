@@ -25,14 +25,15 @@ const stageFailureFile = "stage-failure.json"
 const stageTailBytes = 4096
 
 type stageFailure struct {
-	Schema     string   `json:"schema"`
-	Stage      string   `json:"stage"`
-	Argv       []string `json:"argv"`
-	ArgvSHA    string   `json:"argv_sha256"`
-	ExitStatus int      `json:"exit_status"`
-	ElapsedMS  int64    `json:"elapsed_ms"`
-	StdoutTail string   `json:"stdout_tail"`
-	StderrTail string   `json:"stderr_tail"`
+	Schema               string   `json:"schema"`
+	Stage                string   `json:"stage"`
+	Argv                 []string `json:"argv"`
+	ArgvSHA              string   `json:"argv_sha256"`
+	ExitStatus           int      `json:"exit_status"`
+	ElapsedMS            int64    `json:"elapsed_ms"`
+	StdoutTail           string   `json:"stdout_tail"`
+	StderrTail           string   `json:"stderr_tail"`
+	ControllerFailureSHA string   `json:"controller_failure_sha256,omitempty"`
 }
 
 // Display only recognized executable basenames.
@@ -61,19 +62,28 @@ func stageArgv(raw []string) []string {
 }
 
 type stageTail struct {
-	data      []byte
-	truncated bool
+	data        []byte
+	truncated   bool
+	partialLine bool
 }
 
 func (t *stageTail) Write(data []byte) (int, error) {
 	n := len(data)
 	if n >= stageTailBytes {
-		t.truncated = t.truncated || len(t.data) > 0 || n > stageTailBytes
+		switch {
+		case n > stageTailBytes:
+			t.truncated = true
+			t.partialLine = data[n-stageTailBytes-1] != '\n'
+		case len(t.data) > 0:
+			t.truncated = true
+			t.partialLine = t.data[len(t.data)-1] != '\n'
+		}
 		t.data = append(t.data[:0], data[n-stageTailBytes:]...)
 		return n, nil
 	}
 	if overflow := len(t.data) + n - stageTailBytes; overflow > 0 {
 		t.truncated = true
+		t.partialLine = t.data[overflow-1] != '\n'
 		t.data = t.data[:copy(t.data, t.data[overflow:])]
 	}
 	t.data = append(t.data, data...)
@@ -98,31 +108,83 @@ func diagnosticLineSafe(line string) bool {
 
 func publicStageTail(t stageTail, argv []string) string {
 	raw := t.data
-	if t.truncated {
-		// The initial line may start inside a credential or key body. Without
-		// that context, fingerprint the retained tail as a whole.
-		return withheldDiagnostic(raw)
-	}
-	if bytes.Contains(raw, []byte("-----BEGIN")) || bytes.Contains(raw, []byte("-----END")) {
-		return withheldDiagnostic(raw)
-	}
-	var lines []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if !diagnosticLineSafe(line) || echoesStageArgument(line, argv) {
-			line = withheldDiagnostic([]byte(line))
+	if t.partialLine {
+		// Only the leading fragment lacks a line boundary.
+		cut := bytes.IndexByte(raw, '\n')
+		if cut < 0 {
+			return ""
 		}
-		lines = append(lines, line)
+		raw = raw[cut+1:]
 	}
-	result := strings.TrimSpace(strings.Join(lines, "\n"))
-	if len(result) > stageTailBytes {
-		return withheldDiagnostic(raw)
+	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
+	pem := pemLines(lines, t.truncated)
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if pem[i] || !diagnosticLineSafe(line) || echoesStageArgument(line, argv) {
+			lines[i] = withheldDiagnostic([]byte(line))
+		} else {
+			lines[i] = line
+		}
 	}
-	return result
+	start, remaining := len(lines), stageTailBytes+1
+	for start > 0 && len(lines[start-1])+1 <= remaining {
+		start--
+		remaining -= len(lines[start]) + 1
+	}
+	return strings.TrimSpace(strings.Join(lines[start:], "\n"))
 }
+func pemBoundary(line string) (begin, end bool) {
+	return strings.Contains(line, "-----BEGIN"), strings.Contains(line, "-----END")
+}
+
+var pemBodyLine = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+
+func pemLines(lines []string, truncated bool) []bool {
+	withhold := make([]bool, len(lines))
+	start := -1
+	for i, line := range lines {
+		begin, end := pemBoundary(line)
+		if begin {
+			withhold[i] = true
+			if start < 0 {
+				start = i
+			}
+		}
+		if end {
+			withhold[i] = true
+			if start >= 0 {
+				for j := start + 1; j < i; j++ {
+					withhold[j] = true
+				}
+				start = -1
+			} else if truncated {
+				// The missing start may be outside the buffer. Withhold
+				// material that can be the end of a PEM body.
+				for j := i - 1; j >= 0 && possiblePEMBody(lines[j]); j-- {
+					withhold[j] = true
+				}
+			}
+		}
+	}
+	if start >= 0 {
+		// A lone header is withheld. If the body was interrupted, protect
+		// its base64 lines while preserving subsequent diagnostic text.
+		for i := start + 1; i < len(lines) && possiblePEMBody(lines[i]); i++ {
+			withhold[i] = true
+		}
+	}
+	return withhold
+}
+
+func possiblePEMBody(line string) bool {
+	line = strings.TrimSpace(line)
+	return len(line)%4 == 0 && pemBodyLine.MatchString(line)
+}
+
 func echoesStageArgument(line string, argv []string) bool {
-	for i, arg := range argv[1:] {
-		if arg != "" && (len(arg) >= 8 || credentialText.MatchString(argv[i])) && strings.Contains(line, arg) {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg != "" && (len(arg) >= 8 || credentialText.MatchString(argv[i-1])) && strings.Contains(line, arg) {
 			return true
 		}
 		if key, value, ok := strings.Cut(arg, "="); ok && value != "" && (len(value) >= 4 || credentialText.MatchString(key)) && strings.Contains(line, value) {
@@ -137,7 +199,8 @@ func withheldDiagnostic(raw []byte) string {
 
 func validateStageFailure(r stageFailure) error {
 	if r.Schema != "j7.stage-failure.v1" || !fixtureName.MatchString(r.Stage) || r.ElapsedMS < 0 || r.ExitStatus == 0 ||
-		!restoreledger.IsSHA256(r.ArgvSHA) || len(r.Argv) == 0 || len(r.Argv) > 256 {
+		!restoreledger.IsSHA256(r.ArgvSHA) || len(r.Argv) == 0 || len(r.Argv) > 256 ||
+		(r.ControllerFailureSHA != "" && !restoreledger.IsSHA256(r.ControllerFailureSHA)) {
 		return errors.New("invalid J7 stage failure receipt")
 	}
 	for i, arg := range r.Argv {
@@ -151,7 +214,8 @@ func validateStageFailure(r stageFailure) error {
 			return errors.New("oversized stage failure tail")
 		}
 		for _, line := range strings.Split(tail, "\n") {
-			if !diagnosticLineSafe(line) && !fingerprintText.MatchString(line) {
+			begin, end := pemBoundary(line)
+			if begin || end || !diagnosticLineSafe(line) && !fingerprintText.MatchString(line) {
 				return errors.New("unredacted stage failure tail")
 			}
 		}
@@ -226,6 +290,12 @@ func retainStageFailure(dir, stage string, argv []string, duration time.Duration
 	raw, _ := json.Marshal(tool.argv)
 	r := stageFailure{Schema: "j7.stage-failure.v1", Stage: stage, Argv: stageArgv(tool.argv), ArgvSHA: restoreledger.SHA256(raw),
 		ExitStatus: status, ElapsedMS: duration.Milliseconds(), StdoutTail: publicStageTail(tool.stdout, tool.argv), StderrTail: publicStageTail(tool.stderr, tool.argv)}
+	controller, readErr := evidenceFile(dir, controllerFailureFile)
+	if readErr == nil {
+		r.ControllerFailureSHA = restoreledger.SHA256(controller)
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
 	if err := validateStageFailure(r); err != nil {
 		return err
 	}
@@ -262,7 +332,15 @@ func printStageFailure(dir string, out io.Writer) error {
 	if evidenceJSON(raw, &r) != nil || validateStageFailure(r) != nil {
 		return errors.New("J7 stage failure receipt was not safe to print")
 	}
-	_, err = fmt.Fprintf(out, "J7 stage failure %s", raw)
+	readController := func() ([]byte, error) { return evidenceFile(dir, controllerFailureFile) }
+	controller, err := linkedControllerFailure(r, readController)
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(out, "J7 stage failure %s", raw); err != nil || controller == nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "J7 controller failure %s", controller)
 	return err
 }
 

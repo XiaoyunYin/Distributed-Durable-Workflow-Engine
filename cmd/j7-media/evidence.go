@@ -85,6 +85,8 @@ func checkedEvidenceDir(dir string) error {
 	return nil
 }
 
+var optionalEvidenceNames = []string{stageFailureFile, controllerFailureFile}
+
 func openBundle(dir, expected string) (evidenceBundle, error) {
 	b := evidenceBundle{dir: dir, files: map[string]evidenceEntry{}}
 	if err := checkedEvidenceDir(dir); err != nil {
@@ -105,7 +107,7 @@ func openBundle(dir, expected string) (evidenceBundle, error) {
 		return b, errors.New("index has no candidate, run or drill binding")
 	}
 	for _, e := range b.index.Files {
-		if e.Name != stageFailureFile && !slices.Contains(evidenceNames, e.Name) || e.Bytes <= 0 || e.Bytes > evidenceLimit ||
+		if (!slices.Contains(optionalEvidenceNames, e.Name) && !slices.Contains(evidenceNames, e.Name)) || e.Bytes <= 0 || e.Bytes > evidenceLimit ||
 			!restoreledger.IsSHA256(e.SHA) || (e.Original != "" &&
 			(!b.index.Projection || !isEngineTrace(e.Name) || !restoreledger.IsSHA256(e.Original))) ||
 			b.files[e.Name].Name != "" {
@@ -121,7 +123,7 @@ func openBundle(dir, expected string) (evidenceBundle, error) {
 		return b, errors.New("evidence index does not list the exact missing artifacts")
 	}
 	for i, name := range b.index.Withheld {
-		if !b.index.Projection || (!slices.Contains(missing, name) && (name != stageFailureFile || b.files[name].Name != "")) || slices.Contains(b.index.Withheld[:i], name) {
+		if !b.index.Projection || (!slices.Contains(missing, name) && (!slices.Contains(optionalEvidenceNames, name) || b.files[name].Name != "")) || slices.Contains(b.index.Withheld[:i], name) {
 			return b, errors.New("unaccounted withheld evidence")
 		}
 	}
@@ -136,6 +138,13 @@ func missingEvidence(files map[string]evidenceEntry) []string {
 		}
 	}
 	return missing
+}
+
+func (b evidenceBundle) readControllerFailure() ([]byte, error) {
+	if _, exists := b.files[controllerFailureFile]; !exists {
+		return nil, os.ErrNotExist
+	}
+	return b.read(controllerFailureFile)
 }
 
 func (b evidenceBundle) read(name string) ([]byte, error) {
@@ -286,7 +295,7 @@ func fileSHA(dir, name string) (string, error) {
 func captureIndex(dir string, idx evidenceIndex) (evidenceIndex, string, error) {
 	idx.Schema = "j7.evidence-index.v1"
 	entries := map[string]evidenceEntry{}
-	for _, name := range append(slices.Clone(evidenceNames), stageFailureFile) {
+	for _, name := range append(slices.Clone(evidenceNames), optionalEvidenceNames...) {
 		data, err := evidenceFile(dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -363,10 +372,18 @@ func publicEvidence(src evidenceBundle, e evidenceEntry) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if e.Name == stageFailureFile {
+	switch e.Name {
+	case stageFailureFile:
 		var receipt stageFailure
 		if err := evidenceJSON(data, &receipt); err != nil || validateStageFailure(receipt) != nil {
 			return nil, errors.New("unpublishable stage failure receipt")
+		}
+		if _, err := linkedControllerFailure(receipt, src.readControllerFailure); err != nil {
+			return nil, err
+		}
+	case controllerFailureFile:
+		if err := checkedControllerFailure(data); err != nil {
+			return nil, err
 		}
 	}
 	for _, line := range evidenceDocuments(e.Name, data) {

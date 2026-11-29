@@ -141,9 +141,11 @@ func markerOperation(marker Marker, f Fixture, authority string, scheduled int64
 
 func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, endpoint string,
 	f Fixture, marker Marker, scheduled int64) (int64, error) {
+	failure := &Failure{Sequence: marker.Sequence, Authority: ledger.Header().Source}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(marker.Request))
 	if err != nil {
-		return 0, err
+		failure.Class = "validation"
+		return 0, failure
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
@@ -151,62 +153,78 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 	if s.BearerToken != nil {
 		token, err := s.BearerToken(ctx)
 		if err != nil || token == "" || strings.ContainsAny(token, " \t\r\n") {
-			return 0, errors.New("marker fixture authorization failed")
+			failure.Class = requestFailureClass(err, "validation")
+			return 0, failure
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	op := markerOperation(marker, f, ledger.Header().Source, scheduled)
 	if _, err := ledger.RecordSend(op); err != nil {
-		return 0, err
+		failure.Class = "ledger"
+		return 0, failure
 	}
 	out := restoreledger.Outcome{RequestID: op.RequestID}
 	reqCtx, cancel := context.WithTimeout(ctx, responseLimit)
 	defer cancel()
 	sent, err := ledger.NowNS()
 	if err != nil {
-		return 0, err
+		failure.Class = "ledger"
+		return 0, failure
 	}
 	switch {
 	case !withinWindow(sent, scheduled), ctx.Err() != nil:
 		out.Disposition, out.Code = restoreledger.NotSent, "MISSED_SEND_WINDOW"
+		failure.Class = requestFailureClass(ctx.Err(), "timeout")
 	default:
 		out.SentNS = sent
-		err = receive(client, req.WithContext(reqCtx), ledger, f, marker, &out)
-		if err != nil {
-			return 0, err
+		if err := receive(client, req.WithContext(reqCtx), ledger, f, marker, &out, failure); err != nil {
+			failure.Class = "ledger"
+			return 0, failure
 		}
 	}
 	synced, err := ledger.RecordOutcome(out)
 	if err != nil {
-		return 0, err
+		failure.Class = "ledger"
+		return 0, failure
 	}
 	if out.Disposition != restoreledger.Acknowledged {
-		return 0, fmt.Errorf("marker did not receive a valid creation ack (%s)", out.Code)
+		failure.detail = out.Code
+		return 0, failure
 	}
 	if out.CompletedNS-out.SentNS > int64(responseLimit) {
-		return 0, errors.New("marker creation acknowledgment exceeded its response deadline")
+		failure.Class, failure.detail = "timeout", "marker creation acknowledgment exceeded its response deadline"
+		return 0, failure
 	}
 	if synced < out.CompletedNS || synced-out.CompletedNS > int64(ackSyncLimit) {
-		return 0, errors.New("marker acknowledgment exceeded its fsync window")
+		failure.Class, failure.detail = "timeout", "marker acknowledgment exceeded its fsync window"
+		return 0, failure
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		failure.Class = requestFailureClass(err, "context_cancelled")
+		return 0, failure
 	}
 	return synced, nil
 }
 
 func receive(client *http.Client, req *http.Request, ledger Journal,
-	f Fixture, marker Marker, out *restoreledger.Outcome) error {
+	f Fixture, marker Marker, out *restoreledger.Outcome, failure *Failure) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		out.Disposition, out.Code = restoreledger.Ambiguous, "HTTP_INCOMPLETE"
+		failure.Class = requestFailureClass(err, "dial")
 		return nil
 	}
 	defer resp.Body.Close()
 	out.HTTPStatus = resp.StatusCode
+	failure.HTTPStatus = resp.StatusCode
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil || len(body) > maxResponseBytes {
 		out.Disposition, out.Code = restoreledger.Ambiguous, "HTTP_INCOMPLETE"
+		if resp.StatusCode != http.StatusCreated {
+			failure.Class = "http_status"
+		} else {
+			failure.Class = requestFailureClass(err, "decode")
+		}
 		return nil
 	}
 	completed, err := ledger.NowNS()
@@ -218,18 +236,24 @@ func receive(client *http.Client, req *http.Request, ledger Journal,
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		out.Disposition, out.Code = restoreledger.Rejected, "HTTP_REJECTED"
 	case resp.StatusCode == http.StatusCreated:
-		if hash, ok := creation(body, f, marker); ok {
+		hash, class := creation(body, f, marker)
+		if class == "" {
 			out.Disposition, out.DurableID, out.PayloadHash = restoreledger.Acknowledged, marker.WorkflowID, hash
 			break
 		}
 		out.Disposition, out.Code = restoreledger.Ambiguous, "CREATION_IDENTITY_MISMATCH"
+		failure.Class = class
 	default:
 		out.Disposition, out.Code = restoreledger.Ambiguous, "HTTP_UNEXPECTED_STATUS"
+	}
+	if resp.StatusCode != http.StatusCreated {
+		failure.Class = "http_status"
+		failure.EngineCode = submitErrorCode(body)
 	}
 	return nil
 }
 
-func creation(body []byte, f Fixture, marker Marker) (string, bool) {
+func creation(body []byte, f Fixture, marker Marker) (hash, failureClass string) {
 	var res struct {
 		Created  bool `json:"created"`
 		Workflow struct {
@@ -245,14 +269,17 @@ func creation(body []byte, f Fixture, marker Marker) (string, bool) {
 		} `json:"workflow"`
 	}
 	if json.Unmarshal(body, &res) != nil {
-		return "", false
+		return "", "decode"
 	}
 	w := res.Workflow
 	part, _ := partition.ID(marker.WorkflowID)
-	return w.PayloadHash, res.Created && w.ID == marker.WorkflowID && w.Namespace == f.Namespace &&
-		w.SubmissionKey == marker.SubmissionKey && w.DefinitionID == f.DefinitionID &&
-		w.DefinitionVersion == definitionVersion && w.Partition != nil && int16(part) == *w.Partition &&
-		w.Revision == 1 && w.State == "RUNNABLE" && validPayloadHash(w.PayloadHash)
+	if !res.Created || w.ID != marker.WorkflowID || w.Namespace != f.Namespace ||
+		w.SubmissionKey != marker.SubmissionKey || w.DefinitionID != f.DefinitionID ||
+		w.DefinitionVersion != definitionVersion || w.Partition == nil || int16(part) != *w.Partition ||
+		w.Revision != 1 || w.State != "RUNNABLE" || !validPayloadHash(w.PayloadHash) {
+		return "", "validation"
+	}
+	return w.PayloadHash, ""
 }
 
 func validPayloadHash(value string) bool {

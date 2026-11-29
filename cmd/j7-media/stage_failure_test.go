@@ -24,7 +24,11 @@ func assertPublicStageFailure(t *testing.T, dir, stage string, log []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(idx.Files) != 1 || idx.Files[0].Name != stageFailureFile {
+	wantFiles := 2
+	if stage == "bootstrap" {
+		wantFiles = 1
+	}
+	if len(idx.Files) != wantFiles || idx.Files[0].Name != stageFailureFile {
 		t.Fatalf("failure receipt inventory %v", idx.Files)
 	}
 	b, err := openBundle(dir, seal)
@@ -56,6 +60,13 @@ func assertPublicStageFailure(t *testing.T, dir, stage string, log []byte) {
 		bytes.Contains(data, []byte("short-arg")) || bytes.Contains(log, []byte("short-arg")) ||
 		!strings.Contains(string(data), tokenPrefix) || !bytes.Contains(log, bytes.TrimSpace(data)) {
 		t.Fatalf("unexpected retained or printed diagnostic: %s / %s", data, log)
+	}
+	if wantFiles == 2 {
+		controller, err := projectedBundle.read(controllerFailureFile)
+		if err != nil || r.ControllerFailureSHA != restoreledger.SHA256(controller) ||
+			!bytes.Contains(log, bytes.TrimSpace(controller)) {
+			t.Fatalf("missing bound controller failure: %v", err)
+		}
 	}
 	var verdict drillVerdict
 	if err := evaluateDrill(projectedBundle, "", nil, &verdict); err == nil || err.Error() != "controller stopped in "+stage {
@@ -130,7 +141,6 @@ func TestStageCommandReportsExitAndPublishesOnlyRedactedTails(t *testing.T) {
 
 func TestStageTailRejectsTruncationAndCredentialMaterial(t *testing.T) {
 	for _, input := range []string{
-		strings.Repeat("x", stageTailBytes+1) + "short-secret",
 		"-----BEGIN EC PRIVATE KEY-----\nshort-secret\n-----END EC PRIVATE KEY-----",
 		"failed at https://user:short-secret@fixture.invalid",
 		"value: short-secret\nAuthorization: Bearer short-secret",
@@ -142,6 +152,49 @@ func TestStageTailRejectsTruncationAndCredentialMaterial(t *testing.T) {
 		if !strings.Contains(got, tokenPrefix) || strings.Contains(got, "short-secret") || len(got) > stageTailBytes {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestTruncatedStageTailRetainsCompleteSafeLines(t *testing.T) {
+	const lastLines = "kept first line\nPOSTGRES_PASSWORD=short-secret\nkept final line\n"
+	input := strings.Repeat("x", stageTailBytes+1) + "\n" + lastLines
+	for _, split := range []int{0, stageTailBytes - 1, stageTailBytes + 1, len(input) - 3} {
+		var tail stageTail
+		_, _ = io.WriteString(&tail, input[:split])
+		_, _ = io.WriteString(&tail, input[split:])
+		want := "kept first line\n" + withheldDiagnostic([]byte("POSTGRES_PASSWORD=short-secret")) + "\nkept final line"
+		if got := publicStageTail(tail, nil); got != want {
+			t.Fatalf("split at %d: got %q; want %q", split, got, want)
+		}
+	}
+	var tail stageTail
+	bound := "complete first line\n" + strings.Repeat(" ", stageTailBytes-len("complete first line\n"))
+	_, _ = io.WriteString(&tail, "discarded line\n"+bound)
+	if got := publicStageTail(tail, nil); got != "complete first line" {
+		t.Fatalf("truncation on a line boundary lost the first complete line: %q", got)
+	}
+}
+
+func TestStageTailWithholdsEachPEMLine(t *testing.T) {
+	input := []string{"first message", "-----END CERTIFICATE-----", "kept message", "-----BEGIN CERTIFICATE-----",
+		"YQ==", "-----END CERTIFICATE-----", "more context", "-----BEGIN PRIVATE KEY-----", "last message"}
+	var tail stageTail
+	_, _ = io.WriteString(&tail, strings.Join(input, "\r\n"))
+	for _, i := range []int{1, 3, 4, 5, 7} {
+		input[i] = withheldDiagnostic([]byte(input[i]))
+	}
+	if got := publicStageTail(tail, nil); got != strings.Join(input, "\n") {
+		t.Fatalf("PEM or neighboring text was mishandled: %s", got)
+	}
+}
+
+func TestStageTailKeepsNewestLinesWithinByteCap(t *testing.T) {
+	var tail stageTail
+	_, _ = io.WriteString(&tail, strings.Repeat("secret\n", 560)+"latest context")
+	got := publicStageTail(tail, nil)
+	if len(got) > stageTailBytes || !strings.HasSuffix(got, "latest context") || strings.Contains(got, "secret") ||
+		!strings.HasPrefix(got, withheldDiagnostic([]byte("secret"))+"\n") {
+		t.Fatalf("public tail does not keep the newest whole redacted lines (%d bytes)", len(got))
 	}
 }
 

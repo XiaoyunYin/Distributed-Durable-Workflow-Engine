@@ -441,7 +441,13 @@ func evaluateDrill(b evidenceBundle, boot string, now restoreledger.Clock, v *dr
 		if b.decode(stageFailureFile, &failure) != nil || validateStageFailure(failure) != nil {
 			return errors.New("invalid controller stage failure receipt")
 		}
+		if _, err := linkedControllerFailure(failure, b.readControllerFailure); err != nil {
+			return err
+		}
 		return fmt.Errorf("controller stopped in %s", failure.Stage)
+	}
+	if slices.Contains(b.index.Withheld, controllerFailureFile) || b.files[controllerFailureFile].Name != "" {
+		return errors.New("controller stopped before the drill completed")
 	}
 	for _, name := range b.index.Missing {
 		switch name {
