@@ -438,8 +438,16 @@ def synthetic_trace(
     smoke = Mock(spec=Deployment)
     smoke.evidence = phase_c.PhaseCEvidence(tmp_path)
     smoke.namespace = NS
+    smoke.trace_host = ""
     query = Mock(side_effect=[json.dumps(sample) for sample in snapshots])
-    smoke.trace_session.return_value = nullcontext(query)
+
+    def read(timeout: float, sql: str) -> bytes:
+        if sql == phase_c.TRACE_LOG_CHECKPOINT:
+            return b"DO\n"
+        assert sql == phase_c.TRACE
+        return query(timeout)
+
+    smoke.trace_session.return_value = nullcontext(read)
     smoke.k.return_value = registered_sink()
     smoke.endpoint_addresses = ENDPOINTS
     smoke.command.return_value = b""
@@ -718,6 +726,12 @@ def test_phase_c_attributed_startup_can_vanish(
         b"tcp 6 9 CLOSE src=10.7.0.1 dst=172.19.0.3 sport=54321 dport=5432 "
         b"src=172.19.0.3 dst=172.19.0.2 sport=5432 dport=45678 [ASSURED]\n"
     )
+    if variant == "created":
+        smoke.startup_logs.return_value = (
+            "dur053-k6 63.2a 10.7.0.1(45678) 00000 99.981|"
+            "LOG:  connection received: host=10.7.0.1 port=45678\n"
+            "dur053-k6 64.2b [local] 00000 100.101|LOG:  dur053-k6 startup trace checkpoint"
+        )
     if variant in {"outside", "old", "runner", "pool_full"}:
         with pytest.raises(SmokeFailure, match="^DB_STARTUP_VANISHED_SINK$"):
             sample_synthetic(trace)
@@ -725,6 +739,7 @@ def test_phase_c_attributed_startup_can_vanish(
         return
     sample_synthetic(trace)
     assert trace.rows[0]["sink"]["total"] == 1
+    assert trace.startups[0]["terminal_startups"] == []
     [record] = trace.startups[0]["attributed_vanishes"]
     assert (
         record["client_addr"],
@@ -787,6 +802,104 @@ def test_phase_c_startup_server_outcomes(
         assert str(error) == expected
     else:
         pytest.fail("accepted invalid startup authorization evidence")
+
+
+@pytest.mark.parametrize(
+    ("variant", "failure"),
+    [
+        ("pre_auth_exit", None),
+        ("authorized", "DB_UNACCOUNTED_CLIENT_ENGINE"),
+        ("authorization_without_app", "DB_STARTUP_VANISHED_ENGINE"),
+        ("authenticated", "DB_STARTUP_VANISHED_ENGINE"),
+        ("authentication_failed", "DB_STARTUP_VANISHED_ENGINE"),
+        ("stale_log", "DB_STARTUP_VANISHED_ENGINE"),
+        ("missing_session", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_peer", "DB_STARTUP_VANISHED_ENGINE"),
+        ("over_budget", "DB_STARTUP_VANISH_BUDGET_ENGINE"),
+    ],
+)
+def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, failure: str | None
+) -> None:
+    host = "172.18.0.1"
+    backends = [
+        {
+            **trace_backend(pid, start="1970-01-01T00:01:40.010000Z"),
+            "client_addr": host,
+            "client_port": 45678 + pid - 42,
+        }
+        for pid in ((42, 43, 44) if variant == "over_budget" else (42,))
+    ]
+    trace, _ = synthetic_trace(
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(50_000, *backends, server="engine"),
+        trace_snapshot(100_000, server="engine"),
+    )
+    smoke: Any = trace.smoke
+    smoke.trace_host = host
+    secret = "private-startup-fixture-value"
+    smoke.evidence.secret(secret)
+    receipts = []
+    for backend in backends:
+        pid = 41 if variant == "missing_session" else backend["pid"]
+        port = 45679 if variant == "wrong_peer" else backend["client_port"]
+        receipts.append(
+            f"dur053-k6 64.{pid:x} {host}({port}) 00000 100.020|"
+            f"LOG:  connection received: host={host} port={port}"
+        )
+    extra = {
+        "authorized": (
+            "LOG:  connection authorized: user=unknown database=engine application_name=unknown"
+        ),
+        "authorization_without_app": "LOG:  connection authorized: user=unknown database=engine",
+        "authenticated": 'LOG:  connection authenticated: identity="unknown" method=scram-sha-256',
+        "authentication_failed": 'FATAL:  password authentication failed for user "unknown"',
+    }
+    prefix = f"dur053-k6 64.2a {host}(45678)"
+    watermark = "100.100" if variant == "stale_log" else "100.101"
+    log_lines = [
+        *receipts,
+        f"dur053-k6 64.ffff [local] 00000 {watermark}|LOG:  dur053-k6 startup trace checkpoint",
+    ]
+    if variant != "missing_session":
+        log_lines.insert(-1, f"{prefix} 00000 100.025|LOG:  fixture diagnostic {secret}")
+    if variant in extra:
+        # Authentication evidence blocks the exact session even if a line's peer differs.
+        auth_prefix = prefix if variant != "authenticated" else prefix.replace("45678", "45679")
+        sqlstate = "28P01" if variant == "authentication_failed" else "00000"
+        log_lines.insert(-1, f"{auth_prefix} {sqlstate} 100.030|{extra[variant]}")
+    smoke.startup_logs.return_value = "\n".join(log_lines)
+    if failure is None:
+        sample_synthetic(trace, "engine")
+        assert trace.rows[0]["engine"]["total"] == 1
+    else:
+        with pytest.raises(SmokeFailure, match=f"^{failure}$"):
+            sample_synthetic(trace, "engine")
+    trace.finish()
+    smoke.evidence.scan()
+
+    artifact = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+    [startup] = artifact["startups"]
+    if failure is None:
+        assert artifact["rejections"] == []
+        [vanished] = startup["terminal_startups"]
+        assert vanished["resolution"] == "pre_auth_exit"
+    else:
+        assert startup["terminal_startups"] == []
+        [rejection] = artifact["rejections"]
+        assert rejection["reason"] == failure
+        assert len(rejection["vanished_backends"]) == len(backends)
+        vanished = next(row for row in rejection["vanished_backends"] if row["pid"] == 42)
+    witness = vanished["startup_log"]
+    assert witness["session"] == "64.2a"
+    assert witness["peer"] == f"{host}(45678)"
+    assert witness["high_water_us"] == (100_100_000 if variant == "stale_log" else 100_101_000)
+    if variant == "missing_session":
+        assert witness["lines"] == []
+    else:
+        assert "[REDACTED]" in witness["lines"]
+    assert (receipts[0] in witness["lines"]) == (variant not in {"missing_session", "wrong_peer"})
 
 
 @pytest.mark.parametrize(

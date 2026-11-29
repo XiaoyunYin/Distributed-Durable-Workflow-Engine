@@ -7,11 +7,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
@@ -67,6 +68,12 @@ DENIAL_PROBE_SECONDS = 3
 AUTHORIZATION = re.compile(
     r"LOG:\s+connection authorized: user=([\w-]+) database=\S+ application_name=([\w.-]+)(?:\s|$)"
 )
+STARTUP_LOG = re.compile(
+    r"dur053-k6 (?P<session>[0-9a-f]+\.[0-9a-f]+) (?P<peer>\S*) "
+    r"(?P<sqlstate>[0-9A-Z]{5}) (?P<seconds>\d+)\.(?P<millis>\d{3})\|(?P<message>.*)"
+)
+AUTHENTICATION_OR_AUTHORIZATION = re.compile(r"LOG:\s+connection (?:authenticated|authorized):")
+TRACE_LOG_CHECKPOINT = "DO $$ BEGIN RAISE LOG 'dur053-k6 startup trace checkpoint'; END; $$;\n"
 
 # Group counts and backend details from one activity snapshot.
 TRACE = """
@@ -318,20 +325,21 @@ class Trace:
         attributed: list[dict[str, Any]],
         terminal: list[dict[str, Any]],
         rollout_sources: dict[tuple[int, str], dict[str, Any]],
+        query: Callable[[float, str], bytes],
     ) -> None:
-        logs = None
+        outcomes = [self.denial_startup(server, backend) for backend in vanished]
+        logs_by_session = (
+            self.capture_startup_logs(server, vanished, query)
+            if any(outcome is None for outcome in outcomes)
+            else {}
+        )
         unresolved = []
         rollout_pair = SINK_CLIENT if server == "sink" else GRANT_READER
-        for backend in vanished:
-            outcome = self.denial_startup(server, backend)
+        for backend, outcome in zip(vanished, outcomes, strict=True):
             if outcome is None:
-                if logs is None:
-                    logs = ""
-                    with suppress(SmokeFailure, TimeoutError):
-                        logs = self.smoke.startup_logs(
-                            server, min(b["backend_start"] for b in vanished)
-                        )
-                outcome = self.logged_startup(server, backend, logs)
+                outcome = self.logged_startup(
+                    server, backend, logs_by_session.get(backend["startup_log"]["session"], [])
+                )
             if outcome is None:
                 unresolved.append(backend)
             else:
@@ -352,12 +360,16 @@ class Trace:
         sources = {**rollout_sources, **self.sink_sources(server, other_backends, pods)}
         for backend in unresolved:
             source = sources.get((backend["pid"], backend["backend_start"]))
-            if source is None or (
-                server == "sink" and not self.rollout_sink_vanish(backend, source)
+            if source is not None and (
+                server == "engine" or self.rollout_sink_vanish(backend, source)
             ):
-                require(False, "DB_STARTUP_VANISHED_" + server.upper())
-            else:
                 attributed.append({**backend, **source})
+            elif source is None and self.pre_auth_exit(
+                backend, logs_by_session.get(backend["startup_log"]["session"], [])
+            ):
+                terminal.append({**backend, "resolution": "pre_auth_exit"})
+            else:
+                require(False, "DB_STARTUP_VANISHED_" + server.upper())
 
     def sink_sources(
         self,
@@ -387,23 +399,68 @@ class Trace:
                 }
         return sources
 
-    def logged_startup(
-        self, server: str, backend: dict[str, Any], logs: str
-    ) -> dict[str, str] | None:
+    @staticmethod
+    def log_session(backend: dict[str, Any]) -> str:
         start = int(datetime.fromisoformat(backend["backend_start"]).timestamp())
+        return f"{start:x}.{backend['pid']:x}"
+
+    @staticmethod
+    def log_peer(backend: dict[str, Any]) -> str:
         addr, port = backend["client_addr"], backend["client_port"]
-        peer = "[local]" if addr is None and port == -1 else f"{addr}({port})"
-        session = f"{start:x}.{backend['pid']:x}"
+        return "[local]" if addr is None and port == -1 else f"{addr}({port})"
+
+    @staticmethod
+    def log_timestamp_us(line: re.Match[str]) -> int:
+        return int(line["seconds"]) * 1_000_000 + int(line["millis"]) * 1_000
+
+    def safe_log_line(self, line: str) -> str:
+        try:
+            self.smoke.evidence.check(line.encode())
+        except SmokeFailure:
+            return "[REDACTED]"
+        return line
+
+    def capture_startup_logs(
+        self, server: str, vanished: list[dict[str, Any]], query: Callable[[float, str], bytes]
+    ) -> dict[str, list[re.Match[str]]]:
+        if self.smoke.trace_host:
+            # Use the existing sampler connection to prompt a post-vanish log entry.
+            with suppress(SmokeFailure):
+                query(0.5, TRACE_LOG_CHECKPOINT)
+        logs = ""
+        with suppress(SmokeFailure, OSError, subprocess.TimeoutExpired):
+            logs = self.smoke.startup_logs(server, min(b["backend_start"] for b in vanished))
+        high_water_us = None
+        logs_by_session: dict[str, list[re.Match[str]]] = {}
+        for line in logs.split("\n"):
+            if match := STARTUP_LOG.fullmatch(line):
+                log_us = self.log_timestamp_us(match)
+                high_water_us = log_us if high_water_us is None else max(high_water_us, log_us)
+                logs_by_session.setdefault(match["session"], []).append(match)
+        for backend in vanished:
+            session = self.log_session(backend)
+            peer = self.log_peer(backend)
+            backend["startup_log"] = {
+                "session": session,
+                "peer": peer,
+                "high_water_us": high_water_us,
+                "lines": [
+                    self.safe_log_line(line.string)
+                    for line in logs_by_session.get(session, [])
+                    if line["peer"] == peer
+                ],
+            }
+        return logs_by_session
+
+    def logged_startup(
+        self, server: str, backend: dict[str, Any], logs: list[re.Match[str]]
+    ) -> dict[str, str] | None:
+        peer = backend["startup_log"]["peer"]
         limits = SINK_CLIENTS if server == "sink" else ENGINE_CLIENTS
-        for line in logs.splitlines():
-            header, separator, message = line.partition("|")
-            parts = header.split()
-            if not separator or len(parts) != 5 or parts[0] != "dur053-k6":
+        for line in logs:
+            if line["peer"] != peer:
                 continue
-            _, log_session, log_peer, _, timestamp = parts
-            if log_session != session or log_peer != peer:
-                continue
-            authorization = AUTHORIZATION.match(message)
+            authorization = AUTHORIZATION.match(line["message"])
             if authorization:
                 user, app = authorization.groups()
                 require((user, app) in limits, "DB_UNACCOUNTED_CLIENT_" + server.upper())
@@ -411,10 +468,37 @@ class Trace:
                     "resolution": "authorized",
                     "role": user,
                     "application": app,
-                    "log_session": session,
-                    "log_time": timestamp,
+                    "log_session": line["session"],
+                    "log_time": f"{line['seconds']}.{line['millis']}",
                 }
         return None
+
+    def pre_auth_exit(self, backend: dict[str, Any], logs: list[re.Match[str]]) -> bool:
+        addr, port = backend["client_addr"], backend["client_port"]
+        witness = backend["startup_log"]
+        vanished_at = backend["vanished_at_us"]
+        if (
+            not addr
+            or addr != self.smoke.trace_host
+            or not 0 < (port or 0) <= 65535
+            or backend["state"] != "starting"
+            or not is_starting(backend["usename"], backend["application_name"])
+            or witness["high_water_us"] is None
+            or witness["high_water_us"] <= vanished_at
+        ):
+            return False
+        receipt = re.compile(rf"LOG:\s+connection received: host={re.escape(addr)} port={port}")
+        return any(
+            line["peer"] == witness["peer"]
+            and line["sqlstate"] == "00000"
+            and self.log_timestamp_us(line) <= vanished_at
+            and receipt.fullmatch(line["message"])
+            for line in logs
+        ) and not any(
+            line["sqlstate"].startswith("28")
+            or AUTHENTICATION_OR_AUTHORIZATION.match(line["message"])
+            for line in logs
+        )
 
     def denial_probe(self, server: str, dsn: str, grant: dict) -> str:
         role, application = DENIAL_PROBES[server]
@@ -507,7 +591,7 @@ class Trace:
         previous_us = None
         outcome = "resolved"
         try:
-            with self.smoke.trace_session(server, role, TRACE) as query:
+            with self.smoke.trace_session(server, role) as query:
                 while True:
                     started = time.monotonic()
                     # The host deadline bounds transport waits. PostgreSQL timestamps
@@ -517,7 +601,7 @@ class Trace:
                     )
                     require(remaining > 0, unresolved)
                     try:
-                        sample = json.loads(query(remaining))
+                        sample = json.loads(query(remaining, TRACE))
                     except SmokeFailure as error:
                         if pending and str(error) == "PSQL" + suffix + "_TIMEOUT":
                             raise SmokeFailure(unresolved) from None
@@ -644,7 +728,7 @@ class Trace:
                         if vanished:
                             assert pods is not None
                             self.attribute_vanishes(
-                                server, vanished, pods, attributed, terminal, rollout_sources
+                                server, vanished, pods, attributed, terminal, rollout_sources, query
                             )
                         return
                     previous_us = captured_us
@@ -655,9 +739,7 @@ class Trace:
         except Exception as error:
             outcome = self.smoke.evidence.safe_reason(error)
             vanished_rows = (
-                {"vanished_backends": vanished}
-                if outcome.startswith("DB_STARTUP_VANISHED_")
-                else {}
+                {"vanished_backends": vanished} if vanished and "startup_log" in vanished[0] else {}
             )
             self.rejections.append(
                 {

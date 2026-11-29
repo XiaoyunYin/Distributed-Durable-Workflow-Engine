@@ -1923,3 +1923,18 @@ Anonymous startups count conservatively against the sink application's pool cap
 when evaluating this attribution. Connection and sampling limits and the
 existing authenticated and denial-probe witnesses continue to apply. This CI
 reliability change preserves registered K values and verdict rules.
+
+### B.13 Phase C trace-host pre-authentication exits (R445, pending review)
+
+Phase C enables PostgreSQL receipt, authentication, and authorization logging.
+A vanished-startup rejection retains redacted server log lines for the exact
+session and TCP peer, together with the log high-water timestamp when available.
+For an anonymous starting backend from the trace host, Phase C permits
+`pre_auth_exit` only when its exact session and peer have a connection receipt,
+the session has no authentication or authorization evidence, and a server log
+line is strictly later than the disappearance sample. Phase C continues to
+reject unexplained vanishes and to apply the two-vanish limit within each
+startup sampling window. Starting backends count toward the total connection
+budget, and the existing pod, authenticated-client and denial-probe witnesses
+continue to apply. This CI reliability change preserves the registered K values
+and measurement verdict rules.
