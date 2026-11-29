@@ -46,6 +46,8 @@ SAFE_CODE = re.compile(r"[A-Z][A-Z_0-9]{2,95}")
 LEGACY_ENV_NAMES = {
     "J4_PROVIDER_RESILIENCE",
     "J4_RECORDED_LLM_ACTIVITY",
+    "RUNTIME_J9A_STAGE_TIMINGS",
+    "RUNTIME_RELAY_FULL_BATCH_LOOP",
     "RUNTIME_TIMEOUT_RETRY_POLICY",
 }
 
@@ -62,6 +64,7 @@ def legacy_env(spec: dict) -> dict[str, str]:
             require(not container.get("envFrom"), "K6_LEGACY_OPAQUE_ENV")
             for entry in container.get("env", []):
                 name = entry["name"]
+                require(name != "RUNTIME_KAFKA_GENERATION", "K6_KAFKA_GENERATION")
                 if name in LEGACY_ENV_NAMES:
                     require(
                         entry.get("value") == "0" and "valueFrom" not in entry,

@@ -159,7 +159,19 @@ func lifecycleRoles(value string) (map[string]bool, error) {
 }
 
 func serveLifecycle(signalCtx context.Context) error {
+	relayConfig, err := runtimeRelayConfigFromEnvironment()
+	if err != nil {
+		return err
+	}
+	return serveLifecycleWithRelayConfig(signalCtx, relayConfig)
+}
+
+func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtimeRelayConfig) error {
 	if err := state.ValidateRecordedLLMMode(); err != nil {
+		return err
+	}
+	generation, err := transport.ConsumerGenerationFromEnvironment()
+	if err != nil {
 		return err
 	}
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -228,8 +240,12 @@ func serveLifecycle(signalCtx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if generation != (transport.ConsumerGeneration{}) {
+		slog.Info("Kafka consumer generation enabled", "roles", *rolesFlag,
+			"scheduler_consumer_id", generation.SchedulerID(), "worker_consumer_id", generation.WorkerID())
+	}
 	roleName := envOrDefault("RUNTIME_ROLE", "runtime")
-	metrics := telemetry.New(roleName)
+	metrics := telemetry.NewWithStageTimings(roleName, relayConfig.stageTimings)
 	tracing, err := telemetry.NewTracing(context.Background(), "durable-runtime-"+roleName, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 	if err != nil {
 		return err
@@ -269,13 +285,16 @@ func serveLifecycle(signalCtx context.Context) error {
 			return err
 		}
 	}
-	apiServer := api.NewServer(store).WithRoutes(routes).WithAuthentication(reviewer).WithDemandAuthentication(demandAuth).WithTracing(tracing).WithDemand(store, os.Getenv("RUNTIME_NAMESPACE"))
+	apiServer := api.NewServer(store).WithConsumerGeneration(generation).WithRoutes(routes).WithAuthentication(reviewer).WithDemandAuthentication(demandAuth).WithTracing(tracing).WithDemand(store, os.Getenv("RUNTIME_NAMESPACE"))
 	if k6.worker != nil {
 		k6.worker.Store = store
 		apiServer.WithK6WorkerControl(k6.worker)
 	}
 	apiHandler := apiServer.Handler()
 	handler := lifecycleHandlerWithAPI(roleName, handlerStore, metrics, tracing, &draining, apiHandler, routes == api.RoutesCombined)
+	if j4 != nil {
+		j4.expectsRelay = roles["relay"] || relayConfig.fullBatchLoop
+	}
 	server := &http.Server{Addr: *addr, Handler: j4.health(handler), TLSConfig: k6.tls, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -382,16 +401,22 @@ func serveLifecycle(signalCtx context.Context) error {
 				if err != nil {
 					return err
 				}
-				return transport.NewRelay(store, broker, transport.RelayConfig{OwnerID: owner, Tracing: tracing, Drain: drain,
+				relay := transport.NewRelay(store, broker, transport.RelayConfig{OwnerID: owner, Tracing: tracing, Drain: drain,
+					FullBatchLoop:      relayConfig.fullBatchLoop,
+					Metrics:            metrics,
 					AfterClaimBoundary: hook,
 					OnError:            func(err error) { metrics.RecordRelayFailure(); slog.Warn("relay pass failed", "error", err) },
-					OnSuccess:          func(transport.RelayReport) { metrics.MarkDurableReady() }}).Run(ctx)
+					OnSuccess:          func(transport.RelayReport) { metrics.MarkDurableReady() }})
+				if j4 != nil {
+					j4.relay.Store(relay)
+				}
+				return relay.Run(ctx)
 			})
 		}
 	}
 	if store != nil && roles["ingestor"] && len(brokers) > 0 {
 		ingestor = startRoleWithFailure(&group, recordFatal, func(ctx context.Context, drain <-chan struct{}) error {
-			return runIngestor(ctx, drain, store, brokers, wake)
+			return runIngestor(ctx, drain, store, brokers, wake, generation)
 		})
 	}
 	if store != nil && len(brokers) > 0 {

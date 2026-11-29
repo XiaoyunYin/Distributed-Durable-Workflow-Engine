@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -13,6 +14,77 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\((<[^>]+>|[^)]+)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 LINE_ANCHOR_RE = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
 REMOTE_SCHEMES = {"http", "https", "mailto", "tel", "data"}
+
+FENCE_RE = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
+LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
+QUOTE_RE = re.compile(r"^(?: {0,3}>[ \t]?)+")
+BACKTICKS_RE = re.compile(r"(\\*)`+")
+PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*(?:\n|$)")
+
+
+def prose_lines(contents: str) -> Iterator[str]:
+    """Replace fenced blocks with blank lines so spans cannot cross them."""
+    fence: tuple[str, int, int] | None = None
+    for line in contents.expandtabs(4).splitlines():
+        quote = QUOTE_RE.match(line)
+        body = line[quote.end() :] if quote else line
+        depth = quote[0].count(">") if quote else 0
+        match = FENCE_RE.fullmatch(body)
+        if fence is not None:
+            marker, fence_depth, indent = fence
+            body_indent = len(body) - len(body.lstrip())
+            if depth < fence_depth or (indent and body.strip() and body_indent < indent):
+                fence = None
+            else:
+                if (
+                    depth == fence_depth
+                    and match
+                    and len(match[1]) <= indent + 3
+                    and match[2].startswith(marker)
+                    and not match[3].strip()
+                ):
+                    fence = None
+                yield ""
+                continue
+        item = LIST_ITEM_RE.match(body)
+        if item:
+            match = FENCE_RE.fullmatch(body[item.end() :])
+        if match and (match[2][0] == "~" or "`" not in match[3]):
+            indent = item.end() if item else len(match[1]) if len(match[1]) > 3 else 0
+            fence = (match[2], depth, indent)
+            yield ""
+        else:
+            yield line
+
+
+def mask_inline_code(prose: str) -> str:
+    """Mask code spans while keeping surrounding link syntax, including code in labels."""
+    runs = [
+        (match.end(1), match.end(), len(match[1]) % 2) for match in BACKTICKS_RE.finditer(prose)
+    ]
+    next_end: dict[int, int] = {}
+    closings = []
+    for start, end, escaped in reversed(runs):
+        closings.append(next_end.get(end - start - escaped))
+        next_end[end - start] = end
+
+    parts = []
+    cursor = 0
+    for (start, _, escaped), close in zip(runs, reversed(closings), strict=True):
+        if start < cursor or close is None:
+            continue
+        start += escaped
+        parts.append(prose[cursor:start])
+        parts.append(" " * (close - start))
+        cursor = close
+    parts.append(prose[cursor:])
+    return "".join(parts)
+
+
+def link_targets(contents: str) -> Iterator[str]:
+    for paragraph in PARAGRAPH_BREAK_RE.split("\n".join(prose_lines(contents))):
+        for match in LINK_RE.finditer(mask_inline_code(paragraph)):
+            yield match[1].strip()
 
 
 def github_slug(text: str) -> str:
@@ -25,7 +97,7 @@ def github_slug(text: str) -> str:
 def heading_ids(path: Path) -> set[str]:
     seen: dict[str, int] = {}
     ids: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in prose_lines(path.read_text(encoding="utf-8")):
         match = HEADING_RE.match(line)
         if not match:
             continue
@@ -38,7 +110,16 @@ def heading_ids(path: Path) -> set[str]:
 
 def markdown_files(root: Path) -> list[Path]:
     result = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+        [
+            "git",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--deduplicate",
+            "--exclude-standard",
+            "--",
+            "*.md",
+        ],
         cwd=root,
         check=True,
         capture_output=True,
@@ -67,8 +148,7 @@ def main() -> int:
         except UnicodeDecodeError as exc:
             errors.append(f"{source.relative_to(root)}: not UTF-8: {exc}")
             continue
-        for match in LINK_RE.finditer(contents):
-            target = match.group(1).strip()
+        for target in link_targets(contents):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
             parsed = urlsplit(target)
@@ -117,8 +197,8 @@ def main() -> int:
         print("\n".join(f"- {error}" for error in errors))
         return 1
     print(
-        f"Public Markdown link check PASS: {checked} local links "
-        f"across {len(files)} Markdown files."
+        "Public Markdown link check PASS: "
+        f"{checked} local links across {len(files)} Markdown files."
     )
     return 0
 
