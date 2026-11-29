@@ -1171,19 +1171,12 @@ def test_disk_reclaim_precedes_admission_and_survives_capacity_refusal(
 
 
 def test_stop_retains_conclusive_failure_when_teardown_fails(monkeypatch, hosted_args):
-    class HostStub:
-        def __init__(self, scratch, raw, name, images, deadline_ns):
-            self.scratch, self.raw, self.name, self.images = scratch, raw, name, images
+    def remove_namespace(self, namespace):
+        if namespace != "j4-journal":
+            raise RuntimeError("synthetic reset failure")
 
-        def bootstrap(self, output):
-            pass
-
-        def remove_namespace(self, namespace):
-            if namespace != "j4-journal":
-                raise RuntimeError("synthetic reset failure")
-
-        def destroy(self):
-            raise RuntimeError("synthetic teardown failure")
+    def destroy(self):
+        raise RuntimeError("synthetic teardown failure")
 
     class FailedCell:
         def __init__(self, topology, case):
@@ -1203,7 +1196,9 @@ def test_stop_retains_conclusive_failure_when_teardown_fails(monkeypatch, hosted
     inventory = {"cpus": 4, "ram_bytes": 16 << 30, "free_bytes": 20 << 30}
     monkeypatch.setattr(campaign, "hosted_job", lambda *args: {"id": 43})
     monkeypatch.setattr(campaign, "runner_inventory", lambda _: inventory)
-    monkeypatch.setattr(campaign, "Host", HostStub)
+    monkeypatch.setattr(campaign.Host, "bootstrap", lambda self, output: None)
+    monkeypatch.setattr(campaign.Host, "remove_namespace", remove_namespace)
+    monkeypatch.setattr(campaign.Host, "destroy", destroy)
     monkeypatch.setattr(campaign, "Topology", topology)
     monkeypatch.setattr(campaign, "Cell", FailedCell)
     monkeypatch.setattr(campaign, "seal_images", lambda host, images, output, prior: images)

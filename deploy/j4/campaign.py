@@ -21,6 +21,7 @@ from workers.recorded_wire import STUB_PATH, CallIdentity
 
 from deploy.j4.cells import Cell, case_input
 from deploy.j4.checker import check, negative_controls
+from deploy.j4.diagnostics import Scan, environment_values, write_failure
 from deploy.j4.evidence import (
     BOOTSTRAP,
     CELL,
@@ -91,6 +92,7 @@ def tracked_inputs() -> dict:
         ROOT / "uv.lock",
         ROOT / "scripts/dur053_k3.py",
         ROOT / "scripts/dur053_k3_policy.py",
+        ROOT / "scripts/dur053_k6_b_evidence.py",
         ROOT / "scripts/dur053_prerequisites.py",
         *sorted((ROOT / "python/workers").glob("recorded_*.py")),
         *sorted((ROOT / "deploy/j4").glob("*.py")),
@@ -221,7 +223,9 @@ def check_raw(path: Path, trace: dict) -> None:
 
 
 def github(path: str) -> dict:
-    return json.loads(subprocess.check_output(["gh", "api", path], cwd=ROOT, timeout=30))
+    return json.loads(subprocess.check_output(
+        ["gh", "api", path], cwd=ROOT, timeout=30, stderr=subprocess.PIPE,
+    ))
 
 
 def hosted_job(repo, run_id, attempt, mode):
@@ -280,6 +284,7 @@ def load_qualification(args, scratch: Path, revision: str) -> tuple[Path, dict]:
             ["gh", "api", f"{base}/artifacts/{artifact_id}/zip"],
             cwd=ROOT,
             stdout=out,
+            stderr=subprocess.PIPE,
             check=True,
             timeout=240,
         )
@@ -346,15 +351,21 @@ def check_stub_reopen(witness: dict) -> None:
 def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
     destination.mkdir()
     try:
-        with ExitStack() as stack:
+        with ExitStack() as stack, host.failure_guard(destination.parent):
+            host.mark("bootstrap.journal-namespace", overlay.namespace)
             t = Topology(host, overlay, destination, stack)
             t.apply(overlay.bootstrap())
             manifests = overlay.service_pods(t.service("kafka"), LOCK["postgres"], LOCK["kafka"])
             stub = [obj for obj in manifests if obj["metadata"]["name"] in {"j4-stub", "stub"}]
+            host.mark("bootstrap.journal-stub-apply")
             t.apply(stub)
+            host.mark("bootstrap.journal-stub-ready")
             t.ready("stub")
+            host.mark("bootstrap.journal-stub-forward")
             port = t.forward("stub")
+            host.mark("bootstrap.journal-stub-health")
             t.http_ready("stub")
+            host.mark("bootstrap.journal-first-write")
             journal = t.raw / "stub/stub.jsonl"
             call = CallIdentity(
                 overlay.cell,
@@ -389,11 +400,17 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
                 "J4 initial persisted stub journal",
             )
             uid = t.object("pod", "stub")["metadata"]["uid"]
+            host.mark("bootstrap.journal-stub-delete")
             t.kube("delete", "pod", "stub", "--wait=true", "--timeout=30s", timeout=35)
+            host.mark("bootstrap.journal-replacement-apply")
             host.apply([obj for obj in stub if obj["kind"] == "Pod"])
+            host.mark("bootstrap.journal-replacement-ready")
             t.ready("stub")
+            host.mark("bootstrap.journal-replacement-forward")
             port = t.forward("stub")
+            host.mark("bootstrap.journal-replacement-health")
             t.http_ready("stub")
+            host.mark("bootstrap.journal-reopen")
             replacement = t.object("pod", "stub")["metadata"]["uid"]
             second, _ = post(port)
             after = wait_for(
@@ -413,7 +430,9 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
             check_stub_reopen(witness)
             write_json(destination / "reopen.json", witness)
     finally:
-        host.remove_namespace(overlay.namespace)
+        host.mark("bootstrap.journal-reset", overlay.namespace)
+        with host.failure_guard(destination.parent):
+            host.remove_namespace(overlay.namespace)
 
 
 def export_raw(raw: Path, destination: Path):
@@ -505,6 +524,7 @@ def run_cells(host, output, record, selection, started, allowances):
     revision, cells = record["source_revision"], record["cells"]
     known_failure = False
     for index, row in enumerate(cells):
+        host.mark("cell.admission", row["cell"])
         needed = admit(cells[index:], allowances, time.monotonic() - started, bootstrap=False)
         row["forecast_seconds"] = needed
         row["runner"] = runner_inventory(host.scratch)
@@ -524,8 +544,9 @@ def run_cells(host, output, record, selection, started, allowances):
         )
         cell = None
         row["status"] = "invalid"
+        host.mark("overlay.prepare")
         try:
-            with ExitStack() as stack:
+            with ExitStack() as stack, host.failure_guard(output):
                 cell = Cell(
                     Topology(host, overlay, out, stack),
                     {key: row[key] for key in ("cell", "arm", "repeat")},
@@ -543,7 +564,8 @@ def run_cells(host, output, record, selection, started, allowances):
                 row["status"], row["verdict"] = verdict["status"], verdict
                 known_failure |= verdict["status"] == "fail"
         except Exception as exc:
-            row["error"] = f"{type(exc).__name__}: {exc}"
+            host.retain_failure(output, exc)
+            row["error"] = failure_message(exc)
             if cell:
                 try:
                     cell.run.update(cell.t.traces())
@@ -565,13 +587,19 @@ def run_cells(host, output, record, selection, started, allowances):
         allowances[row["arm"]] = max(allowances.get(row["arm"], 0), row["elapsed_seconds"])
         if row["elapsed_seconds"] > CELL and row["status"] == "pass":
             row["status"], row["error"] = "invalid", "J4 cell deadline"
+            host.mark("cell.deadline")
+            host.retain_failure(output, TimeoutError())
         reset_started = time.monotonic()
         terminal = index + 1 == len(cells) or row["status"] != "pass"
         if terminal:
             record["closeout_started_unix"] = time.time()
+        if row["status"] != "pass" and "verdict" in row:
+            host.retain_failure(output, ValueError("J4 cell verdict stopped the campaign"))
         host.deadline_ns = time.monotonic_ns() + RESET * SECOND
         try:
+            host.mark("cell.namespace-reset")
             host.remove_namespace(overlay.namespace)
+            host.mark("cell.raw-export")
             export_raw(host.raw / overlay.cell, out)
             shutil.rmtree(host.raw / overlay.cell)
             if (host.raw / overlay.cell).exists():
@@ -580,14 +608,17 @@ def run_cells(host, output, record, selection, started, allowances):
                 check_raw(out, cell.run)
             row["cleanup"] = "pass"
         except Exception as exc:
+            host.retain_failure(output, exc)
             row["cleanup"] = "invalid"
-            row["cleanup_error"] = f"{type(exc).__name__}: {exc}"
+            row["cleanup_error"] = failure_message(exc)
             if row["status"] == "pass":
                 row["status"] = "invalid"
         row["reset_seconds"] = time.monotonic() - reset_started
         if row["reset_seconds"] > RESET and row["status"] == "pass":
             row["status"], row["cleanup"] = "invalid", "invalid"
             row["cleanup_error"] = "J4 reset deadline"
+            host.mark("cell.reset-deadline")
+            host.retain_failure(output, TimeoutError())
         if not terminal:
             allowances["reset"] = max(allowances.get("reset", 0), row["reset_seconds"])
         write_json(output / "campaign.json", record)
@@ -596,15 +627,19 @@ def run_cells(host, output, record, selection, started, allowances):
     return "pass", reset_started
 
 
+def failure_message(error: Exception) -> str:
+    return Scan(environment_values(os.environ)).text(f"{type(error).__name__}: {error}")
+
+
 def campaign(args) -> int:
     output, scratch = args.output.resolve(), args.scratch.resolve()
     if output == scratch or scratch in output.parents or output in scratch.parents:
         raise ValueError("J4 evidence and job scratch must be distinct siblings")
     # The workflow creates this directory for bootstrap and reclaim evidence.
     output.mkdir(parents=True, exist_ok=True)
-    scratch.mkdir(parents=True)
-    revision = os.environ["GITHUB_SHA"]
-    run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    revision = os.environ.get("GITHUB_SHA", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     start = time.monotonic()
     if args.job_started:
         # Include workflow setup in the cap and bootstrap allowance.
@@ -626,24 +661,35 @@ def campaign(args) -> int:
     }
     allowances = {}
     closeout = None
+    scratch_created = False
+    stage = "bootstrap.initialize"
     try:
+        scratch.mkdir(parents=True)
+        scratch_created = True
+        stage = "bootstrap.admission"
         if (
             os.environ["RUNNER_ENVIRONMENT"] != "github-hosted"
             or not re.fullmatch(r"[1-9][0-9]*", run_id)
             or attempt != "1"
             or not re.fullmatch(r"[0-9a-f]{40}", revision)
             or args.reviewed_head != revision
-            or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            or subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.PIPE,
+            ).strip()
             != revision
-            or subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()
+            or subprocess.check_output(
+                ["git", "status", "--porcelain"], cwd=ROOT, stderr=subprocess.PIPE,
+            ).strip()
             or github(f"repos/{os.environ['GITHUB_REPOSITORY']}")["private"] is not False
         ):
             raise ValueError("J4 requires a clean reviewed exact-head public hosted first attempt")
         record["forecast_seconds"] = admit(record["cells"], {}, 0, bootstrap=True)
+        stage = "bootstrap.relay-preflight"
         # This must precede artifact loading, candidate builds and all kind work.
         selection = relay_selection(read_json(REGISTRY), args.relay_switch, args.relay_value)
         require_runtime_reader(ROOT / RELAY_READER)
         record["relay_selection"] = selection.environment()
+        stage = "bootstrap.runner-capacity"
         record["job_id"] = hosted_job(os.environ["GITHUB_REPOSITORY"], run_id, attempt, args.mode)[
             "id"
         ]
@@ -654,6 +700,7 @@ def campaign(args) -> int:
         images = {role: {"tag": f"j4-{role}:{revision}"} for role in ("runtime", "worker")}
         prior = None
         if args.mode == "measurement":
+            stage = "bootstrap.qualification-inputs"
             prior, qualification = load_qualification(args, scratch, revision)
             if (
                 qualification["inputs"] != inputs
@@ -670,15 +717,18 @@ def campaign(args) -> int:
                 "review_round": args.review_round,
                 "reviewed_head": args.reviewed_head,
             }
+        stage = "bootstrap.forecast"
         record["admitted_seconds"] = admit(
             record["cells"], allowances, time.monotonic() - start, bootstrap=True
         )
+        stage = "bootstrap.host"
         raw = scratch / "live"
         raw.mkdir()
         host = Host(scratch, raw, name, images, int((start + BOOTSTRAP) * SECOND))
         record["images"] = seal_images(host, images, output, prior)
         host.bootstrap(output)
         if args.mode == "qualification":
+            host.mark("bootstrap.journal-prepare", "j4-journal")
             reopen = Overlay(
                 "j4-journal",
                 "j4-journal",
@@ -689,17 +739,24 @@ def campaign(args) -> int:
                 selection,
             )
             verify_stub_reopen(host, reopen, output / "journal-reopen")
+            host.mark("bootstrap.journal-export")
             export_raw(host.raw / reopen.cell, output / "journal-reopen")
             shutil.rmtree(host.raw / reopen.cell)
         allowances["bootstrap"] = max(allowances.get("bootstrap", 0), time.monotonic() - start)
+        host.mark("bootstrap.deadline")
         if time.monotonic() - start > BOOTSTRAP:
             raise TimeoutError("J4 bootstrap deadline")
         record["status"], closeout = run_cells(host, output, record, selection, start, allowances)
         if record["status"] == "pass" and args.mode == "qualification":
+            host.mark("closeout.checker-controls")
             source = json.loads((output / "provider-resilience/j4-b0-1/cell.json").read_bytes())
             record["checker_controls"] = negative_controls(source, output / "checker-controls")
     except Exception as exc:
-        record["error"] = f"{type(exc).__name__}: {exc}"
+        if host:
+            host.retain_failure(output, exc)
+        else:
+            write_failure(output, stage, exc)
+        record["error"] = failure_message(exc)
         if record["status"] != "fail":
             record["status"] = "invalid"
     finally:
@@ -709,26 +766,32 @@ def campaign(args) -> int:
         if host:
             host.deadline_ns = int((closeout + CLOSEOUT) * SECOND)
             try:
+                host.mark("closeout.cluster-teardown")
                 host.destroy()
+                host.mark("closeout.raw-export")
                 export_raw(host.raw, output / "retained-after-stop")
                 shutil.rmtree(host.raw)
                 if host.raw.exists():
                     raise ValueError("J4 live journal directory survived teardown")
+                host.mark("closeout.image-teardown")
                 for image in sorted(host.loaded):
                     host.cmd(["docker", "image", "rm", image])
                 record["cleanup"] = "pass"
             except Exception as exc:
+                host.retain_failure(output, exc)
                 if record["status"] != "fail":
                     record["status"] = "invalid"
                 record["cleanup"] = "invalid"
-                record["cleanup_error"] = f"{type(exc).__name__}: {exc}"
+                record["cleanup_error"] = failure_message(exc)
                 try:
                     export_raw(host.raw, output / "retained-after-stop")
                 except Exception as export_error:
                     record["retained_export_error"] = type(export_error).__name__
         try:
-            shutil.rmtree(scratch)
+            if scratch_created:
+                shutil.rmtree(scratch)
         except OSError as exc:
+            write_failure(output, "closeout.scratch-cleanup", exc)
             if record["status"] != "fail":
                 record["status"] = "invalid"
             record["cleanup"] = "invalid"
@@ -743,6 +806,7 @@ def campaign(args) -> int:
         if time.monotonic() - closeout > CLOSEOUT and record["status"] == "pass":
             record["status"] = "invalid"
             record["error"] = "J4 closeout deadline"
+            write_failure(output, "closeout.deadline", TimeoutError())
         write_json(output / "campaign.json", record)
         seal(output)
         if record["status"] == "pass":
@@ -750,7 +814,8 @@ def campaign(args) -> int:
                 replay(output)
             except Exception as exc:
                 record["status"] = "invalid"
-                record["replay_error"] = f"{type(exc).__name__}: {exc}"
+                record["replay_error"] = failure_message(exc)
+                write_failure(output, "closeout.replay", exc)
                 write_json(output / "campaign.json", record)
                 seal(output)
     return int(record["status"] != "pass")
