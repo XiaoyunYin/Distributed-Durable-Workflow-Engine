@@ -17,7 +17,7 @@ from deploy.j4.qualification import (
     require_clock_continuity,
     require_probe_evidence,
 )
-from deploy.j4.relay_preflight import RelaySelection, relay_selection
+from deploy.j4.relay_preflight import RELAY_SWITCH, RelaySelection, relay_selection
 
 PIN = "postgres@sha256:" + "e" * 64
 KAFKA = "kafka@sha256:" + "f" * 64
@@ -91,7 +91,7 @@ def overlay(arm: str = "C2") -> Overlay:
         "workflow",
         "j4-runtime:revision",
         "j4-worker:revision",
-        RelaySelection("SYNTHETIC_RELAY", "1"),
+        RelaySelection(),
     )
 
 
@@ -143,10 +143,11 @@ def test_worker_and_runtime_have_explicit_private_control_lanes() -> None:
     runtime = case.runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-worker-addr=0.0.0.0:8083" in runtime["args"]
     assert runtime["args"][-2:] == ["--j4-c2-workflow", "workflow"]
-    assert {"name": "SYNTHETIC_RELAY", "value": "1"} in runtime["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in runtime["env"]
     mutant = overlay("B5").runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-fixed-delay-control" in mutant["args"]
     assert {"name": "J4_PROVIDER_RESILIENCE", "value": "1"} in mutant["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in mutant["env"]
 
 
 def test_calico_policy_refuses_wider_running_egress() -> None:

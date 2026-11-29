@@ -30,6 +30,7 @@ from deploy.j4.evidence import (
     admit,
     digest,
     read_jsonl,
+    registered_plan,
     schedule,
     seal,
     verify_index,
@@ -37,7 +38,13 @@ from deploy.j4.evidence import (
 )
 from deploy.j4.host import LOCK, Host, Topology, seal_images, wait_for
 from deploy.j4.overlay import ROOT, Overlay
-from deploy.j4.relay_preflight import read_json, relay_selection
+from deploy.j4.relay_preflight import (
+    RELAY_READER,
+    RelaySelection,
+    read_json,
+    relay_selection,
+    require_runtime_reader,
+)
 
 PROTOCOL = ROOT / "experiments/portfolio/recorded-llm-recovery/protocol.md"
 WORKFLOW = ROOT / ".github/workflows/j4.yml"
@@ -45,23 +52,10 @@ REGISTRY = ROOT / "deploy/runtime-switches.json"
 HEX = "[0-9a-f]{64}"
 
 
-def registered_plan(mode: str) -> list[dict]:
-    return [
-        {
-            **case,
-            "status": "unperformed",
-            "path": ("provider-resilience/" if case["arm"].startswith("B") else "") + case["cell"],
-        }
-        for case in schedule(mode)
-    ]
-
-
-def runner_inventory(scratch, required):
+def runner_inventory(scratch):
     ram = int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]) * 1024
     free = shutil.disk_usage(scratch).free
     cpus = len(os.sched_getaffinity(0))
-    if cpus < 4 or ram < 12 * (1 << 30) or free < required * (1 << 30):
-        raise ValueError("J4 hosted runner minimum CPU, RAM or disk was not met")
     return {
         "cpus": cpus,
         "ram_bytes": ram,
@@ -73,16 +67,31 @@ def runner_inventory(scratch, required):
     }
 
 
+def require_runner_capacity(inventory, minimum_free_gib):
+    if (
+        inventory["cpus"] < 4
+        or inventory["ram_bytes"] < 12 * (1 << 30)
+        or inventory["free_bytes"] < minimum_free_gib * (1 << 30)
+    ):
+        raise ValueError("J4 hosted runner minimum CPU, RAM or disk was not met")
+
+
 def tracked_inputs() -> dict:
     files = [
         PROTOCOL,
         WORKFLOW,
         REGISTRY,
+        ROOT / RELAY_READER,
+        ROOT / "cmd/runtime/j4.go",
+        ROOT / "cmd/runtime/lifecycle.go",
         ROOT / "deploy/k8s/tools.lock.json",
         ROOT / "deploy/k8s/kind-cluster.yaml",
         ROOT / "deploy/k8s/Dockerfile",
         ROOT / "requirements-worker.txt",
         ROOT / "uv.lock",
+        ROOT / "scripts/dur053_k3.py",
+        ROOT / "scripts/dur053_k3_policy.py",
+        ROOT / "scripts/dur053_prerequisites.py",
         *sorted((ROOT / "python/workers").glob("recorded_*.py")),
         *sorted((ROOT / "deploy/j4").glob("*.py")),
         ROOT / "deploy/j4/Dockerfile",
@@ -95,32 +104,67 @@ def tracked_inputs() -> dict:
 def replay(path: Path) -> dict:
     verify_index(path)
     result = json.loads((path / "campaign.json").read_bytes())
-    if result["status"] != "pass" or result["cleanup"] != "pass":
+    if (
+        result["schema"] != "j4.campaign.v1"
+        or result["status"] != "pass"
+        or result["cleanup"] != "pass"
+    ):
         raise ValueError("J4 rehearsal or campaign did not pass")
+    revision = result["source_revision"]
+    if result["run_attempt"] != "1" or result["reviewed_head"] != revision:
+        raise ValueError("J4 replay requires a reviewed exact-head first attempt")
+    selection = RelaySelection()
+    if result["relay_selection"] != selection.environment():
+        raise ValueError("J4 replay relay selection differs from the registered mode")
+    verify_stage_allowances(result["allowances"])
+    for role in ("runtime", "worker"):
+        image = result["images"][role]
+        if (
+            image["tag"] != f"j4-{role}:{revision}"
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", image["id"])
+            or not re.fullmatch(HEX, image["archive_sha256"])
+            or (
+                result["mode"] == "qualification"
+                and digest(path / "images" / f"{role}.tar.gz") != image["archive_sha256"]
+            )
+        ):
+            raise ValueError(f"J4 replay image seal differs for {role}")
     expected = registered_plan(result["mode"])
     if len(expected) != len(result["cells"]):
         raise ValueError("J4 replay cohort population differs")
     for registered, row in zip(expected, result["cells"], strict=True):
         if any(row[k] != registered[k] for k in ("arm", "cell", "repeat", "path")):
             raise ValueError("J4 replay cohort order or identity differs")
-        trace = json.loads((path / row["path"] / "cell.json").read_bytes())
+        cell_path = path / row["path"]
+        trace = json.loads((cell_path / "cell.json").read_bytes())
         verdict = check(trace)
         if (
             trace["cell"] != row["cell"]
             or trace["arm"] != row["arm"]
+            or trace["repeat"] != row["repeat"]
+            or trace["namespace"] != row["cell"]
             or verdict != row.get("verdict")
             or verdict["status"] != "pass"
             or row["status"] != "pass"
             or row["cleanup"] != "pass"
+            or row.get("accepted") is not True
             or row["counts"] != cell_counts(trace)
         ):
             raise ValueError(f"J4 independent replay differed for {row['cell']}")
-        check_raw(path / row["path"], trace)
+        check_raw(cell_path, trace)
+        check_relay(cell_path, selection, revision, result["images"]["runtime"]["id"])
     if result["counts"] != counts(result["cells"]):
         raise ValueError("J4 replay aggregate counts differ")
     if result["mode"] == "qualification":
         controls = path / "checker-controls"
         verdicts = json.loads((controls / "verdicts.json").read_bytes())
+        if result["checker_controls"] != verdicts:
+            raise ValueError("J4 qualification checker ledger differs")
+        reopen = path / "journal-reopen"
+        witness = json.loads((reopen / "reopen.json").read_bytes())
+        check_stub_reopen(witness)
+        if read_jsonl(reopen / "raw/stub/stub.jsonl") != witness["after"]:
+            raise ValueError("J4 qualification retained stub reopen journal differs")
         b0 = json.loads((path / "provider-resilience/j4-b0-1/cell.json").read_bytes())
         with TemporaryDirectory() as tmp:
             if negative_controls(b0, Path(tmp)) != verdicts:
@@ -133,6 +177,31 @@ def replay(path: Path) -> dict:
                 ):
                     raise ValueError("J4 qualification mutated evidence differs")
     return result
+
+
+def verify_stage_allowances(allowances: dict) -> None:
+    limits = {"bootstrap": BOOTSTRAP, "reset": RESET, "closeout": CLOSEOUT}
+    limits.update(dict.fromkeys((case["arm"] for case in schedule("qualification")), CELL))
+    if set(allowances) != set(limits) or any(
+        type(allowances[stage]) not in (int, float) or not 0 < allowances[stage] <= limit
+        for stage, limit in limits.items()
+    ):
+        raise ValueError("J4 successful evidence must meet all registered stage allowances")
+
+
+def check_relay(path: Path, selection: RelaySelection, revision: str, image_id: str) -> None:
+    selection.confirm(read_json(path / "relay.json"), revision, image_id)
+    images = json.loads((path / "images.json").read_bytes())
+    overlay = json.loads((path / "overlay.json").read_bytes())
+    runtime = [
+        obj for obj in overlay if obj["kind"] == "Pod" and obj["metadata"]["name"] == "runtime"
+    ]
+    if len(runtime) != 1 or images["runtime"] != image_id:
+        raise ValueError("J4 replay runtime image or overlay identity differs")
+    (container,) = runtime[0]["spec"]["containers"]
+    switches = [entry for entry in container["env"] if entry["name"] == selection.name]
+    if container.get("envFrom") or switches != [{"name": selection.name, "value": selection.value}]:
+        raise ValueError("J4 replay runtime overlay lacks the explicit repaired relay")
 
 
 def check_raw(path: Path, trace: dict) -> None:
@@ -168,7 +237,7 @@ def load_qualification(args, scratch: Path, revision: str) -> tuple[Path, dict]:
         args.reviewed_head != revision
         or not re.fullmatch(r"[1-9][0-9]*", args.review_round)
         or not re.fullmatch(r"[1-9][0-9]*", args.qualification_run)
-        or not re.fullmatch(r"[1-9][0-9]*", args.qualification_attempt)
+        or args.qualification_attempt != "1"
         or not re.fullmatch(HEX, args.qualification_digest)
     ):
         raise ValueError(
@@ -181,9 +250,19 @@ def load_qualification(args, scratch: Path, revision: str) -> tuple[Path, dict]:
     )
     base = f"repos/{repo}/actions"
     metadata = github(f"{base}/runs/{run_id}/attempts/{attempt}")
-    if (metadata["head_sha"], metadata["path"].split("@")[0], metadata["conclusion"]) != (
+    if (
+        str(metadata["id"]),
+        metadata["head_sha"],
+        metadata["path"].split("@")[0],
+        metadata["event"],
+        metadata["run_attempt"],
+        metadata["conclusion"],
+    ) != (
+        run_id,
         revision,
         ".github/workflows/j4.yml",
+        "workflow_dispatch",
+        1,
         "success",
     ):
         raise ValueError("J4 measurement qualification run does not match this candidate")
@@ -250,6 +329,20 @@ def load_qualification(args, scratch: Path, revision: str) -> tuple[Path, dict]:
     return target, record
 
 
+def check_stub_reopen(witness: dict) -> None:
+    before, after = witness["before"], witness["after"]
+    if (
+        not witness["old_pod"]
+        or not witness["new_pod"]
+        or witness["old_pod"] == witness["new_pod"]
+        or len(before) != 3
+        or len(after) != 6
+        or after[:3] != before
+        or after[3]["branch"] != "duplicate_id"
+    ):
+        raise ValueError("J4 stub replacement did not reopen the nonempty journal")
+
+
 def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
     destination.mkdir()
     try:
@@ -312,16 +405,13 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
             if (
                 first != 200
                 or payload["provider_call_id"] != call.call_id
-                or uid == replacement
                 or second != 400
                 or not after.startswith(before)
-                or rows[3]["branch"] != "duplicate_id"
             ):
                 raise ValueError("J4 stub replacement did not reopen the nonempty journal")
-            write_json(
-                destination / "reopen.json",
-                {"old_pod": uid, "new_pod": replacement, "before": rows[:3], "after": rows},
-            )
+            witness = {"old_pod": uid, "new_pod": replacement, "before": rows[:3], "after": rows}
+            check_stub_reopen(witness)
+            write_json(destination / "reopen.json", witness)
     finally:
         host.remove_namespace(overlay.namespace)
 
@@ -417,7 +507,8 @@ def run_cells(host, output, record, selection, started, allowances):
     for index, row in enumerate(cells):
         needed = admit(cells[index:], allowances, time.monotonic() - started, bootstrap=False)
         row["forecast_seconds"] = needed
-        row["runner"] = runner_inventory(host.scratch, 10)
+        row["runner"] = runner_inventory(host.scratch)
+        require_runner_capacity(row["runner"], 10)
         began = time.monotonic()
         host.deadline_ns = time.monotonic_ns() + CELL * SECOND
         out = output / row["path"]
@@ -475,6 +566,9 @@ def run_cells(host, output, record, selection, started, allowances):
         if row["elapsed_seconds"] > CELL and row["status"] == "pass":
             row["status"], row["error"] = "invalid", "J4 cell deadline"
         reset_started = time.monotonic()
+        terminal = index + 1 == len(cells) or row["status"] != "pass"
+        if terminal:
+            record["closeout_started_unix"] = time.time()
         host.deadline_ns = time.monotonic_ns() + RESET * SECOND
         try:
             host.remove_namespace(overlay.namespace)
@@ -494,18 +588,20 @@ def run_cells(host, output, record, selection, started, allowances):
         if row["reset_seconds"] > RESET and row["status"] == "pass":
             row["status"], row["cleanup"] = "invalid", "invalid"
             row["cleanup_error"] = "J4 reset deadline"
-        allowances["reset"] = max(allowances.get("reset", 0), row["reset_seconds"])
+        if not terminal:
+            allowances["reset"] = max(allowances.get("reset", 0), row["reset_seconds"])
         write_json(output / "campaign.json", record)
         if row["status"] != "pass":
-            return "fail" if known_failure else "invalid"
-    return "pass"
+            return ("fail" if known_failure else "invalid"), (reset_started if terminal else None)
+    return "pass", reset_started
 
 
 def campaign(args) -> int:
     output, scratch = args.output.resolve(), args.scratch.resolve()
     if output == scratch or scratch in output.parents or output in scratch.parents:
         raise ValueError("J4 evidence and job scratch must be distinct siblings")
-    output.mkdir(parents=True)
+    # The workflow creates this directory for bootstrap and reclaim evidence.
+    output.mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True)
     revision = os.environ["GITHUB_SHA"]
     run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
@@ -520,6 +616,7 @@ def campaign(args) -> int:
         "mode": args.mode,
         "campaign_id": name,
         "source_revision": revision,
+        "reviewed_head": args.reviewed_head,
         "run_id": run_id,
         "run_attempt": attempt,
         "cells": registered_plan(args.mode),
@@ -528,27 +625,32 @@ def campaign(args) -> int:
         "cost_usd": 0,
     }
     allowances = {}
+    closeout = None
     try:
         if (
             os.environ["RUNNER_ENVIRONMENT"] != "github-hosted"
-            or not re.fullmatch(r"j4-\d+-\d+", name)
+            or not re.fullmatch(r"[1-9][0-9]*", run_id)
+            or attempt != "1"
             or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or args.reviewed_head != revision
             or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             != revision
             or subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()
-            or github(f"repos/{os.environ['GITHUB_REPOSITORY']}")["private"]
+            or github(f"repos/{os.environ['GITHUB_REPOSITORY']}")["private"] is not False
         ):
-            raise ValueError("J4 requires a clean exact-head public GitHub-hosted runner at $0")
+            raise ValueError("J4 requires a clean reviewed exact-head public hosted first attempt")
         record["forecast_seconds"] = admit(record["cells"], {}, 0, bootstrap=True)
         # This must precede artifact loading, candidate builds and all kind work.
         selection = relay_selection(read_json(REGISTRY), args.relay_switch, args.relay_value)
+        require_runtime_reader(ROOT / RELAY_READER)
+        record["relay_selection"] = selection.environment()
         record["job_id"] = hosted_job(os.environ["GITHUB_REPOSITORY"], run_id, attempt, args.mode)[
             "id"
         ]
-        record["runner"] = runner_inventory(scratch, 20)
+        record["runner"] = runner_inventory(scratch)
+        require_runner_capacity(record["runner"], 20)
         inputs = tracked_inputs()
         record["inputs"] = inputs
-        record["relay_selection"] = selection.environment()
         images = {role: {"tag": f"j4-{role}:{revision}"} for role in ("runtime", "worker")}
         prior = None
         if args.mode == "measurement":
@@ -592,7 +694,7 @@ def campaign(args) -> int:
         allowances["bootstrap"] = max(allowances.get("bootstrap", 0), time.monotonic() - start)
         if time.monotonic() - start > BOOTSTRAP:
             raise TimeoutError("J4 bootstrap deadline")
-        record["status"] = run_cells(host, output, record, selection, start, allowances)
+        record["status"], closeout = run_cells(host, output, record, selection, start, allowances)
         if record["status"] == "pass" and args.mode == "qualification":
             source = json.loads((output / "provider-resilience/j4-b0-1/cell.json").read_bytes())
             record["checker_controls"] = negative_controls(source, output / "checker-controls")
@@ -601,8 +703,9 @@ def campaign(args) -> int:
         if record["status"] != "fail":
             record["status"] = "invalid"
     finally:
-        closeout = time.monotonic()
-        record["closeout_started_unix"] = time.time()
+        if closeout is None:
+            closeout = time.monotonic()
+            record["closeout_started_unix"] = time.time()
         if host:
             host.deadline_ns = int((closeout + CLOSEOUT) * SECOND)
             try:
