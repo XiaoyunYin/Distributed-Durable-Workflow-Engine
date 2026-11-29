@@ -9,6 +9,7 @@ on:
       - 'internal/api/**'
       - 'internal/engine/**'
       - 'internal/state/**'
+      - 'internal/transport/**'
       - 'internal/invariants/k6v1/**'
       - 'migrations/**'
       - 'python/workers/**'
@@ -31,13 +32,13 @@ on:
         description: Successful exact-head qualification run ID (measurement)
         type: string
       qualification_attempt:
-        description: Qualification run attempt (measurement)
+        description: Qualification run attempt, must be 1 (measurement)
         type: string
       qualification_digest:
         description: Reviewed qualification artifact SHA-256, without prefix (measurement)
         type: string
       reviewed_head:
-        description: Full reviewed qualification source revision (measurement)
+        description: Full reviewed source revision (qualification and measurement)
         type: string
       review_round:
         description: Review round accepting this qualification and its sealed inputs (measurement)
@@ -120,6 +121,28 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Retain the unstarted J4 ledger during workflow setup
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          from deploy.j4.evidence import registered_plan, seal, write_json
+
+          output = Path(os.environ["RUNNER_TEMP"]) / "j4-evidence"
+          bootstrap = json.loads((output / "bootstrap.json").read_bytes())
+          rows = registered_plan(bootstrap["mode"])
+          for row in rows:
+              row["reason"] = "J4 workflow setup did not reach the controller"
+          write_json(output / "campaign.json", {
+              **bootstrap, "schema": "j4.campaign.v1", "status": "invalid",
+              "cleanup": "not-started", "cells": rows,
+          })
+          seal(output)
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -127,7 +150,6 @@ jobs:
       - name: Admit exact inputs and run registered J4 cells
         id: campaign
         shell: bash
-        timeout-minutes: 340
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
