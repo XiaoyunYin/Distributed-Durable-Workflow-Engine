@@ -1887,3 +1887,17 @@ and hashes, coordinator observations, and both group descriptions when reached.
 Individual payloads are capped at 16 KiB. The retained-output credential scan
 also checks the decoded member bytes. The diagnostics are outside the checker
 bundle. This CI reliability change preserves registered K values and verdict rules.
+
+### B.12 Phase C sink rollout startup attribution (R432, pending review)
+
+Each vanished-startup rejection retains the missing backend's last activity row
+and the timestamps of that observation and its disappearance. The collector can
+resolve an otherwise unexplained sink startup only during the witnessed sink
+rollout. Its TCP peer must match a unique sink pod by pod address or an exact
+conntrack tuple. Pod observations must establish that this pod was created or
+its sink container terminated within the rollout window. The backend must still
+be starting with the registered sink application and role wherever visible.
+Anonymous startups count conservatively against the sink application's pool cap
+when evaluating this attribution. Connection and sampling limits and the
+existing authenticated and denial-probe witnesses continue to apply. This CI
+reliability change preserves registered K values and verdict rules.
