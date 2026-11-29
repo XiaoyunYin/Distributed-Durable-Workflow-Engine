@@ -1,0 +1,166 @@
+name: J9a relay throughput
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/j9a.yml'
+      - 'cmd/j9a-*/**'
+      - 'internal/j9aharness/**'
+      - 'internal/transport/**'
+      - 'internal/telemetry/**'
+      - 'scripts/j9a_*'
+      - 'tests/test_j9a_harness.py'
+      - 'experiments/portfolio/relay-throughput/**'
+      - 'deploy/runtime-switches.json'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Registered J9a stage
+        required: true
+        type: choice
+        options: [qualification, measurement]
+      campaign:
+        description: Reviewed J9a campaign ID
+        required: true
+        type: string
+      reviewed_head:
+        description: Full reviewed commit of this workflow and candidate
+        required: true
+        type: string
+      qualification_run:
+        description: Reviewed first-attempt qualification run (measurement)
+        type: string
+      qualification_sha:
+        description: SHA-256 of the reviewed qualification receipt (measurement)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: j9a-${{ github.event_name }}-${{ inputs.campaign || github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: '-p=1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  J2_HEAD: df1bc3117d0d903a69b4a052aa61f95f30a3ffa8
+
+jobs:
+  tooling:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+      - name: Replay positive and mutated bundles and plan the registered jobs
+        run: |
+          go test -p 1 ./cmd/j9a-harness ./cmd/j9a-stage-histograms ./internal/j9aharness ./internal/transport ./internal/telemetry
+          go run -p 1 ./cmd/j9a-harness dry-run
+          uv run --locked mypy --strict scripts/j9a_*.py
+          uv run --locked ruff check scripts/j9a_*.py
+          uv run --locked pytest -p no:cacheprovider --basetemp "$RUNNER_TEMP/j9a-tooling" tests/test_j9a_harness.py
+
+  hosted:
+    if: >-
+      github.event_name == 'workflow_dispatch' && !github.event.repository.private
+      && github.run_attempt == 1 && github.sha == inputs.reviewed_head
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.cap }}
+    name: J9a ${{ matrix.kind }} ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.mode == 'qualification' && '[{"kind":"qualification","job":0,"cap":150}]' || '[{"kind":"pair","job":1,"cap":210},{"kind":"pair","job":2,"cap":210},{"kind":"pair","job":3,"cap":210},{"kind":"bridge","job":0,"cap":120}]') }}
+    steps:
+      - name: Check runner and start the attempt clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          date '+J9A_STARTED=%s' >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.reviewed_head }}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: j9a-j2-source
+          ref: ${{ env.J2_HEAD }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+      - name: Verify the reviewed qualification run
+        if: inputs.mode == 'measurement'
+        env:
+          QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+          QUALIFICATION_SHA: ${{ inputs.qualification_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$QUALIFICATION_SHA" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN" |
+            jq -e --arg head "$GITHUB_SHA" '
+              .head_sha == $head and .run_attempt == 1 and .event == "workflow_dispatch"
+              and .conclusion == "success" and .path == ".github/workflows/j9a.yml"
+            ' >/dev/null
+      - uses: actions/download-artifact@v4
+        if: inputs.mode == 'measurement'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualification_run }}
+          name: j9a-qualification-${{ inputs.qualification_run }}-0
+          path: ${{ runner.temp }}/j9a-qualified-zip
+      - name: Open the reviewed qualification packet
+        if: inputs.mode == 'measurement'
+        shell: bash
+        run: |
+          python3 scripts/j9a_packet.py unpack \
+            "$RUNNER_TEMP/j9a-qualified-zip/j9a.zip" "$RUNNER_TEMP/j9a-qualified"
+      - name: Run the admitted cell
+        env:
+          KIND: ${{ matrix.kind }}
+          JOB_NO: ${{ matrix.job }}
+          CAMPAIGN: ${{ inputs.campaign }}
+          REVIEWED: ${{ inputs.reviewed_head }}
+          QUALIFICATION_SHA: ${{ inputs.qualification_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/j9a_hosted.py --kind "$KIND" --job "$JOB_NO" \
+            --campaign "$CAMPAIGN" --reviewed-head "$REVIEWED" \
+            --j2-source "$GITHUB_WORKSPACE/j9a-j2-source" \
+            --output "$RUNNER_TEMP/j9a-packet/evidence" --scratch "$RUNNER_TEMP/j9a-scratch" \
+            --qualification "$RUNNER_TEMP/j9a-qualified" --qualification-sha "$QUALIFICATION_SHA"
+      - name: Pack retained evidence under the job byte cap
+        if: always()
+        shell: bash
+        run: |
+          python3 scripts/j9a_packet.py pack "$RUNNER_TEMP/j9a-packet" "$RUNNER_TEMP/j9a.zip"
+      - name: Retain the attempt packet
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: j9a-${{ matrix.kind }}-${{ github.run_id }}-${{ matrix.job }}
+          path: ${{ runner.temp }}/j9a.zip
+          if-no-files-found: error
+          compression-level: 0

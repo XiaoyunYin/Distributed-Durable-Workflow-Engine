@@ -5,6 +5,12 @@ import (
 	"errors"
 )
 
+// RunWakeup executes the same wakeup path as Run without an external source
+// of later wakeups. Service-backed qualification controls use this entry.
+func (r *Relay) RunWakeup(ctx context.Context) {
+	r.runWakeup(ctx, r.RunOnce)
+}
+
 func (r *Relay) runWakeup(ctx context.Context, runPass func(context.Context) (RelayReport, error)) {
 	for {
 		if r.Config.FullBatchLoop {

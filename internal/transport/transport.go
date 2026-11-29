@@ -164,6 +164,8 @@ type RelayConfig struct {
 	Tracing        *telemetry.Tracing
 	Metrics        *telemetry.Metrics
 	Drain          <-chan struct{}
+	// ObserveStage is an optional qualification witness for recorded timings.
+	ObserveStage func(telemetry.Stage, time.Duration)
 }
 
 type Relay struct {
@@ -213,7 +215,7 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 		events, err = r.Store.ClaimOutboxForPartition(ctx, r.Config.OwnerID, r.Config.BatchSize,
 			r.Config.ClaimLease, *r.Config.PartitionID)
 	}
-	r.Config.Metrics.RecordStageSince(telemetry.StageRelayClaim, started)
+	r.observeStageSince(telemetry.StageRelayClaim, started)
 	if err != nil {
 		return RelayReport{}, err
 	}
@@ -248,7 +250,7 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 		}
 		started := r.Config.Metrics.StartStage()
 		err := r.Store.CapturePublicationStart(eventCtx, event)
-		r.Config.Metrics.RecordStageSince(telemetry.StageRelayCaptureStart, started)
+		r.observeStageSince(telemetry.StageRelayCaptureStart, started)
 		if err != nil {
 			if span != nil {
 				span.End()
@@ -328,8 +330,8 @@ func (r *Relay) Run(ctx context.Context) error {
 		return nil
 	default:
 	}
-	r.Config.Metrics.RecordStage(telemetry.StageRelayStartup, 0)
-	r.runWakeup(ctx, r.RunOnce)
+	r.observeStage(telemetry.StageRelayStartup, 0)
+	r.RunWakeup(ctx)
 	ticker := time.NewTicker(r.Config.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -344,8 +346,8 @@ func (r *Relay) Run(ctx context.Context) error {
 		case <-wakeups:
 			stage = telemetry.StageRelayWaitNotify
 		}
-		r.Config.Metrics.RecordStageSince(stage, started)
-		r.runWakeup(ctx, r.RunOnce)
+		r.observeStageSince(stage, started)
+		r.RunWakeup(ctx)
 	}
 }
 
