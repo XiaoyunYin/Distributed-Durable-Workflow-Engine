@@ -28,9 +28,16 @@ func run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch cmd {
-	case "dry-run", "admit":
+	case "dry-run", "admit", "reseal", "check-candidate":
 		root := flags.String("root", ".", "repository root")
 		if err := parse(flags, args[1:]); err != nil {
+			return err
+		}
+		if cmd == "reseal" {
+			return j10promotion.ResealCandidate(*root)
+		}
+		if cmd == "check-candidate" {
+			_, err := j10promotion.CheckCandidate(*root)
 			return err
 		}
 		admission := j10promotion.CheckAdmission(*root)

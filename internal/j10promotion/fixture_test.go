@@ -122,12 +122,12 @@ func newFixture(t *testing.T, c Cell, missingCut, held, unsafe bool) *fixture {
 		appendWorkflow(&e.engine.Markers, row, 2, m.ExpectedOutput)
 	}
 	f.makeFences(unsafe)
-	if c.lost() {
+	if c.NeedsEffect() {
 		e.effects = makeEffect()
 	} else {
 		e.effects = Effects{Schema: "j10.effects.v1"}
 	}
-	if c.lost() {
+	if c.NeedsEffect() {
 		appendWorkflow(&e.engine.Probe, Row{"effect-workflow", "probe", "effect-key", "sub-v1:" + hash("effect"), "cooperating", 1}, 2, nil)
 	}
 	// The J7 checker export has scoped projections and full raw tables.

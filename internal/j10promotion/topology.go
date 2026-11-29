@@ -97,7 +97,7 @@ func PlanTopology(t Topology, c Cell, private string) (TopologyPlan, error) {
 }
 
 func StageOrder(c Cell) []string {
-	order := []string{"admit-j9a", "qualify-owned-topology", "seed-streaming", "await-replay", "acknowledged-markers", "hold-baseline"}
+	order := []string{"admit-j9a", "qualify-owned-topology", "seed-streaming", "await-replay", "hold-baseline", "acknowledged-markers"}
 	if c.stalled() {
 		order = append(order, "close-wal-delivery", "observe-stall")
 	}

@@ -24,13 +24,19 @@ type controllerDependency struct {
 func (h fixtureHost) dependencies(drill string) []controllerDependency {
 	name := h.cluster + "-" + drill
 	work := h.plan.Work.Roles
-	return []controllerDependency{
+	deps := []controllerDependency{
 		{sourceRole, name + "-source-db", name + "-source-db", 15432, h.plan.Lock.Postgres, work["engine-db"]},
 		{targetRole, name + "-target-db", name + "-target-db", 25432, h.plan.Lock.Postgres, work["engine-db"]},
 		{"sink-db", name + "-sink-db", name + "-sink-db", 35432, h.plan.Lock.Postgres, work["sink-db"]},
 		{sourceKafkaRole, name + "-source-kafka", name + "-source-kafka", 19093, h.plan.Lock.Kafka, work["kafka"]},
 		{targetKafkaRole, name + "-target-kafka", name + "-target-kafka", 19094, h.plan.Lock.Kafka, work["kafka"]},
 	}
+	if h.promotion {
+		for i := range deps[:2] {
+			deps[i].Volume += "-data"
+		}
+	}
+	return deps
 }
 
 func (h fixtureHost) dependencyLabels(drill, role string) map[string]string {
@@ -39,7 +45,7 @@ func (h fixtureHost) dependencyLabels(drill, role string) map[string]string {
 }
 
 func (h fixtureHost) postgresCommand(drill string, d controllerDependency) ([]string, error) {
-	if !validControllerDrill(drill) || (d.Role != sourceRole && d.Role != "sink-db") {
+	if !h.validCell(drill) || (d.Role != sourceRole && d.Role != "sink-db") {
 		return nil, errors.New("only source engine and sink PostgreSQL may use the normal startup command")
 	}
 	secure := filepath.Join(h.private, drill+"-private", d.Role)
@@ -71,7 +77,7 @@ func (h fixtureHost) postgresCommand(drill string, d controllerDependency) ([]st
 
 func (h fixtureHost) sourceKafkaCommand(drill string, d controllerDependency, clusterID string) ([]string, error) {
 	p := kafkaPlacement{Volume: d.Volume, Alias: d.Endpoint, Port: d.HostPort}
-	if !validControllerDrill(drill) || d.Role != sourceKafkaRole || !kafkaNames(p) || clusterID == "" {
+	if !h.validCell(drill) || d.Role != sourceKafkaRole || !kafkaNames(p) || clusterID == "" {
 		return nil, errors.New("source Kafka requires sealed placement and a fresh cluster identity")
 	}
 	args := []string{"container", "create", "--pull=never", "--name=" + p.Alias, "--network=kind",

@@ -11,6 +11,7 @@
 *.md text eol=lf
 *.ps1 text eol=crlf
 deploy/j7/controller text eol=lf
+deploy/j10/controller text eol=lf
 
 # Scrape contract fixture is compared as raw bytes.
 internal/telemetry/testdata/k_scrape_a0e065a.prom -text

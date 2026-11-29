@@ -66,10 +66,10 @@ type WaitSession struct {
 	RequestID   string
 }
 
-var waitApplication = regexp.MustCompile(`^j10-cut-[a-f0-9]{16}$`)
+var waitApplication = regexp.MustCompile(`^durable-j10-cut-[a-f0-9]{16}$`)
 
 func CutWaitSession(request string) WaitSession {
-	return WaitSession{Application: "j10-cut-" + restoreledger.SHA256([]byte(request))[:16], RequestID: request}
+	return WaitSession{Application: "durable-j10-cut-" + restoreledger.SHA256([]byte(request))[:16], RequestID: request}
 }
 
 type SyncWaitObservation struct {

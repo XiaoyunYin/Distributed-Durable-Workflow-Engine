@@ -170,7 +170,7 @@ func validImage(image string) bool {
 }
 func (t Topology) Validate() error {
 	p, s := t.Primary, t.Standby
-	if t.Schema != "j10.topology.v1" || t.KindNodes != 1 || !validImage(t.Image) || !endpointName.MatchString(t.Network) ||
+	if t.Schema != "j10.topology.v1" || t.KindNodes != 1 || !validImage(t.Image) || (t.Network != "kind" && !endpointName.MatchString(t.Network)) ||
 		p.Name == s.Name || p.Volume == s.Volume || p.Endpoint == s.Endpoint || p.ID == s.ID {
 		return errors.New("J10 requires one pinned standby and distinct owned primary and standby resources")
 	}
@@ -188,3 +188,5 @@ func (t Topology) Validate() error {
 	}
 	return nil
 }
+
+func (c Cell) NeedsEffect() bool { return c.lost() || c.ID == "q-async" }

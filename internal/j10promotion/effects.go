@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"time"
 
@@ -37,7 +36,7 @@ type effectResult struct {
 
 func (e Effects) verify(c Cell, p Phases) (effectResult, error) {
 	var out effectResult
-	if e.Schema != "j10.effects.v1" || (e.Trial != nil) != c.lost() {
+	if e.Schema != "j10.effects.v1" || (e.Trial != nil) != c.NeedsEffect() {
 		return out, errors.New("effect trial does not match the lost-takeover case")
 	}
 	if e.Trial == nil {
@@ -86,7 +85,7 @@ func (e Effects) verify(c Cell, p Phases) (effectResult, error) {
 		return out, errors.New("sink lacks the original admission and observed replacement lookup")
 	}
 	for i, old := range t.Before.Calls {
-		if !reflect.DeepEqual(old, t.After.Calls[i]) {
+		if !old.Equal(t.After.Calls[i]) {
 			return out, errors.New("sink's original call prefix changed")
 		}
 	}

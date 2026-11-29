@@ -15,6 +15,10 @@ Start each cell with freshly seeded PostgreSQL and a distinct retained Kafka
 broker for that cell. Within a cell keep Kafka unchanged through promotion
 and retain the existing scheduler and worker consumer identities. Reconcile
 inbox, offset, outbox and poison dispositions in the independent checker.
+After old consumers exit, compare broker group offsets with the promoted
+database. Rewind only offsets ahead of the recovered durable position and
+read back the exact offsets before starting target consumers. Retain broker
+and topic identities, partition ranges, rewinds, and final drain evidence.
 Apply the engine migrations `000001` through `000023` and the separate effect
 sink migrations `000001` through `000004`. Require these exact inventories
 before arming. Select `RUNTIME_RELAY_FULL_BATCH_LOOP=1` for profile `J10`
@@ -191,7 +195,9 @@ observed scheduler, worker and effect dispositions.
 Finish runner qualification in the first execution slice. Use two separate
 qualification cells `q-sync` (sync plain) and `q-async` (async stall),
 isolated from the measured roster. Both must exercise complete setup,
-promotion, checker and cleanup. Require four logical CPUs, 12 GiB installed
+promotion, checker and cleanup. The asynchronous qualification cell also
+exercises the retained sink's signed application and lookup path. Require
+four logical CPUs, 12 GiB installed
 RAM, 12 GiB free on filesystems holding Docker and evidence before each cell,
 at least 6 GiB free and 2 GiB available RAM throughout, no swap growth or
 unexpected OOM/restarts. Cap each PostgreSQL data volume at 512 MiB excluding
@@ -235,7 +241,10 @@ capacity or production guarantees.
 plan, cell order, effective settings to verify, admission status, and both
 forecasts without executing runner commands. `admit --root .` returns a
 nonzero status until the reviewed J9a registry row and runtime reader are
-present. The execution slice will check this before creating resources.
+present. The hosted workflow also checks the reader and registry at a single pinned
+main revision before creating resources. After integrating the prerequisite,
+reseal with `go run -p 1 ./cmd/j10-promotion reseal --root .` and review the
+updated `deploy/j10/candidate.json` along with the exact checkout.
 
 The per-drill bundle includes policy, topology, marker plan, acknowledgment
 ledger, WAL positions, phase timings, pre-write and first-write visibility,
@@ -245,5 +254,14 @@ Replay with `verify-drill --dir <absolute-directory> --index-sha256 <seal>`.
 An `UNSAFE` verdict is a witnessed J17 trigger, `FAIL` is a breached
 measurement or checker gate, and `INVALID` is an incomplete or unbound
 observation. Both owner cases must pass under the same campaign and revision
-before D15 review. The execution slice will build and qualify the live
-controller and publish the hosted workflow.
+before D15 review.
+
+The public `j10.yml` workflow runs Docker-free tooling on pull requests and
+accepts qualification and measurement via dispatch on attempt 1.
+Measurement requires the passing qualification seal from the reviewed
+revision and candidate, verified against the upstream run and artifact digest.
+The retained artifact includes the candidate, campaign status, verified
+bundles and verdicts, resource samples, Kafka evidence, and cleanup receipts.
+If a stage stops early, it also retains completed observations and the
+verified acknowledgment prefix. The private controller directory stays on
+the runner.

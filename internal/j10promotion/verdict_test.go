@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"durable-agent-execution-engine/internal/restoreledger"
 )
@@ -90,6 +91,8 @@ func TestCompleteBundlesAndLogicalReplay(t *testing.T) {
 		ack, lost, ambiguous  int
 	}{
 		{cells[0], false, false, false, "PASS", 7, 0, 0},
+		{Cells(true)[0], false, false, false, "PASS", 7, 0, 0},
+		{Cells(true)[1], true, false, false, "PASS", 7, 1, 0},
 		{cells[1], false, false, false, "PASS", 7, 0, 0},
 		{cells[1], true, false, false, "PASS", 7, 1, 0},
 		{cells[6], false, true, false, "PASS", 6, 0, 1},
@@ -253,4 +256,18 @@ func TestResealedSemanticFailures(t *testing.T) {
 			t.Fatalf("verdict=%+v err=%v", v, err)
 		}
 	})
+}
+
+func TestEffectCallPrefixComparesTimestampsByInstant(t *testing.T) {
+	cell := Cells(false)[8]
+	f := newFixture(t, cell, true, false, false)
+	call := &f.e.effects.Trial.After.Calls[0]
+	call.ObservedAt = call.ObservedAt.In(time.FixedZone("fixture-offset", int(time.Hour/time.Second)))
+	if _, err := f.e.effects.verify(cell, f.e.phases); err != nil {
+		t.Fatalf("same instant in a different zone: %v", err)
+	}
+	call.ObservedAt = call.ObservedAt.Add(time.Nanosecond)
+	if _, err := f.e.effects.verify(cell, f.e.phases); err == nil || err.Error() != "sink's original call prefix changed" {
+		t.Fatalf("changed observation time: %v", err)
+	}
 }

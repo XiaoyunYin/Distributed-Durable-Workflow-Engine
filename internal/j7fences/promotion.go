@@ -85,6 +85,10 @@ func (p *Probe) promotionOperation(authority string, op restoreledger.Operation,
 // AcquirePromotionLease records a client-observed store result. Keep a
 // separate flush/replay witness to show which commits survive the promotion.
 func (p *Probe) AcquirePromotionLease(ctx context.Context, scope Scope, authority, request, owner string, ttl time.Duration) (state.Lease, error) {
+	return p.AcquirePromotionLeaseUsing(ctx, scope, authority, request, owner, ttl, p.repo.AcquireLease)
+}
+
+func (p *Probe) AcquirePromotionLeaseUsing(ctx context.Context, scope Scope, authority, request, owner string, ttl time.Duration, acquire func(context.Context, int16, string, time.Duration) (state.Lease, bool, error)) (state.Lease, error) {
 	var none state.Lease
 	op, err := p.promotionOperation(authority, restoreledger.Operation{RequestID: request, Kind: restoreledger.AcquireLease,
 		Phase: "j10-acquire", WorkflowID: scope.Workflow, Namespace: scope.Namespace}, payload(struct {
@@ -95,7 +99,7 @@ func (p *Probe) AcquirePromotionLease(ctx context.Context, scope Scope, authorit
 	if err != nil {
 		return none, err
 	}
-	l, ok, err := p.repo.AcquireLease(ctx, scope.Partition, owner, ttl)
+	l, ok, err := acquire(ctx, scope.Partition, owner, ttl)
 	if err != nil {
 		return none, errors.Join(err, op.outcome(restoreledger.Outcome{Disposition: restoreledger.Ambiguous, Code: "LEASE_ACQUIRE_UNCERTAIN"}, nil))
 	}

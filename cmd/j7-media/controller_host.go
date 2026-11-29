@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	j10 "durable-agent-execution-engine/internal/j10promotion"
 	"durable-agent-execution-engine/internal/restoreledger"
 )
 
@@ -24,6 +25,7 @@ type fixtureHost struct {
 	campaign                           string
 	plan                               controllerPlan
 	run                                runTool
+	promotion                          bool
 }
 
 type hostTeardown struct {
@@ -138,6 +140,18 @@ func validControllerDrill(id string) bool {
 	return slices.Contains([]string{"q1", "r1", "r2", "r3"}, id)
 }
 
+func (h fixtureHost) validCell(id string) bool {
+	if !h.promotion {
+		return validControllerDrill(id)
+	}
+	for _, c := range append(j10.Cells(true), j10.Cells(false)...) {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func newFixtureHost(root, private string, env hostedRunnerIdentity) (fixtureHost, error) {
 	var h fixtureHost
 	if runtime.GOOS != "linux" || env.actions != "true" ||
@@ -242,6 +256,12 @@ func (h fixtureHost) hostCapacity(ctx context.Context, bootstrapping bool) (runn
 	freeFloor := int64(8 << 20)
 	if bootstrapping {
 		freeFloor = 4 << 20
+	}
+	if h.promotion {
+		freeFloor = 12 << 20
+		if bootstrapping {
+			freeFloor = 6 << 20
+		}
 	}
 	for role, p := range map[string]string{"workspace": h.private, "docker": "/var/lib/docker"} {
 		out, err := h.run(ctx, "df", "-Pk", "--", p)
