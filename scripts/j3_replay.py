@@ -10,6 +10,12 @@ DEADLINE = 2_854_000_000
 WINDOWS = {"all": None, "10m": 600 * SECOND, "2m": 120 * SECOND}
 DOMAIN = ("OldestClaimable", "DeadlineBudgetBurn")
 ALERTS = (*DOMAIN, "ScrapeAbsent")
+OLDEST_CLEAR_EVALUATIONS = 24
+SCRAPE_TIMESTAMP_RESOLUTION_NS = 1_000_000
+
+
+class EpisodeFailure(ValueError):
+    """A registered behavior failed with observations available."""
 
 
 def require(condition, detail):
@@ -198,6 +204,29 @@ def burn(band, field):
     return hot, not hot
 
 
+def oldest_clear_input(row):
+    return row["valid"] and (
+        row["claimable_attempts"] == 0 or row["oldest_claimable_age_seconds"] <= 28.540
+    )
+
+
+def oldest_states(evaluations):
+    firing, clear = False, 0
+    for row in evaluations:
+        if oldest_clear_input(row):
+            clear += 1
+            if clear >= OLDEST_CLEAR_EVALUATIONS:
+                firing = False
+        else:
+            clear = 0
+            firing = firing or (
+                row["valid"]
+                and row["claimable_attempts"] > 0
+                and row["oldest_claimable_age_seconds"] > 28.540
+            )
+        yield firing
+
+
 def verify_alerts(rows, setup, stream, evaluations, first, last):
     require(
         bool(evaluations)
@@ -213,19 +242,26 @@ def verify_alerts(rows, setup, stream, evaluations, first, last):
         if at in requests:
             inputs[at] = band, sample["demand"], sample["windows"]
     active, pending, ambiguous, transitions = set(), None, [], []
-    for ev in evaluations:
+    for ev, oldest in zip(evaluations, oldest_states(evaluations), strict=True):
         at = ev["at_ns"]
         before = active.copy()
         require(ev["rule_ok"] is True, f"rule evaluation failed: {at}")
+        if oldest:
+            active.add(DOMAIN[0])
+        else:
+            active.discard(DOMAIN[0])
         if ev["valid"]:
             source, scrape = ev["sample_ns"], ev["scrape_ns"]
+            # The scrape stamp records the first nanosecond of its millisecond.
+            scrape_end = scrape + SCRAPE_TIMESTAMP_RESOLUTION_NS
             require(source in inputs, f"missing visibility evidence: {source}")
             band, demand, counts = inputs[source]
             require(
                 demand is not None
                 and ev["windows"] == counts
-                and at - 5 * SECOND <= source <= scrape <= at
-                and at - 5 * SECOND <= ev["demand_ns"] <= scrape,
+                and scrape <= at
+                and at - 5 * SECOND <= source < scrape_end
+                and at - 5 * SECOND <= ev["demand_ns"] < scrape_end,
                 f"incoherent live input: {at}",
             )
             require(
@@ -233,9 +269,6 @@ def verify_alerts(rows, setup, stream, evaluations, first, last):
                 and demand["oldest_claimable_age_seconds"] == ev["oldest_claimable_age_seconds"]
                 and demand["claimable_attempts"] == ev["claimable_attempts"],
                 "demand sample mismatch",
-            )
-            age_fire = (
-                demand["claimable_attempts"] > 0 and demand["oldest_claimable_age_seconds"] > 28.540
             )
             pending = None
             active.discard("ScrapeAbsent")
@@ -255,11 +288,10 @@ def verify_alerts(rows, setup, stream, evaluations, first, last):
                 )
             else:
                 require(live == lower, f"live/replay predicate mismatch: {at}")
-            for alert, (fire, clear) in zip(DOMAIN, ((age_fire, not age_fire), live), strict=True):
-                if fire:
-                    active.add(alert)
-                elif clear:
-                    active.discard(alert)
+            if live[0]:
+                active.add(DOMAIN[1])
+            elif live[1]:
+                active.discard(DOMAIN[1])
         else:
             pending = at if pending is None else pending
             if at - pending >= 5 * SECOND:
@@ -271,6 +303,7 @@ def verify_alerts(rows, setup, stream, evaluations, first, last):
         for name in sorted(before ^ active):
             transitions.append({"at_ns": at, "alert": name, "firing": name in active})
     return {
+        "scrape_timestamp_resolution_ns": SCRAPE_TIMESTAMP_RESOLUTION_NS,
         "ambiguous_evaluations": ambiguous,
         "ambiguous_count": len(ambiguous),
         "transitions": transitions,
@@ -292,6 +325,15 @@ def replay(data, visibility):
         "published_attainment": attainment(rows, setup, closing, data["end_ns"]),
         "committed_timeout_keys": timeouts,
     }
+
+
+def replay_matches(result, recorded, *, legacy=False):
+    """Legacy receipts omit only the new timestamp-resolution metadata."""
+    key = "scrape_timestamp_resolution_ns"
+    if legacy and key not in recorded["alert_inputs"]:
+        alerts = {k: v for k, v in result["alert_inputs"].items() if k != key}
+        result = {**result, "alert_inputs": alerts}
+    return result == recorded
 
 
 if __name__ == "__main__":

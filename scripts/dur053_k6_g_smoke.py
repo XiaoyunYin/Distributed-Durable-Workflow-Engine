@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import json
 import os
@@ -21,7 +22,15 @@ from uuid import uuid4
 
 from dur053_k3 import CLUSTER, K8S, LABEL, LOCK, ROOT, Driver
 from dur053_k6_b_evidence import Evidence, SmokeFailure
-from dur053_k6_b_smoke import ENGINE_ROLE, Smoke, json_data, private_file, require, subject
+from dur053_k6_b_smoke import (
+    ENGINE_ROLE,
+    Smoke,
+    json_data,
+    legacy_env,
+    private_file,
+    require,
+    subject,
+)
 from dur053_k6_c_deploy import (
     ENGINE_CONTAINER,
     EXPORTER,
@@ -91,6 +100,14 @@ class PhaseGEvidence(Evidence):
         with super().step(name) as row:
             yield row
             row["elapsed_ns"] = time.monotonic_ns() - started
+
+    def retain_broker_diagnostics(self, raw: bytes) -> None:
+        for history in json.loads(raw).values():
+            for attempt in history["first"] + history["last"]:
+                for read in attempt["member_file_reads"]:
+                    if read["bytes"] is not None:
+                        self.check(base64.b64decode(read["bytes"], validate=True))
+        self.write_bytes("broker-snapshot-diagnostics.json", raw)
 
 
 def atomic(path: Path, data: bytes) -> None:
@@ -729,6 +746,9 @@ class Episode(Matrix):
                     process.kill()
                     process.wait(timeout=5)
                 self.evidence.write_bytes("collector.log", logs.read_bytes())
+                broker_diagnostics = self.scratch / "broker-snapshot-diagnostics.json"
+                if broker_diagnostics.is_file():
+                    self.evidence.retain_broker_diagnostics(self.root_read(broker_diagnostics))
 
     def coordinator_state(self, worker_names: list[str]) -> Json | None:
         rows = [
@@ -1062,6 +1082,7 @@ class Episode(Matrix):
                 continue
             require(pod["metadata"]["namespace"] == self.namespace, "G_CONTROL_NAMESPACE")
             spec = pod["spec"]
+            legacy = legacy_env(spec)
             init = spec.get("initContainers", [])
             ephemeral = spec.get("ephemeralContainers", [])
             require(
@@ -1084,6 +1105,7 @@ class Episode(Matrix):
                         {entry["name"] for c in containers for entry in c.get("env", [])}
                     ),
                     "env_from": any(c.get("envFrom") for c in containers),
+                    **({"legacy_env": legacy} if legacy else {}),
                 }
             )
         return {

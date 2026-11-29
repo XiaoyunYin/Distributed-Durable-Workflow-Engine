@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from dur053_k6_b_evidence import SmokeFailure  # noqa: E402
+from dur053_k6_b_smoke import Smoke, legacy_env  # noqa: E402
 from dur053_k6_chaos import Target  # noqa: E402
 from dur053_k6_g_bundle import (  # noqa: E402
     CONTROL_PATH,
@@ -27,9 +29,49 @@ from dur053_k6_g_bundle import (  # noqa: E402
     write_fence,
 )
 from dur053_k6_g_registration import AUDIENCE, bind_registration, observe_runtime  # noqa: E402
-from dur053_k6_g_smoke import Episode  # noqa: E402
+from dur053_k6_g_smoke import Episode, PhaseGEvidence  # noqa: E402
 from dur053_k6_g_stale import COMPANION, StaleDriver  # noqa: E402
 from dur053_k6_registry import read_registry  # noqa: E402
+
+
+@pytest.mark.parametrize("contaminated", [False, True])
+def test_broker_diagnostics_scan_decoded_member_bytes(tmp_path: Path, contaminated: bool) -> None:
+    evidence = PhaseGEvidence(tmp_path)
+    secret = "restricted-broker-test-credential"
+    evidence.secret(secret)
+    member = f"x{secret}".encode() if contaminated else b'{"generation":4,"members":{}}\n'
+    capture = {"bytes": base64.b64encode(member).decode(), "sha256": sha(member)}
+    raw = canonical(
+        {
+            "K6_BROKER_DESCRIBE": {"first": [{"member_file_reads": [capture]}], "last": []},
+        }
+    )
+    evidence.check(raw)  # Encoding the whole file can hide a credential substring from this scan.
+    output = tmp_path / "broker-snapshot-diagnostics.json"
+    if contaminated:
+        with pytest.raises(SmokeFailure, match="^CREDENTIAL_SCAN_FAILED$"):
+            evidence.retain_broker_diagnostics(raw)
+        assert not output.exists()
+    else:
+        evidence.retain_broker_diagnostics(raw)
+        evidence.scan()
+        assert output.read_bytes() == raw
+
+
+def test_k6_j4_modes_require_literal_legacy_evidence() -> None:
+    assert legacy_env({"containers": [{"env": []}]}) == {}
+    names = ["J4_PROVIDER_RESILIENCE", "J4_RECORDED_LLM_ACTIVITY", "RUNTIME_TIMEOUT_RETRY_POLICY"]
+    entries = [{"name": name, "value": "0"} for name in names]
+    assert legacy_env({"containers": [{"env": entries}]}) == dict.fromkeys(names, "0")
+    for entry in (
+        {"name": names[0], "value": "1"},
+        {"name": names[1], "value": ""},
+        {"name": names[0], "valueFrom": {"secretKeyRef": {"name": "mode", "key": "mode"}}},
+    ):
+        with pytest.raises(SmokeFailure, match="K6_LEGACY_ENV_VALUE"):
+            legacy_env({"initContainers": [{"env": [entry]}]})
+    with pytest.raises(SmokeFailure, match="K6_LEGACY_OPAQUE_ENV"):
+        legacy_env({"containers": [{"envFrom": [{"configMapRef": {"name": "mode"}}]}]})
 
 
 def test_stale_call_and_continuity_use_predecessor_after_peer_registration(tmp_path: Path) -> None:
@@ -213,9 +255,11 @@ def test_registration_intake_rejects_another_pod() -> None:
         bind_registration(observation, observation, incorrect, "sa-uid", session)
 
 
-@pytest.mark.parametrize("sidecar", [None, "regular", "restartable-init", "ephemeral"])
+@pytest.mark.parametrize(
+    "scenario", [None, "regular", "restartable-init", "ephemeral", "legacy", "enabled", "opaque"]
+)
 def test_control_snapshot_reads_apiserver_lists(
-    monkeypatch: pytest.MonkeyPatch, sidecar: str | None
+    monkeypatch: pytest.MonkeyPatch, scenario: str | None
 ) -> None:
     episode = object.__new__(Episode)
     episode.namespace = "g-arm"
@@ -226,12 +270,18 @@ def test_control_snapshot_reads_apiserver_lists(
         "containers": [{"name": "worker", "env": [{"name": "POD_UID"}]}],
         "initContainers": [{"name": "setup", "env": [{"name": "DUR053_K6_CONTROL_CA_FILE"}]}],
     }
-    if sidecar == "regular":
+    if scenario == "regular":
         pod["spec"]["containers"].append({"name": "sidecar"})
-    elif sidecar == "restartable-init":
+    elif scenario == "restartable-init":
         pod["spec"]["initContainers"].append({"name": "sidecar", "restartPolicy": "Always"})
-    elif sidecar == "ephemeral":
+    elif scenario == "ephemeral":
         pod["spec"]["ephemeralContainers"] = [{"name": "sidecar"}]
+    elif scenario in ("legacy", "enabled"):
+        pod["spec"]["containers"][0]["env"].append(
+            {"name": "RUNTIME_TIMEOUT_RETRY_POLICY", "value": "0" if scenario == "legacy" else "1"}
+        )
+    elif scenario == "opaque":
+        pod["spec"]["containers"][0]["envFrom"] = [{"configMapRef": {"name": "settings"}}]
     lists = {
         "/apis/apiextensions.k8s.io/v1/customresourcedefinitions": {
             "metadata": {"resourceVersion": "17"},
@@ -248,8 +298,12 @@ def test_control_snapshot_reads_apiserver_lists(
         return canonical(lists[args[2]])
 
     monkeypatch.setattr(episode, "k", kubernetes)
-    if sidecar is not None:
-        with pytest.raises(SmokeFailure, match="G_CONTROL_CONTAINER_COUNT"):
+    if scenario not in (None, "legacy"):
+        code = {
+            "enabled": "K6_LEGACY_ENV_VALUE",
+            "opaque": "K6_LEGACY_OPAQUE_ENV",
+        }.get(scenario, "G_CONTROL_CONTAINER_COUNT")
+        with pytest.raises(SmokeFailure, match=code):
             episode.control_snapshot()
         return
     snapshot = episode.control_snapshot()
@@ -264,10 +318,50 @@ def test_control_snapshot_reads_apiserver_lists(
                 "restart": 0,
                 "started_utc": "2026-11-22T08:00:01.000000000Z",
             },
-            "env_names": ["DUR053_K6_CONTROL_CA_FILE", "POD_UID"],
+            "env_names": [
+                "DUR053_K6_CONTROL_CA_FILE",
+                "POD_UID",
+                *(["RUNTIME_TIMEOUT_RETRY_POLICY"] if scenario == "legacy" else []),
+            ],
             "env_from": False,
+            **(
+                {"legacy_env": {"RUNTIME_TIMEOUT_RETRY_POLICY": "0"}}
+                if scenario == "legacy"
+                else {}
+            ),
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "allowed"),
+    [
+        (None, True),
+        ({"value": "0"}, True),
+        ({"value": "1"}, False),
+        ({"value": ""}, False),
+        ({"value": "false"}, False),
+        ({"valueFrom": {"secretKeyRef": {"name": "settings", "key": "mode"}}}, False),
+    ],
+)
+def test_k6_creation_requires_legacy_timeout_retry(
+    monkeypatch: pytest.MonkeyPatch, entry: dict | None, allowed: bool
+) -> None:
+    smoke = object.__new__(Smoke)
+    create = Mock()
+    monkeypatch.setattr(smoke, "k", create)
+    env = [] if entry is None else [{"name": "RUNTIME_TIMEOUT_RETRY_POLICY", **entry}]
+    manifest = {
+        "kind": "Deployment",
+        "spec": {"template": {"spec": {"containers": [{"name": "scheduler", "env": env}]}}},
+    }
+    if allowed:
+        smoke.create("test", manifest)
+        create.assert_called_once()
+    else:
+        with pytest.raises(SmokeFailure, match="K6_LEGACY_ENV_VALUE"):
+            smoke.create("test", manifest)
+        create.assert_not_called()
 
 
 def test_fence_requires_all_admission_stops(tmp_path: Path) -> None:
