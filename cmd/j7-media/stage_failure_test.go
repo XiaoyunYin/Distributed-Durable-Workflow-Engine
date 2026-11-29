@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,5 +222,48 @@ func TestUnredactedStageRecordIsWithheld(t *testing.T) {
 	idx, err := projectBundle(b, func(string, []byte) error { copied = true; return nil })
 	if err != nil || copied || len(idx.Withheld) != 1 || idx.Withheld[0] != stageFailureFile {
 		t.Fatal(idx, err)
+	}
+}
+
+func TestStageTailKeepsOwnedKubectlLifecycleLines(t *testing.T) {
+	argv := []string{filepath.Join("private", "bin", "kubectl"), "delete", "pod", "source-worker-control", stageSecret}
+	allowed := []string{
+		`pod "source-worker-control" deleted`,
+		"error: timed out waiting for the condition on pods/source-worker-control",
+		`Error from server (NotFound): pods "source-worker-control" not found`,
+	}
+	withheld := []string{
+		`pod "foreign" deleted`,
+		"error: timed out waiting for the condition on pods/foreign",
+		`Error from server (NotFound): pods "foreign" not found`,
+		allowed[0] + " " + stageSecret,
+		"pod source-worker-control deleted",
+		"Authorization: Bearer " + stageSecret,
+	}
+	var tail stageTail
+	_, _ = io.WriteString(&tail, strings.Join(append(slices.Clone(allowed), withheld...), "\n"))
+	public := publicStageTail(tail, argv)
+	lines := strings.Split(public, "\n")
+	if len(lines) != len(allowed)+len(withheld) || !slices.Equal(lines[:len(allowed)], allowed) {
+		t.Fatalf("known kubectl messages were redacted: %s", public)
+	}
+	for i, line := range withheld {
+		if lines[len(allowed)+i] != withheldDiagnostic([]byte(line)) {
+			t.Fatalf("undisclosed line was not redacted: %q", lines[len(allowed)+i])
+		}
+	}
+	receipt := stageFailure{Schema: "j7.stage-failure.v1", Stage: "source-markers", Argv: stageArgv(argv),
+		ArgvSHA: restoreledger.SHA256([]byte("argv")), ExitStatus: 1, StderrTail: public}
+	if err := validateStageFailure(receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.StderrTail = withheld[0]
+	if validateStageFailure(receipt) == nil {
+		t.Fatal("receipt accepted a foreign pod name")
+	}
+	receipt.Argv[0] = "docker"
+	receipt.StderrTail = allowed[1]
+	if validateStageFailure(receipt) == nil {
+		t.Fatal("receipt extended the exception to another executable")
 	}
 }

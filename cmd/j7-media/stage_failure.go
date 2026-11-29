@@ -49,8 +49,7 @@ func stageArgv(raw []string) []string {
 	for i, arg := range raw {
 		value := arg
 		if i == 0 {
-			value = filepath.Base(arg)
-			value = strings.TrimSuffix(value, ".exe")
+			value = stageExecutable(arg)
 		}
 		if i == 0 && slices.Contains(stagePrograms, value) {
 			output = append(output, value)
@@ -59,6 +58,10 @@ func stageArgv(raw []string) []string {
 		}
 	}
 	return output
+}
+
+func stageExecutable(arg string) string {
+	return strings.TrimSuffix(filepath.Base(arg), ".exe")
 }
 
 type stageTail struct {
@@ -106,6 +109,25 @@ func diagnosticLineSafe(line string) bool {
 	return true
 }
 
+func stageDiagnosticLineSafe(line string, kubectl bool, argv []string) bool {
+	if kubectl {
+		for _, template := range [...]struct{ prefix, suffix string }{
+			{`pod "`, `" deleted`},
+			{"error: timed out waiting for the condition on pods/", ""},
+			{`Error from server (NotFound): pods "`, `" not found`},
+		} {
+			if rest, ok := strings.CutPrefix(line, template.prefix); ok {
+				if name, ok := strings.CutSuffix(rest, template.suffix); ok {
+					// Use the owned writer inventory. Only these exact
+					// messages may echo a pod name from kubectl's argv.
+					return slices.Contains(sourceWriterPods, name)
+				}
+			}
+		}
+	}
+	return diagnosticLineSafe(line) && !echoesStageArgument(line, argv)
+}
+
 func publicStageTail(t stageTail, argv []string) string {
 	raw := t.data
 	if t.partialLine {
@@ -118,9 +140,10 @@ func publicStageTail(t stageTail, argv []string) string {
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
 	pem := pemLines(lines, t.truncated)
+	kubectl := len(argv) > 0 && stageExecutable(argv[0]) == "kubectl"
 	for i, line := range lines {
 		line = strings.TrimSuffix(line, "\r")
-		if pem[i] || !diagnosticLineSafe(line) || echoesStageArgument(line, argv) {
+		if pem[i] || !stageDiagnosticLineSafe(line, kubectl, argv) {
 			lines[i] = withheldDiagnostic([]byte(line))
 		} else {
 			lines[i] = line
@@ -215,7 +238,7 @@ func validateStageFailure(r stageFailure) error {
 		}
 		for _, line := range strings.Split(tail, "\n") {
 			begin, end := pemBoundary(line)
-			if begin || end || !diagnosticLineSafe(line) && !fingerprintText.MatchString(line) {
+			if begin || end || !stageDiagnosticLineSafe(line, r.Argv[0] == "kubectl", nil) && !fingerprintText.MatchString(line) {
 				return errors.New("unredacted stage failure tail")
 			}
 		}

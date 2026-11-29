@@ -30,13 +30,20 @@ type controllerFailure struct {
 	EngineCode string            `json:"engine_error_code,omitempty"`
 	Check      string            `json:"check,omitempty"`
 	SinkShape  *sinkFailureShape `json:"sink_shape,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	*WriterFreezeDiagnostics
 }
 
 func retainControllerFailure(dir string, step drillStep, cause error) error {
 	f := controllerFailure{Schema: "j7.controller-failure.v1", Phase: string(step), Action: "run", Authority: "controller"}
 	var marker *j7markers.Failure
 	var sink *sinkCheckFailure
+	var freeze *sourceWriterFreezeTimeout
 	switch {
+	case step == stepMarkers && errors.As(cause, &freeze):
+		f.Action, f.Sequence = sourceWriterFreezeAction, sourceWriterFreezeMarker
+		f.Class, f.Reason = "timeout", sourceWriterFreezeReason
+		f.WriterFreezeDiagnostics = &freeze.diagnostics
 	case errors.As(cause, &sink):
 		f.Class, f.Check, f.SinkShape = "validation", sink.Check, &sink.Shape
 	case errors.As(cause, &marker):
@@ -75,12 +82,24 @@ func validateControllerFailure(f controllerFailure) error {
 		if f.Sequence < 1 || f.Sequence > 15 || !markerFailureAuthority.MatchString(f.Authority) {
 			return errors.New("invalid J7 marker failure identity")
 		}
+	case f.Action == sourceWriterFreezeAction:
+		if f.Phase != string(stepMarkers) || f.Sequence != sourceWriterFreezeMarker || f.Authority != "controller" ||
+			f.Class != "timeout" || f.Reason != sourceWriterFreezeReason || f.HTTPStatus != 0 {
+			return errors.New("invalid J7 source writer freeze receipt")
+		}
 	case slices.Contains(drillSequence, drillStep(f.Phase)) && f.Action == "run":
 		if f.Authority != "controller" || f.Sequence != 0 || f.HTTPStatus != 0 {
 			return errors.New("invalid J7 controller step identity")
 		}
 	default:
 		return errors.New("invalid J7 controller failure phase or action")
+	}
+	if f.Reason == sourceWriterFreezeReason {
+		if f.Action != sourceWriterFreezeAction || f.WriterFreezeDiagnostics == nil || !f.WriterFreezeDiagnostics.valid() {
+			return errors.New("invalid J7 source writer freeze diagnostics")
+		}
+	} else if f.Reason != "" || f.WriterFreezeDiagnostics != nil {
+		return errors.New("invalid J7 controller failure reason or diagnostics")
 	}
 	hasStatus := f.HTTPStatus >= 100 && f.HTTPStatus <= 599
 	if (f.HTTPStatus != 0 && !hasStatus) || (f.Class == "http_status" && !hasStatus) ||

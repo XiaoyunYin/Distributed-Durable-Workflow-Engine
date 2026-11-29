@@ -218,6 +218,7 @@ func (d drillInputs) checkMedia(v *drillVerdict) error {
 	if effectErr != nil || freezeErr != nil || effect != loss.EffectProof || freeze != loss.WriterFreeze {
 		return errors.New("outage input ledger lacks the signed effect and writer freeze")
 	}
+	v.PhaseNS["source_writer_freeze_elapsed"] = freeze.CompletedNS - freeze.StartedNS
 	if _, err := verifyOutageCut(d.cut, loss.CutSHA256, loss.BackupSHA256, d.backup, d.plan, d.ledger); err != nil {
 		return err
 	}

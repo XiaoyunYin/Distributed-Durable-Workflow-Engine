@@ -312,7 +312,7 @@ func TestJ7CompleteDrillAndProjectedReplay(t *testing.T) {
 	}
 	var v drillVerdict
 	if err := json.Unmarshal(live.Bytes(), &v); err != nil || v.Status != "passed" || v.RTONS != f.ns(153)-f.ns(76) ||
-		len(v.Retained) != 17 || len(v.Fresh) != 4 || len(v.RPO.Missing) != 3 {
+		v.PhaseNS["source_writer_freeze_elapsed"] != 100 || len(v.Retained) != 17 || len(v.Fresh) != 4 || len(v.RPO.Missing) != 3 {
 		t.Fatalf("incomplete positive verdict: %s (%v)", live.String(), err)
 	}
 	f.files["verdict.json"] = live.Bytes()

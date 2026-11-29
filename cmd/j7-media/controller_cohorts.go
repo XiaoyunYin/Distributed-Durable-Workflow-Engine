@@ -30,7 +30,7 @@ type effectCommit struct {
 
 func sourceMarkerActions() map[int]string {
 	return map[int]string{4: "submit-e1", 5: "approve-e1", 8: "claim-f1", 9: "hold-l1-and-offer-d1-d2",
-		10: "capture-precut", 11: "heartbeat-held-e1", 12: "release-e1", 14: "freeze-source-writers", 15: "capture-qualification-tail"}
+		10: "capture-precut", 11: "heartbeat-held-e1", 12: "release-e1", sourceWriterFreezeMarker: sourceWriterFreezeAction, 15: "capture-qualification-tail"}
 }
 
 func (d *liveDrill) runMarkers(ctx context.Context) error {
@@ -78,7 +78,7 @@ func (d *liveDrill) runMarkers(ctx context.Context) error {
 			d.effectDone = make(chan effectCommit, 1)
 			go func() { d.effectDone <- d.commitSourceEffect(ctx, store) }()
 			return nil
-		case "freeze-source-writers":
+		case sourceWriterFreezeAction:
 			return d.freezeSource(ctx)
 		case "capture-qualification-tail":
 			if d.id == "q1" {
@@ -335,60 +335,6 @@ func (d *liveDrill) commitSourceEffect(ctx context.Context, store *state.Store) 
 		return status == "SUCCEEDED", err
 	})
 	return x
-}
-func (d *liveDrill) freezeSource(ctx context.Context) error {
-	var e effectCommit
-	select {
-	case e = <-d.effectDone:
-		d.effectDone = nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(2 * time.Second):
-		return errors.New("E1 outcome was not committed before the source writer freeze")
-	}
-	if e.err != nil {
-		return e.err
-	}
-	sum, err := savePrivateJSON(d.p.raw("source-proof.json"), e.proof)
-	if err != nil {
-		return err
-	}
-	h := d.ledger.Header()
-	if err := d.witness("post-cut-effect", h.Source, d.backup.Source.Timeline, e.start, e.end, sum); err != nil {
-		return err
-	}
-	start, err := d.now()
-	if err != nil {
-		return err
-	}
-	d.freezing.Store(true)
-	names := []string{"source-scheduler", "source-relay", "source-worker-control", "source-worker-1", "source-worker-2"}
-	args := []string{"-n", d.apps.ns, "delete", "pod"}
-	args = append(args, names...)
-	args = append(args, "--grace-period=1", "--wait=true", "--timeout=3s")
-	if _, err := d.h.kubectl(ctx, args...); err != nil {
-		return err
-	}
-	nodes, err := d.h.kubectl(ctx, "-n", d.apps.ns, "get", "pods", "-o", "name")
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		for _, live := range splitNames(nodes) {
-			if live == "pod/"+name {
-				return errors.New("old application writer is still live")
-			}
-		}
-	}
-	sum, err = savePrivateJSON(d.p.cfg("source-writers-frozen.json"), map[string]any{"deleted": names, "retained": splitNames(nodes)})
-	if err != nil {
-		return err
-	}
-	end, err := d.now()
-	if err != nil {
-		return err
-	}
-	return d.witness("writers-frozen", h.Source, d.backup.Source.Timeline, start, end, sum)
 }
 func splitNames(raw []byte) []string { return strings.Fields(string(raw)) }
 func (d *liveDrill) captureQualificationTail(ctx context.Context) error {
