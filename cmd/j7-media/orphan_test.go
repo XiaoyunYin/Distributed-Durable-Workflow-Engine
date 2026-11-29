@@ -95,6 +95,9 @@ func makeOrphanFixture() orphanFixture {
 			ResourceID: h.Resource, MessageID: outcome, Attempt: attempt, RequestID: op + outcome,
 			BodyHash: digest(op), ConnectionHash: digest(outcome), Outcome: outcome, ObservedAt: fromStart(at)}
 	}
+	binding := func(c k6sink.Call) k6sink.RequestBinding {
+		return k6sink.RequestBinding{RequestID: c.RequestID, BodyHash: digest(c.Operation + "\x00" + c.BodyHash)}
+	}
 	firstAllocation := call(1, 1, "allocate", "ALLOCATED", 40*time.Second)
 	applied := call(2, 1, "apply", "APPLIED", 64*time.Second)
 	secondAllocation := call(3, 2, "allocate", "ALLOCATED", 102*time.Second)
@@ -104,18 +107,16 @@ func makeOrphanFixture() orphanFixture {
 	applied.ResponseHash, lookup.ResponseHash = &result, &result
 	applied.ApplicationID, lookup.ApplicationID = &r.ApplicationID, &r.ApplicationID
 	f.source = k6sink.Snapshot{
-		Resources:   []k6sink.ResourceState{{ResourceID: h.Resource, LatestFence: 1, InitialStateHash: digest("before"), FinalStateHash: digest("before")}},
-		Allocations: []k6sink.Allocation{{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 1, ResourceID: h.Resource, Fence: 1}},
-		Calls:       []k6sink.Call{firstAllocation},
-		RequestBindings: []k6sink.RequestBinding{
-			{RequestID: firstAllocation.RequestID, BodyHash: firstAllocation.BodyHash},
-		},
+		Resources:       []k6sink.ResourceState{{ResourceID: h.Resource, LatestFence: 1, InitialStateHash: digest("before"), FinalStateHash: digest("before")}},
+		Allocations:     []k6sink.Allocation{{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 1, ResourceID: h.Resource, Fence: 1}},
+		Calls:           []k6sink.Call{firstAllocation},
+		RequestBindings: []k6sink.RequestBinding{binding(firstAllocation)},
 	}
 	f.pre = f.source
 	f.pre.Resources = slices.Clone(f.source.Resources)
 	f.pre.Resources[0].Revision, f.pre.Resources[0].FinalStateHash = 1, digest("after")
 	f.pre.Calls = append(slices.Clone(f.source.Calls), applied)
-	f.pre.RequestBindings = append(slices.Clone(f.source.RequestBindings), k6sink.RequestBinding{RequestID: applied.RequestID, BodyHash: applied.BodyHash})
+	f.pre.RequestBindings = append(slices.Clone(f.source.RequestBindings), binding(applied))
 	f.pre.Journal = []k6sink.Mutation{{ResourceID: h.Resource, Revision: 1, OldStateHash: digest("before"), StateHash: digest("after"), IntentID: h.Intent, LogicalKey: h.LogicalKey}}
 	f.pre.Receipts = []k6sink.Receipt{r}
 	f.final = f.pre
@@ -123,9 +124,7 @@ func makeOrphanFixture() orphanFixture {
 	f.final.Resources[0].LatestFence = 2
 	f.final.Calls = append(slices.Clone(f.pre.Calls), secondAllocation, lookup)
 	f.final.Allocations = append(slices.Clone(f.pre.Allocations), k6sink.Allocation{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 2, ResourceID: h.Resource, Fence: 2})
-	f.final.RequestBindings = append(slices.Clone(f.pre.RequestBindings),
-		k6sink.RequestBinding{RequestID: secondAllocation.RequestID, BodyHash: secondAllocation.BodyHash},
-		k6sink.RequestBinding{RequestID: lookup.RequestID, BodyHash: lookup.BodyHash})
+	f.final.RequestBindings = append(slices.Clone(f.pre.RequestBindings), binding(secondAllocation), binding(lookup))
 	const session = "0123456789abcdef0123456789abcdef"
 	const relayPeer, sinkPeer = "spiffe://fixture/relay", "spiffe://fixture/sink"
 	for i, c := range []k6sink.Call{applied, lookup} {

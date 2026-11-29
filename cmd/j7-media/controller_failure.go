@@ -20,20 +20,25 @@ const controllerFailureFile = "controller-failure.json"
 var markerFailureAuthority = regexp.MustCompile(`^j7-[0-9]{1,20}-1-(q1|r[123])-source-db$`)
 
 type controllerFailure struct {
-	Schema     string `json:"schema"`
-	Phase      string `json:"phase"`
-	Action     string `json:"action"`
-	Sequence   int    `json:"sequence"`
-	Authority  string `json:"authority"`
-	Class      string `json:"error_class"`
-	HTTPStatus int    `json:"http_status,omitempty"`
-	EngineCode string `json:"engine_error_code,omitempty"`
+	Schema     string            `json:"schema"`
+	Phase      string            `json:"phase"`
+	Action     string            `json:"action"`
+	Sequence   int               `json:"sequence"`
+	Authority  string            `json:"authority"`
+	Class      string            `json:"error_class"`
+	HTTPStatus int               `json:"http_status,omitempty"`
+	EngineCode string            `json:"engine_error_code,omitempty"`
+	Check      string            `json:"check,omitempty"`
+	SinkShape  *sinkFailureShape `json:"sink_shape,omitempty"`
 }
 
 func retainControllerFailure(dir string, step drillStep, cause error) error {
 	f := controllerFailure{Schema: "j7.controller-failure.v1", Phase: string(step), Action: "run", Authority: "controller"}
 	var marker *j7markers.Failure
+	var sink *sinkCheckFailure
 	switch {
+	case errors.As(cause, &sink):
+		f.Class, f.Check, f.SinkShape = "validation", sink.Check, &sink.Shape
 	case errors.As(cause, &marker):
 		f.Phase, f.Action = "markers", "submit"
 		f.Sequence, f.Authority, f.Class = marker.Sequence, marker.Authority, marker.Class
@@ -81,6 +86,13 @@ func validateControllerFailure(f controllerFailure) error {
 	if (f.HTTPStatus != 0 && !hasStatus) || (f.Class == "http_status" && !hasStatus) ||
 		(f.EngineCode != "" && (!hasStatus || f.HTTPStatus == http.StatusCreated || !j7markers.SubmitErrorCodeAllowed(f.EngineCode))) {
 		return errors.New("invalid J7 controller failure response")
+	}
+	if f.Check != "" || f.SinkShape != nil {
+		if f.Class != "validation" || f.Action != "run" ||
+			(f.Phase != string(stepMarkers) && f.Phase != string(stepOrphan)) ||
+			!validSinkFailureShape(f.Check, f.SinkShape) {
+			return errors.New("invalid J7 controller sink check")
+		}
 	}
 	return nil
 }

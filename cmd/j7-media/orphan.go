@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"durable-agent-execution-engine/internal/effects/k6sink"
@@ -52,86 +51,6 @@ type orphanVerdict struct {
 	ConsumedAt         time.Time `json:"result_consumed_at,omitempty"`
 	CompletedNS        int64     `json:"completed_ns,omitempty"`
 	Unresolved         []string  `json:"unresolved_workflows"`
-}
-
-func sameAllocation(a k6sink.Allocation, hold effectAtCut, attempt, fence int64) bool {
-	return a.IntentID == hold.Intent && a.GrantHash == hold.GrantSHA && a.ResourceID == hold.Resource &&
-		a.Attempt == attempt && a.Fence == fence
-}
-
-func sameCall(c k6sink.Call, hold effectAtCut, attempt int64, operation, outcome string) bool {
-	return c.CallID > 0 && c.Operation == operation && c.Outcome == outcome && c.Attempt == attempt &&
-		c.WorkflowID == hold.Attempt.WorkflowID && c.LogicalKey == hold.LogicalKey && c.IntentID == hold.Intent &&
-		c.ResourceID == hold.Resource && c.RequestID != "" && c.MessageID != "" &&
-		restoreledger.IsSHA256(c.BodyHash) && restoreledger.IsSHA256(c.ConnectionHash) && !c.ObservedAt.IsZero()
-}
-
-func verifySourceSink(s k6sink.Snapshot, hold effectAtCut) error {
-	if len(s.Resources) != 1 || len(s.Allocations) != 1 || len(s.Calls) != 1 ||
-		len(s.Receipts) != 0 || len(s.Journal) != 0 || len(s.RequestBindings) != 1 {
-		return errors.New("E1 source hold must show one allocation and zero applications")
-	}
-	r := s.Resources[0]
-	if r.ResourceID != hold.Resource || r.InitialRevision != 0 || r.Revision != 0 ||
-		r.LatestFence != hold.Fence || !restoreledger.IsSHA256(r.InitialStateHash) ||
-		r.InitialStateHash != r.FinalStateHash || !sameAllocation(s.Allocations[0], hold, 1, hold.Fence) ||
-		!sameCall(s.Calls[0], hold, 1, "allocate", "ALLOCATED") ||
-		!matchingBinding(s, s.Calls[0]) {
-		return errors.New("E1 source sink has the wrong held identity or initial state")
-	}
-	return s.CheckRevisionChain()
-}
-
-func matchingBinding(s k6sink.Snapshot, call k6sink.Call) bool {
-	return slices.Contains(s.RequestBindings, k6sink.RequestBinding{RequestID: call.RequestID, BodyHash: call.BodyHash})
-}
-
-func matchingReceiptCall(call k6sink.Call, receipt k6receipt.Receipt) bool {
-	raw, _ := json.Marshal(receipt)
-	return call.ApplicationID != nil && *call.ApplicationID == receipt.ApplicationID &&
-		call.ResponseHash != nil && *call.ResponseHash == restoreledger.SHA256(raw)
-}
-
-func verifyRetainedSink(source, prewrite, final k6sink.Snapshot, hold effectAtCut, receipt k6receipt.Receipt,
-	replacement orphanAttempt) (k6sink.Call, k6sink.Call, error) {
-	bad := errors.New("E1 sink must retain exactly the original application and one replacement lookup")
-	if err := verifySourceSink(source, hold); err != nil {
-		return k6sink.Call{}, k6sink.Call{}, err
-	}
-	if len(prewrite.Calls) != 2 || len(final.Calls) != 4 || len(prewrite.Allocations) != 1 ||
-		len(final.Allocations) != 2 || len(prewrite.Receipts) != 1 || len(final.Receipts) != 1 ||
-		len(prewrite.Journal) != 1 || len(final.Journal) != 1 || len(prewrite.Resources) != 1 ||
-		len(final.Resources) != 1 || len(prewrite.RequestBindings) != 2 || len(final.RequestBindings) != 4 {
-		return k6sink.Call{}, k6sink.Call{}, bad
-	}
-	original, lookup := final.Calls[1], final.Calls[3]
-	for i, call := range final.Calls {
-		if !matchingBinding(final, call) || (i > 0 && (call.CallID <= final.Calls[i-1].CallID ||
-			call.ObservedAt.Before(final.Calls[i-1].ObservedAt))) {
-			return original, lookup, bad
-		}
-	}
-	old, end := prewrite.Resources[0], final.Resources[0]
-	if !sameSinkCall(source.Calls[0], final.Calls[0]) ||
-		!sameSinkCall(prewrite.Calls[0], final.Calls[0]) || !sameSinkCall(prewrite.Calls[1], original) ||
-		!matchingBinding(prewrite, original) || !matchingBinding(prewrite, prewrite.Calls[0]) ||
-		!sameCall(original, hold, 1, "apply", "APPLIED") || !matchingReceiptCall(original, receipt) ||
-		!sameCall(final.Calls[2], hold, 2, "allocate", "ALLOCATED") ||
-		!sameCall(lookup, hold, 2, "lookup", "FOUND") || !matchingReceiptCall(lookup, receipt) ||
-		!sameAllocation(prewrite.Allocations[0], hold, 1, hold.Fence) ||
-		!sameAllocation(final.Allocations[0], hold, 1, hold.Fence) ||
-		!sameAllocation(final.Allocations[1], hold, replacement.Attempt, replacement.Fence) ||
-		old.LatestFence != hold.Fence || end.LatestFence != replacement.Fence ||
-		old.ResourceID != hold.Resource || end.ResourceID != old.ResourceID || old.Revision != 1 ||
-		end.Revision != old.Revision || end.InitialRevision != 0 || old.InitialRevision != 0 ||
-		old.InitialStateHash != source.Resources[0].InitialStateHash || end.InitialStateHash != old.InitialStateHash ||
-		!restoreledger.IsSHA256(old.FinalStateHash) || end.FinalStateHash != old.FinalStateHash ||
-		prewrite.Receipts[0] != receipt || final.Receipts[0] != receipt ||
-		final.Journal[0] != prewrite.Journal[0] || final.Journal[0].IntentID != hold.Intent ||
-		final.Journal[0].LogicalKey != hold.LogicalKey {
-		return original, lookup, bad
-	}
-	return original, lookup, errors.Join(prewrite.CheckRevisionChain(), final.CheckRevisionChain())
 }
 
 func sameSinkCall(a, b k6sink.Call) bool {
