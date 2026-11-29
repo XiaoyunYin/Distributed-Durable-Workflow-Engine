@@ -249,3 +249,23 @@ outcomes and the separate bridge result.
   and excluded or unstarted cells. Withhold the campaign gain claim when
   its required evidence is incomplete. Preserve independently valid
   results with their exact scope.
+
+## R446 hosted setup and budget disclosure
+
+Qualification and measured pairs pull the digest-pinned candidate into
+containerd on every `j9a-measure` node using J2's registry mirror configuration
+and `ctr` pull command. J9a polls `crictl inspecti` for up to 30 seconds per
+candidate or J2-locked image on each node to verify CRI registration. Numbered
+command logs retain the pull and inspection output.
+Before workload apply, J9a verifies that every rendered `Never`-policy
+application or overlay image has a matching CRI repository digest on each
+node. Missing candidate digests stop the job with `J9A_CANDIDATE_NOT_ON_NODE`.
+The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
+`cleanup_verified` reflects resource teardown.
+
+| Campaign | Run | Reviewed head | Job | Disposition | Runner time consumed | Unperformed |
+| --- | --- | --- | --- | --- | --- | --- |
+| `j9a-q1-196a7995` | `46282237863`, attempt 1 | `196a799533fc0f1a4428b870be5451a462129902` | Qualification 0 | Invalid setup. The migration pod reported `ErrImageNeverPull`. | 6 min 46 s | Both seeded arms and the qualification workflow episode |
+
+Charge the consumed run to the registered budget. Qualification still
+requires a reviewed exact main head and a fresh campaign ID.
