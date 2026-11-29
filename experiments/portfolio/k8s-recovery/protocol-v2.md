@@ -1910,6 +1910,20 @@ in both candidate arms. The registered K overlays continue to use their
 existing settings. Review this disclosure before running registered K
 profiles from the changed checkout.
 
+### B.12 Phase C sink rollout startup attribution (R432, pending review)
+
+Each vanished-startup rejection retains the missing backend's last activity row
+and the timestamps of that observation and its disappearance. The collector can
+resolve an otherwise unexplained sink startup only during the witnessed sink
+rollout. Its TCP peer must match a unique sink pod by pod address or an exact
+conntrack tuple. Pod observations must establish that this pod was created or
+its sink container terminated within the rollout window. The backend must still
+be starting with the registered sink application and role wherever visible.
+Anonymous startups count conservatively against the sink application's pool cap
+when evaluating this attribution. Connection and sampling limits and the
+existing authenticated and denial-probe witnesses continue to apply. This CI
+reliability change preserves registered K values and verdict rules.
+
 ### D037 disclosure - J12 public API authentication
 
 Pending independent review before use by a registered K job. J12 introduces

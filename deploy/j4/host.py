@@ -336,11 +336,10 @@ class Topology:
         for role in ROLES:
             path = self.raw / role
             path.mkdir()
-            if role != "worker":
-                # Each pod mounts only its own segment. The controller owns
-                # the directory and grants write access to the pod's group.
-                host.cmd(["sudo", "chgrp", "65532", str(path)])
-                path.chmod(0o775)
+            # Each pod mounts only its own segment. The worker runs as GID 0
+            # without DAC_OVERRIDE, so it needs group write access as well.
+            host.cmd(["sudo", "chgrp", "0" if role == "worker" else "65532", str(path)])
+            path.chmod(0o775)
 
     def kube(self, *args, **options):
         return self.host.kube(*args, ns=self.overlay.namespace, **options)
@@ -467,6 +466,9 @@ class Topology:
 
     def seed(self):
         migrations = MIGRATIONS + ([B2_MIGRATION] if self.overlay.b2 else [])
+        expected = [*range(1, 24), *([25] if self.overlay.b2 else [])]
+        if [int(path.name.split("_")[0]) for path in migrations] != expected:
+            raise ValueError("J4 intended migration inventory differs from the registered profile")
         # The fresh DB cannot have a persisted engine result yet.
         self.exec(
             "postgres",
@@ -487,7 +489,6 @@ class Topology:
                     "SELECT version FROM engine.schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            expected = [int(path.name.split("_")[0]) for path in migrations]
             if actual != expected:
                 raise ValueError(
                     "J4 deployed migration inventory differs from the selected profile"
@@ -522,8 +523,16 @@ class Topology:
         return {"request_ns": requested, "observed_ns": time.monotonic_ns(), "db": rows}
 
     def start_runtime(self, selection, revision):
-        self.apply([self.overlay.runtime(self.service("postgres"), self.broker)])
+        desired = self.overlay.runtime(self.service("postgres"), self.broker)
+        self.apply([desired])
         self.ready("runtime")
+        running = self.object("pod", "runtime")["spec"]["containers"]
+        if (
+            len(running) != 1
+            or running[0].get("envFrom")
+            or running[0].get("env") != desired["spec"]["containers"][0]["env"]
+        ):
+            raise ValueError("J4 running runtime environment differs from the rendered overlay")
         self.forward("runtime")
         self.forward("private")
         report = self.http_ready("runtime")

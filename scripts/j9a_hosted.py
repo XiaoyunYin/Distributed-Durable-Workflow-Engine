@@ -1,0 +1,790 @@
+"""Run a registered J9a job on an isolated public Actions runner."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from j9a_workflow import (
+    J2_HEAD,
+    phase_histogram,
+    read,
+    replay_episode,
+    require,
+    run_episode,
+    schedule,
+    sha,
+    tool,
+    write,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SEED_URL = (
+    "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/"
+    "j2-load-envelope-v1-evidence/"
+    "j2-load-envelope-v1--r46167877628--a1--job-1--grid-A--artifact-15272458585.zip"
+)
+CAP = {"qualification": 150, "pair": 210, "bridge": 120}
+ARM = (("off", "on"), ("on", "off"), ("off", "on"))
+CONTROL = ("short", "failing-broker", "claim-error", "finalization-error", "cancellation", "drain")
+RELAY = "RUNTIME_RELAY_FULL_BATCH_LOOP"
+TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
+BYTE_CAP = 500 << 20
+REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
+RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
+
+
+def run(
+    args: list[str],
+    *,
+    cwd: Path = ROOT,
+    out: Path | None = None,
+    data: bytes | None = None,
+    timeout: int = 180,
+    env: dict[str, str] | None = None,
+) -> str:
+    if out is None:
+        result = subprocess.run(
+            args, cwd=cwd, input=data, capture_output=True, timeout=timeout, env=env, check=False
+        )
+    else:
+        with out.open("wb") as file:
+            result = subprocess.run(
+                args,
+                cwd=cwd,
+                input=data,
+                stdout=file,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+                env=env,
+                check=False,
+            )
+    require(result.returncode == 0, f"{Path(args[0]).name} exited {result.returncode}")
+    return result.stdout.decode().strip() if out is None else ""
+
+
+def admission(args: argparse.Namespace) -> str:
+    head = run(["git", "rev-parse", "HEAD"])
+    require(
+        os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+        and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+        and head == os.environ.get("GITHUB_SHA") == args.reviewed_head
+        and re.fullmatch(r"[0-9a-f]{40}", head) is not None,
+        "attempt-1 reviewed head required",
+    )
+    repository = os.environ["GITHUB_REPOSITORY"]
+    require(
+        run(["gh", "api", f"repos/{repository}", "--jq", ".private"]) == "false",
+        "public repository required",
+    )
+    require(re.fullmatch(r"j9a-[a-z0-9-]{1,48}", args.campaign) is not None, "invalid campaign")
+    require(
+        run(["git", "rev-parse", "HEAD"], cwd=args.j2_source) == J2_HEAD,
+        "unreviewed J2 tooling checkout",
+    )
+    if args.kind == "pair":
+        require(1 <= args.job <= 3, "unregistered pair")
+    else:
+        require(args.job == 0, "unregistered job number")
+    return head
+
+
+class Job:
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.head = admission(args)
+        self.out: Path = args.output
+        self.scratch: Path = args.scratch
+        self.kind: str = args.kind
+        self.binary = self.scratch / "j9a-harness"
+        self.histogram = self.scratch / "j9a-stage-histograms"
+        self.sender = self.scratch / "j2-sender"
+        self.sender_pin = self.out / "j2-sender-build.json"
+        self.checker = self.scratch / "j2-checker"
+        self.fixture = self.scratch / "fixture.json"
+        self.driver: Any = None
+        self.arm_rows: list[dict[str, Any]] = []
+        self.seed_rows: list[dict[str, Any]] = []
+        self.started = time.monotonic() - max(0, time.time() - int(os.environ["J9A_STARTED"]))
+        self.finish = self.started + CAP[self.kind] * 60
+        self.observed: dict[str, int] = {}
+        self.pending: list[str] = (
+            list(ARM[args.job - 1])
+            if self.kind == "pair"
+            else (["off", "on"] if self.kind == "qualification" else ["off"])
+        )
+        self.stage = "preflight"
+        self.render: Any = None
+        self.addresses: Any = None
+        self.exporter: Any = None
+        self.layout: Path = self.out / "candidate" / "runtime"
+        self.qualification: dict[str, Any] = {}
+        self.job_number = int(args.job or 1)
+
+    def budget(self, completed: int) -> None:
+        observed = dict(self.observed)
+        q = self.qualification.get("comparable_stage_seconds", {})
+        for key in (
+            "setup",
+            "seeded",
+            "load",
+            "drain",
+            "checked-export",
+            "reset-and-verification",
+            "closeout",
+        ):
+            if key in q:
+                observed[key] = max(observed.get(key, 0), int(q[key]))
+        if self.kind == "bridge":
+            observed.pop("seeded", None)
+        if self.kind == "qualification":
+            observed = {k: v for k, v in observed.items() if k in {"setup", "closeout"}}
+        elapsed = max(0, int(time.monotonic() - self.started) + 1)
+        result = json.loads(
+            run(
+                [str(self.binary), "forecast", self.kind, str(elapsed), str(completed)],
+                data=json.dumps(observed).encode(),
+            )
+        )
+        write(
+            self.out / "forecast" / f"{completed:02}.json",
+            {
+                "elapsed_seconds": elapsed,
+                "observed_seconds": observed,
+                **result,
+            },
+        )
+
+    def bootstrap(self) -> None:
+        self.stage = "bootstrap"
+        for package, output in (
+            ("j9a-harness", self.binary),
+            ("j9a-stage-histograms", self.histogram),
+        ):
+            run(
+                [
+                    "go",
+                    "build",
+                    "-p",
+                    "1",
+                    "-buildvcs=false",
+                    "-trimpath",
+                    "-o",
+                    str(output),
+                    f"./cmd/{package}",
+                ],
+                timeout=240,
+                env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"},
+            )
+        sys.path.insert(0, str(self.args.j2_source / "scripts"))
+        if self.kind != "qualification":
+            self.load_qualification()
+        self.budget(0)
+        j2 = self.args.j2_source
+        self.accepted_baseline()
+        j2head = run(["git", "rev-parse", "HEAD"], cwd=j2)
+        tool("j2_build_sender").build(
+            j2head,
+            self.sender,
+            self.sender_pin,
+            package="./cmd/j2-sender",
+            dispatch_journal="precommit-v1",
+        )
+        tool("j2_checker").build(self.checker)
+        env = {
+            **os.environ,
+            "RUNNER_TEMP": str(self.scratch),
+            "GH_TOKEN": os.environ["GITHUB_TOKEN"],
+        }
+        run(["bash", str(j2 / "scripts/j2_restore_images.sh")], cwd=j2, timeout=480, env=env)
+        kind = tool("j2_harness").kind
+        kind.CLUSTER, kind.LABEL = "j9a-measure", "j9a.measure=owned"
+        (self.out / "profile").mkdir()
+        (self.scratch / "driver").mkdir()
+        self.driver = tool("j2_step_rehearsal").DrainHarness(
+            self.out / "profile", self.scratch / "driver", self.checker
+        )
+        self.driver.env.pop("GITHUB_TOKEN", None)
+        self.driver.env.pop("GH_TOKEN", None)
+        self.driver.live_reservation = CAP[self.kind] * 60 + 900
+        self.driver.deadline = min(self.started + 30 * 60, self.finish - 15 * 60)
+        self.addresses, self.exporter = tool("j2_verify_overlay").start_profile(
+            self.driver, self.scratch / "j2-images-layouts", self.scratch / "j2-exporter-layouts"
+        )
+        self.render = self.driver.render
+        write(
+            self.out / "registered-seeds.json",
+            {
+                str(job): schedule(self.args.campaign, job, "off", "j2-harness", 1)["seed"]
+                for job in range(1, 4)
+            },
+        )
+        if self.kind != "bridge":
+            self.driver.images["runtime"] = self.candidate_image()
+            grid = self.scratch / "grid-a.zip"
+            run(
+                [
+                    "curl",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--output",
+                    str(grid),
+                    SEED_URL,
+                ],
+                timeout=120,
+            )
+            run([str(self.binary), "fixture", str(grid)], out=self.fixture, timeout=35)
+            write(self.out / "manifest.json", read(self.fixture)["ordered_manifest"])
+        self.observed["setup"] = int(time.monotonic() - self.started) + 1
+        self.budget(1)
+
+    def accepted_baseline(self) -> None:
+        base = SEED_URL.rsplit("/", 1)[0]
+        for name, artifact, digest in (
+            ("replay", 15279960430, REPLAY_SHA),
+            ("replay-receipt", 15279960441, RECEIPT_SHA),
+        ):
+            filename = (
+                f"j2-load-envelope-v1--r46167877628--a1--shared--{name}--artifact-{artifact}.zip"
+            )
+            local = self.scratch / filename
+            run(
+                [
+                    "curl",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--output",
+                    str(local),
+                    f"{base}/{filename}",
+                ],
+                timeout=120,
+            )
+            require(sha(local) == digest, "accepted J2 artifact hash differs")
+            with zipfile.ZipFile(local) as z:
+                if name == "replay":
+                    record = json.loads(z.read("campaign-replay.json"))
+                    require(
+                        record["status"] == "complete" and not record["errors"],
+                        "accepted J2 replay changed",
+                    )
+            shutil.copyfile(local, self.out / f"j2-{name}.zip")
+        shutil.copyfile(
+            self.args.j2_source / "experiments/portfolio/load-envelope/images.lock.json",
+            self.out / "j2-image-lock.json",
+        )
+
+    def load_qualification(self) -> None:
+        folder: Path = self.args.qualification
+        bundle = folder / "evidence"
+        receipt = folder / "qualification.json"
+        require(self.args.qualification_sha == sha(receipt), "qualification receipt hash differs")
+        self.qualification = read(receipt)
+        require(
+            self.qualification["head"] == self.head
+            and self.qualification["campaign"] == self.args.campaign
+            and self.qualification["status"] == "PASS"
+            and self.qualification["attempt"] == 1,
+            "qualification does not cover this head",
+        )
+        require(
+            sha(bundle / "index.json") == self.qualification["index_sha256"],
+            "qualification index differs",
+        )
+        self.layout = bundle / "candidate" / "runtime"
+        verified = verify(self.binary, bundle, self.qualification["index_sha256"])
+        require(verified["meta"]["kind"] == "qualification", "receipt is for a different job kind")
+
+    def candidate_image(self) -> str:
+        if self.kind != "qualification":
+            reference = str(self.qualification["runtime_reference"])
+            tool("j2_oci").restore(self.layout, reference)
+            return reference
+        layer = self.scratch / "layer"
+        layer.mkdir()
+        shutil.copyfile(self.binary, layer / "j9a-harness")
+        base = "j9a-runtime-base:sealed"
+        run(
+            [
+                "docker",
+                "build",
+                "--platform=linux/amd64",
+                "--provenance=false",
+                "--target",
+                "runtime",
+                "-f",
+                "deploy/k8s/Dockerfile",
+                "-t",
+                base,
+                ".",
+            ],
+            timeout=660,
+        )
+        (layer / "Dockerfile").write_text(
+            f"FROM {base}\nCOPY --chmod=0555 j9a-harness /j9a-harness\n"
+        )
+        tag = "localhost:5001/dur053-runtime:j9a-candidate"
+        run(["docker", "build", "--provenance=false", "-t", tag, str(layer)], timeout=180)
+        run(["docker", "push", tag], timeout=120)
+        (reference,) = json.loads(
+            run(["docker", "inspect", "--format", "{{json .RepoDigests}}", tag])
+        )
+        tool("j2_oci").retain(self.layout, reference)
+        return str(reference)
+
+    def configure(self, mode: str, seeded: bool) -> None:
+        original = self.render
+
+        def render(*args: Any, **kwargs: Any) -> tuple[Any, list[Any]]:
+            buf, docs = original(*args, **kwargs)
+            result = []
+            for doc in docs:
+                kind, name = doc["kind"], doc["metadata"]["name"]
+                if seeded and (
+                    (kind == "Deployment" and name != "relay")
+                    or kind in {"ScaledObject", "PodDisruptionBudget"}
+                ):
+                    continue
+                if kind == "Deployment" and name == "relay" and self.kind != "bridge":
+                    spec = doc["spec"]["template"]["spec"]
+                    (relay,) = spec["containers"]
+                    relay["env"].extend(
+                        [
+                            {"name": RELAY, "value": "1" if mode == "on" else "0"},
+                            {"name": TIMING, "value": "1"},
+                        ]
+                    )
+                    if seeded:
+                        relay["command"], relay["args"] = ["/j9a-harness"], ["park"]
+                        relay.pop("livenessProbe", None)
+                        relay.pop("readinessProbe", None)
+                        relay.pop("startupProbe", None)
+                        spec.setdefault("volumes", []).append(
+                            {"name": "j9a-marker", "emptyDir": {}}
+                        )
+                        spec.setdefault("securityContext", {})["fsGroup"] = 65532
+                        relay.setdefault("volumeMounts", []).append(
+                            {"name": "j9a-marker", "mountPath": "/j9a-marker"}
+                        )
+                result.append(doc)
+            return buf, result
+
+        self.driver.render = render
+
+    def reset(self, name: str) -> None:
+        driver = self.driver
+        write(driver.output / "episode-cleanup.json", driver.remove_episode())
+        driver.wait_for_departed_consumers()
+        driver.reset_transport()
+        package = driver.scratch / "package-kind"
+        if package.exists():
+            shutil.rmtree(package)
+        driver.output = self.out / name
+        driver.output.mkdir(parents=True, exist_ok=True)
+
+    def seeded(self, mode: str, index: int) -> None:
+        driver = self.driver
+        harness = tool("j2_harness")
+        self.stage = f"seeded-{mode}"
+        self.configure(mode, True)
+        driver.output = self.out / f"seed-{index}"
+        driver.output.mkdir(parents=True, exist_ok=True)
+        initial_topics = driver.transport("seeded-before", empty=True)
+        tool("j2_verify_overlay").apply_app(
+            driver, self.addresses, harness.APP, harness.DB, harness.OTHER
+        )
+        podrow = driver.pod(harness.APP, "relay")
+        pod = podrow["metadata"]["name"]
+        arm = self.arm_identity(mode, podrow, initial_topics, self.job_number)
+        self.seed_rows.append(arm)
+        write(self.out / f"seed-identity-{index}.json", arm)
+
+        def command(verb: str, *args: str, data: str | None = None, timeout: int = 40) -> Any:
+            return driver.k(
+                "-n",
+                harness.APP,
+                "exec",
+                "-i",
+                pod,
+                "--",
+                "/j9a-harness",
+                verb,
+                *args,
+                data=data,
+                record=False,
+                timeout=timeout,
+                allowed=True,
+            )
+
+        require(
+            command("restore", data=self.fixture.read_text(encoding="utf-8")).returncode == 0,
+            "clean seeded restore failed",
+        )
+        start = time.monotonic()
+        verb = "diagnostic" if self.kind == "qualification" else "seeded"
+        result = command(
+            verb,
+            mode,
+            "/j9a-marker/activation.json",
+            data=(self.out / "manifest.json").read_text(encoding="utf-8"),
+            timeout=700,
+        )
+        require(result.stdout.startswith("{"), "seeded relay returned no evidence")
+        raw = json.loads(result.stdout)
+        profiles = raw.pop("profiles", None)
+        if profiles is not None:
+            directory = self.out / "profiles" / mode
+            write(directory / "window.json", profiles["window"])
+            for key, file in (
+                ("cpu", "cpu.pprof"),
+                ("goroutine_before", "goroutine-before.pprof"),
+                ("goroutine_after", "goroutine-after.pprof"),
+            ):
+                (directory / file).write_bytes(base64.b64decode(profiles[key], validate=True))
+        write(self.out / f"seeded-{index}.json", raw)
+        marker = command("activation", "/j9a-marker/activation.json")
+        if marker.returncode == 0:
+            write(self.out / f"activation-{index}.json", json.loads(marker.stdout))
+        require(result.returncode == 0, "seeded relay did not satisfy its registered gates")
+        observed = raw["evidence"]["clock"]
+        # Durable DB timestamps define the rated window. Checked export may
+        # finish after it, within the independently reserved closeout.
+        require(observed["activation"] and observed["release_upper"], "incomplete activation")
+        self.observed["seeded"] = max(
+            self.observed.get("seeded", 0), int(time.monotonic() - start + 0.999999)
+        )
+        write(driver.output / "topic-ids.json", initial_topics)
+        if self.kind == "qualification" and mode == "on":
+            self.stage = "controls"
+            for name in CONTROL:
+                driver.sql("TRUNCATE engine.workflow_definitions CASCADE;", harness.DB)
+                require(
+                    command("restore", data=self.fixture.read_text(encoding="utf-8")).returncode
+                    == 0,
+                    "control restore failed",
+                )
+                tested = command("control", name)
+                write(self.out / "controls" / f"{name}.json", json.loads(tested.stdout))
+                require(tested.returncode == 0, f"registered {name} control failed")
+
+    def workflow(self, mode: str, index: int, job: int) -> None:
+        self.stage = f"workflow-{mode}"
+        driver = self.driver
+        self.configure(mode, False)
+        started = time.monotonic()
+        identity = driver.fresh_episode(
+            f"workflow-arm-{index}", self.addresses, self.exporter, None
+        )
+        helm = tool("j2_harness")
+        podrow = driver.pod(helm.APP, "relay")
+        arm = self.arm_identity(mode, podrow, identity, job)
+        self.arm_rows.append(arm)
+        tool("j2_measure_telemetry").fresh_telemetry(driver, self.exporter, helm.DB)
+        self.workflow_relay_scrape("before")
+        self.observed["reset-and-verification"] = max(
+            self.observed.get("reset-and-verification", 0), int(time.monotonic() - started) + 1
+        )
+        run_episode(
+            driver,
+            self.sender,
+            self.sender_pin,
+            self.args.campaign,
+            job,
+            mode,
+            self.kind,
+        )
+        export_started = time.monotonic()
+        self.workflow_relay_scrape("after")
+        checked = tool("j2_integrated_report").checker_replay(driver.output, self.checker, 240)
+        write(driver.output / "independent-checker.json", checked)
+        phase_histogram(self.histogram, driver.output)
+        proof = replay_episode(driver.output, mode, self.out)
+        write(self.out / f"workflow-{index}.json", proof)
+        drain = read(driver.output / "drain-result.json")
+        for stage, seconds in (
+            ("load", 2220),
+            ("drain", drain["drain_seconds"]),
+            (
+                "checked-export",
+                max(0, drain["checked_export_seconds"] - drain["drain_seconds"])
+                + time.monotonic()
+                - export_started,
+            ),
+        ):
+            self.observed[stage] = max(self.observed.get(stage, 0), int(seconds + 0.999999))
+
+    def workflow_relay_scrape(self, cut: str) -> None:
+        driver = self.driver
+        app = tool("j2_harness").APP
+        raw = driver.k(
+            "get",
+            "--raw",
+            f"/api/v1/namespaces/{app}/services/relay:http/proxy/metrics",
+            record=False,
+        ).stdout
+        require(
+            ("# TYPE durable_j9a_relay_stage_seconds histogram" in raw) == (self.kind != "bridge")
+            and len(raw) > 0,
+            "workflow relay scrape does not match the registered timing mode",
+        )
+        (driver.output / f"relay-{cut}.prom").write_text(raw, encoding="utf-8")
+
+    def arm_identity(
+        self, mode: str, pod: dict[str, Any], identity: Any, job: int
+    ) -> dict[str, Any]:
+        driver = self.driver
+        helm = tool("j2_harness")
+        current = driver.k("-n", helm.APP, "get", "namespace", helm.APP, "-o", "json")
+        namespace = json.loads(current.stdout)["metadata"]["uid"]
+        database = driver.sql(
+            "SELECT oid FROM pg_database WHERE datname=current_database();", helm.DB
+        )
+        versions = driver.sql(
+            "SELECT version FROM engine.schema_migrations ORDER BY version;", helm.DB
+        )
+        columns = driver.sql(
+            "SELECT table_name, column_name, udt_schema, udt_name, is_nullable, column_default "
+            "FROM information_schema.columns WHERE table_schema = 'engine' "
+            "ORDER BY table_name, ordinal_position;",
+            helm.DB,
+        )
+        require(versions and columns, "running database schema inventory is empty")
+        write(
+            driver.output / "migration-inventory.json",
+            {"versions": versions.splitlines(), "columns": columns.splitlines()},
+        )
+        topics = json.dumps(identity, sort_keys=True)
+        arm = {
+            "mode": mode,
+            "runtime": driver.images["runtime"].split("@")[-1],
+            "worker": driver.images["worker"].split("@")[-1],
+            "runner": f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_JOB']}/{self.args.job}",
+            "seed": schedule(self.args.campaign, job, mode, helm.APP, 1)["seed"],
+            "timings": self.kind != "bridge",
+            "schema_sha256": sha(driver.output / "migration-inventory.json"),
+            "namespace": namespace,
+            "database": database,
+            "topic_generation": topics,
+        }
+        relay = pod["spec"]["containers"][0]
+        effective = {e["name"]: e.get("value") for e in relay["env"]}
+        images = pod["status"]["containerStatuses"]
+        require(
+            len(images) == 1 and images[0]["imageID"].endswith(arm["runtime"]),
+            "live relay digest differs",
+        )
+        require(
+            (effective.get(RELAY), effective.get(TIMING))
+            == ((None, None) if self.kind == "bridge" else ("1" if mode == "on" else "0", "1")),
+            "running relay environment differs",
+        )
+        layout = read(driver.output / "application-rendered.json")
+        for doc in layout:
+            for cont in (
+                doc.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+            ):
+                cont["env"] = [e for e in cont.get("env", []) if e["name"] != RELAY]
+        write(driver.output / "common-overlay.json", layout)
+        arm["common_overlay_sha256"] = sha(driver.output / "common-overlay.json")
+        return arm
+
+    def perform(self) -> None:
+        self.bootstrap()
+        self.driver.deadline = self.finish - 15 * 60
+        if self.kind == "bridge":
+            self.workflow("off", 1, 1)
+            self.pending.clear()
+            return
+        if self.kind == "qualification":
+            for i, mode in enumerate(("off", "on"), 1):
+                self.seeded(mode, i)
+                self.reset(f"reset-seeded-{i}")
+            self.workflow("on", 1, 1)
+            self.pending.clear()
+            return
+        for i, mode in enumerate(ARM[self.args.job - 1], 1):
+            self.budget(1 + (i - 1) * 5)
+            self.seeded(mode, i)
+            self.reset(f"reset-seeded-{i}")
+            self.workflow(mode, i, self.args.job)
+            self.pending.pop(0)
+            if i == 1:
+                self.reset("reset-pair")
+
+    def closeout(self) -> bool:
+        if self.driver is None:
+            return False
+        self.driver.deadline = self.finish - 2 * 60
+        return bool(tool("j2_harness").closeout(self.driver))
+
+
+def freeze(job: Job, cleaned: bool) -> None:
+    arm = job.arm_rows
+    if job.kind == "qualification":
+        arm = job.seed_rows
+    write(
+        job.out / "job.json",
+        {
+            "campaign": job.args.campaign,
+            "head": job.head,
+            "kind": job.kind,
+            "job": job.args.job,
+            "attempt": 1,
+            "arms": arm,
+            "cleanup_verified": cleaned,
+            "elapsed_seconds": max(1, int(time.monotonic() - job.started)),
+        },
+    )
+    run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
+    shutil.copyfile(job.scratch / "index.json", job.out / "index.json")
+    digest = sha(job.out / "index.json")
+    outcome = verify(job.binary, job.out, digest)
+    write(job.args.output.parent / "verdict.json", outcome)
+    if job.kind == "qualification":
+        write(
+            job.args.output.parent / "qualification.json",
+            {
+                "head": job.head,
+                "campaign": job.args.campaign,
+                "status": "PASS",
+                "attempt": 1,
+                "runtime_reference": job.driver.images["runtime"],
+                "index_sha256": digest,
+                "comparable_stage_seconds": job.observed,
+            },
+        )
+
+
+def verify(binary: Path, bundle: Path, digest: str) -> dict[str, Any]:
+    result: dict[str, Any] = json.loads(
+        run([str(binary), "replay", str(bundle), digest], timeout=180)
+    )
+    for row in result["workflow_drain"]:
+        require(
+            replay_episode(bundle / row["checked_episode_path"], row["mode"], bundle) == row,
+            "independent J2 replay differs from retained workflow result",
+        )
+    return result
+
+
+def redact(job: Job) -> bool:
+    secrets = [os.environ.get("GITHUB_TOKEN", "")]
+    if job.driver is not None:
+        secrets.extend(
+            str(getattr(job.driver, name, ""))
+            for name in (
+                "password",
+                "monitor_password",
+                "demand_token",
+            )
+        )
+    patterns = {value.encode() for value in secrets if len(value) >= 12}
+    patterns.update(base64.b64encode(value) for value in tuple(patterns))
+    if not patterns:
+        return False
+    overlap = max(map(len, patterns))
+    redacted = []
+    for path in job.out.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        leaked = False
+        tail = b""
+        with path.open("rb") as stream:
+            while chunk := stream.read(1 << 20):
+                combined = tail + chunk
+                if any(raw in combined for raw in patterns):
+                    leaked = True
+                    break
+                tail = combined[-overlap:]
+        if leaked:
+            # Withhold the entire tainted member so transformed data cannot
+            # accidentally become a passing evidence witness.
+            path.unlink()
+            redacted.append(path.relative_to(job.out).as_posix())
+    if redacted:
+        write(
+            job.out / "redaction.json",
+            {"withheld": sorted(redacted), "reason": "private credential"},
+        )
+    return bool(redacted)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--kind", choices=CAP, required=True)
+    parser.add_argument("--job", type=int, default=0)
+    parser.add_argument("--campaign", required=True)
+    parser.add_argument("--reviewed-head", required=True)
+    parser.add_argument("--j2-source", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--qualification", type=Path)
+    parser.add_argument("--qualification-sha")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True)
+    args.scratch.mkdir(parents=True)
+    job = Job(args)
+    success = False
+    try:
+        job.perform()
+        success = True
+    except Exception as error:
+        write(
+            job.out / "stop.json",
+            {
+                "stage": job.stage,
+                "type": type(error).__name__,
+                "unperformed": job.pending,
+                "detail": str(error)[:500],
+            },
+        )
+    try:
+        cleaned = job.closeout()
+    except Exception:
+        cleaned = False
+    tainted = redact(job)
+    write(
+        job.out / "status.json",
+        {
+            "status": "PASS" if success and cleaned and not tainted else "STOPPED",
+            "stage": job.stage,
+            "unperformed": job.pending,
+            "cleanup_verified": cleaned,
+        },
+    )
+    if not success or not cleaned or tainted:
+        return 1
+    try:
+        freeze(job, cleaned)
+    except Exception as error:
+        write(
+            job.out / "status.json",
+            {
+                "status": "INVALID",
+                "stage": "replay",
+                "type": type(error).__name__,
+                "detail": str(error)[:500],
+                "cleanup_verified": cleaned,
+            },
+        )
+        redact(job)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
