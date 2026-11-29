@@ -600,7 +600,8 @@ def campaign(args) -> int:
     output, scratch = args.output.resolve(), args.scratch.resolve()
     if output == scratch or scratch in output.parents or output in scratch.parents:
         raise ValueError("J4 evidence and job scratch must be distinct siblings")
-    output.mkdir(parents=True)
+    # The workflow creates this directory for bootstrap and reclaim evidence.
+    output.mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True)
     revision = os.environ["GITHUB_SHA"]
     run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]

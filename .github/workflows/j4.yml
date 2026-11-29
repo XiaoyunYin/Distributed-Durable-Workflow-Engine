@@ -143,6 +143,35 @@ jobs:
           })
           seal(output)
           PY
+      - name: Reclaim J4 runner disk before admission
+        if: github.event.repository.private == false && github.run_attempt == 1 && github.sha == inputs.reviewed_head
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          from deploy.j4.evidence import seal, write_json
+
+          if os.environ["RUNNER_ENVIRONMENT"] != "github-hosted":
+              raise SystemExit("J4 disk reclaim requires a GitHub-hosted runner")
+          output = Path(os.environ["RUNNER_TEMP"]) / "j4-evidence"
+          before = shutil.disk_usage(output).free
+          try:
+              subprocess.run([
+                  "sudo", "rm", "-rf", "--", "/usr/share/dotnet", "/usr/local/lib/android",
+                  "/opt/ghc", "/opt/hostedtoolcache/CodeQL",
+              ], check=True)
+              subprocess.run(["docker", "image", "prune", "--all", "--force"], check=True)
+          finally:
+              write_json(output / "disk-reclaim.json", {
+                  "free_bytes_before": before,
+                  "free_bytes_after": shutil.disk_usage(output).free,
+              })
+              seal(output)
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

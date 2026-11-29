@@ -2,9 +2,12 @@
 
 import base64
 import json
+import shutil
+import subprocess
 import zipfile
 from argparse import Namespace
 from copy import deepcopy
+from textwrap import dedent
 
 import pytest
 
@@ -1091,16 +1094,80 @@ def test_hosted_admission_requires_reviewed_head_and_attempt_one(
     verify_index(hosted_args.output)
 
 
-def test_capacity_refusal_retains_observed_disk(monkeypatch, hosted_args):
+@pytest.mark.parametrize("mode", ("qualification", "measurement"))
+def test_disk_reclaim_precedes_admission_and_survives_capacity_refusal(
+    monkeypatch,
+    hosted_args,
+    tmp_path,
+    mode,
+):
+    hosted_args.mode = mode
+    hosted_args.output = tmp_path / "j4-evidence"
+    tooling, hosted = campaign.WORKFLOW.read_text(encoding="utf-8").split("\n  hosted:\n", 1)
+    reclaim_step = "      - name: Reclaim J4 runner disk before admission\n"
+    assert reclaim_step not in tooling and f"inputs.mode == '{mode}'" in hosted
+    assert (
+        hosted.index("Retain the unstarted J4 ledger")
+        < hosted.index(reclaim_step)
+        < hosted.index("Admit exact inputs and run registered J4 cells")
+        < hosted.index("Retain complete or partial J4 evidence")
+    )
+    upload = hosted.split("Retain complete or partial J4 evidence", 1)[1].split("\n      - ", 1)[0]
+    assert "if: always()" in upload and "path: ${{ runner.temp }}/j4-evidence/" in upload
+    reclaim = hosted.split(reclaim_step, 1)[1].split("\n      - ", 1)[0]
+    program = reclaim.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0]
+
+    output = hosted_args.output
+    write_json(output / "campaign.json", {"status": "invalid", "cleanup": "not-started"})
+    observations = {"free_bytes_before": 14 << 30, "free_bytes_after": 21 << 30}
+    events = []
+    available = iter(observations.values())
+
+    def free(path):
+        assert path == output
+        events.append("disk_usage")
+        return Namespace(free=next(available))
+
+    def run(command, *, check):
+        assert check
+        events.append(command)
+
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    with monkeypatch.context() as reclaim_mock:
+        reclaim_mock.setattr(shutil, "disk_usage", free)
+        reclaim_mock.setattr(subprocess, "run", run)
+        exec(compile(dedent(program), "j4-disk-reclaim", "exec"), {})
+    assert events == [
+        "disk_usage",
+        [
+            "sudo",
+            "rm",
+            "-rf",
+            "--",
+            "/usr/share/dotnet",
+            "/usr/local/lib/android",
+            "/opt/ghc",
+            "/opt/hostedtoolcache/CodeQL",
+        ],
+        ["docker", "image", "prune", "--all", "--force"],
+        "disk_usage",
+    ]
+    receipt = output / "disk-reclaim.json"
+    assert json.loads(receipt.read_bytes()) == observations
+    verify_index(output)
+
     inventory = {"cpus": 4, "ram_bytes": 16 << 30, "free_bytes": 19 << 30}
     monkeypatch.setattr(campaign, "hosted_job", lambda *args: {"id": 43})
     monkeypatch.setattr(campaign, "runner_inventory", lambda _: inventory)
     monkeypatch.setattr(campaign, "Host", lambda *args: pytest.fail("hosted campaign armed"))
     assert campaign.campaign(hosted_args) == 1
-    record = json.loads((hosted_args.output / "campaign.json").read_bytes())
+    record = json.loads((output / "campaign.json").read_bytes())
     assert record["runner"] == inventory
-    assert record["counts"]["unperformed"] == 11 and record["cleanup"] == "not-started"
-    verify_index(hosted_args.output)
+    assert "minimum CPU, RAM or disk was not met" in record["error"]
+    assert record["counts"]["unperformed"] == len(schedule(mode))
+    assert record["cleanup"] == "not-started"
+    assert json.loads(receipt.read_bytes()) == observations
+    verify_index(output)
 
 
 def test_stop_retains_conclusive_failure_when_teardown_fails(monkeypatch, hosted_args):
