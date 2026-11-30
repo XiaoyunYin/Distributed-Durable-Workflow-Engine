@@ -93,6 +93,9 @@ func TestSourceWriterFreezeUsesRemainingM15Window(t *testing.T) {
 							t.Fatalf("freeze missed the M15 schedule bound: %v", time.Duration(f.deadlineNS-ack))
 						}
 						proof, err := drill.terminateSourceWriters(ctx, f)
+						if tc.failure != nil && !errors.Is(context.Cause(ctx), errSourceWritersNotTerminated) {
+							t.Fatal("expected the freeze timer's cause before returning from the poll")
+						}
 						if err == nil {
 							var receipt struct {
 								Deleted   []string `json:"deleted"`
@@ -125,6 +128,70 @@ func TestSourceWriterFreezeUsesRemainingM15Window(t *testing.T) {
 					t.Fatalf("freeze did not fail closed at the deadline: %v", err)
 				}
 				assertSourceWriterFreezeFailure(t, dir, tc.failure)
+			})
+		})
+	}
+}
+
+func TestSourceWriterFreezeClassifiesBeforeDeadlineCause(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelCaller bool
+	}{
+		{"deadline_before_timer_cause", false},
+		{"caller_cancelled_at_deadline", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				work, err := buildFixtureWorkload("fixture", "q1", "j7-q1", orphanClock{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				work.work.MarkerOrigin = int64(120 * time.Second)
+				now := work.work.MarkerOrigin + work.markers.Markers[13].OffsetNS + int64(1350*time.Millisecond)
+				drill := liveDrill{work: work, now: func() (int64, error) { return now, nil }}
+				caller, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				want := WriterFreezeDiagnostics{BudgetMS: 3550, ElapsedMS: 3525, DeleteIssuedMS: 125,
+					WritersRemaining: []string{"source-worker-2"}, Polls: 69}
+				err = driveObservedDrill(caller, dir, "q1", func(ctx context.Context, phase drillStep) error {
+					if phase != stepMarkers {
+						return nil
+					}
+					return drill.runSourceWriterFreeze(ctx, func(ctx context.Context, f *sourceWriterFreezeObservation) error {
+						// Advance only the sampled monotonic clock. The timer
+						// cannot fire in the synctest bubble before this return.
+						now = f.deadlineNS
+						if ctx.Err() != nil || context.Cause(ctx) != nil {
+							t.Fatal("freeze timer already set its cause")
+						}
+						f.diagnostics = want
+						if tc.cancelCaller {
+							cancel()
+						}
+						return context.DeadlineExceeded
+					})
+				})
+				if !tc.cancelCaller {
+					if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errSourceWritersNotTerminated) {
+						t.Fatalf("lost the original error or the freeze classification: %v", err)
+					}
+					assertSourceWriterFreezeFailure(t, dir, &want)
+					return
+				}
+				if !errors.Is(err, context.Canceled) || errors.Is(err, errSourceWritersNotTerminated) || errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("caller cancellation was relabelled: %v", err)
+				}
+				data, err := evidenceFile(dir, controllerFailureFile)
+				if err != nil || checkedControllerFailure(data) != nil {
+					t.Fatalf("missing canonical cancellation receipt: %v", err)
+				}
+				var f controllerFailure
+				if err := evidenceJSON(data, &f); err != nil || f.Class != "context_cancelled" ||
+					f.Action != "run" || f.Reason != "" || f.WriterFreezeDiagnostics != nil {
+					t.Fatalf("caller cancellation was recorded as a freeze timeout: %s (%v)", data, err)
+				}
 			})
 		})
 	}

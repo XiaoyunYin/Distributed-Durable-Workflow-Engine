@@ -464,14 +464,18 @@ func (d *liveDrill) submit(ctx context.Context, role string, target bool) (resto
 func pollFixture(ctx context.Context, timeout time.Duration, check func(context.Context) (bool, error)) error {
 	probe, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	return pollFixtureContext(probe, check)
+}
+
+func pollFixtureContext(ctx context.Context, check func(context.Context) (bool, error)) error {
 	for {
-		ok, err := check(probe)
+		ok, err := check(ctx)
 		if ok || err != nil {
 			return err
 		}
 		select {
-		case <-probe.Done():
-			return probe.Err()
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

@@ -65,7 +65,10 @@ func (d *liveDrill) freezeSource(ctx context.Context) error {
 	return d.runSourceWriterFreeze(ctx, d.freezeSourceBeforeM15)
 }
 
-func (d *liveDrill) runSourceWriterFreeze(ctx context.Context, freeze func(context.Context, *sourceWriterFreezeObservation) error) (err error) {
+func (d *liveDrill) runSourceWriterFreeze(caller context.Context, freeze func(context.Context, *sourceWriterFreezeObservation) error) (err error) {
+	if err := caller.Err(); err != nil {
+		return err
+	}
 	// M14's hook runs after its fsynced ack. Marker offsets are already
 	// validated by the sender. Use the absolute M15 slot, leaving time for
 	// the next send rather than spending its jitter allowance on the freeze.
@@ -78,24 +81,26 @@ func (d *liveDrill) runSourceWriterFreeze(ctx context.Context, freeze func(conte
 	observation := sourceWriterFreezeObservation{startNS: start, deadlineNS: deadline, diagnostics: WriterFreezeDiagnostics{
 		BudgetMS: freezeDiagnosticMS(deadline - start), WritersRemaining: []string{},
 	}}
-	if start >= deadline {
-		return &sourceWriterFreezeTimeout{observation.diagnostics}
-	}
-	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(deadline-start), errSourceWritersNotTerminated)
+	ctx, cancel := context.WithTimeoutCause(caller, time.Duration(deadline-start), errSourceWritersNotTerminated)
 	defer cancel()
 	defer func() {
-		if errors.Is(context.Cause(ctx), errSourceWritersNotTerminated) || errors.Is(err, errSourceWritersNotTerminated) {
+		now, clockErr := d.now()
+		expired := ctx.Err() != nil || errors.Is(err, errSourceWritersNotTerminated) || (clockErr == nil && now >= deadline)
+		switch {
+		case caller.Err() != nil:
+			// An outer stop takes precedence, including when a poll
+			// reported DeadlineExceeded at the same time.
+			err = caller.Err()
+		case expired:
 			err = errors.Join(err, &sourceWriterFreezeTimeout{observation.diagnostics})
+		case err == nil:
+			err = clockErr
 		}
 	}()
-	if err := freeze(ctx, &observation); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	now, err := d.now()
-	if err == nil && now >= deadline {
-		return errSourceWritersNotTerminated
-	}
-	return err
+	return freeze(ctx, &observation)
 }
 
 func (d *liveDrill) freezeSourceBeforeM15(ctx context.Context, f *sourceWriterFreezeObservation) error {
@@ -153,9 +158,8 @@ func (d *liveDrill) terminateSourceWriters(ctx context.Context, f *sourceWriterF
 	if deleteErr != nil {
 		return "", deleteErr
 	}
-	deadline, _ := ctx.Deadline()
 	var retained []string
-	err := pollFixture(ctx, time.Until(deadline), func(ctx context.Context) (bool, error) {
+	err := pollFixtureContext(ctx, func(ctx context.Context) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
