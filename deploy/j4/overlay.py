@@ -38,7 +38,28 @@ LIMITS = {
     "worker": ("500m", "512Mi"),
     "stub": ("250m", "256Mi"),
 }
+CPU_REQUESTS = {
+    "postgres": 500,
+    "kafka": 500,
+    "runtime": 500,
+    "worker": 250,
+    "stub": 100,
+    "wrong-pod": 25,
+    "outside": 25,
+    "dns-decoy": 25,
+    "probe": 25,
+    "egress-init": 25,
+}
 Manifest = dict[str, Any]
+
+
+def cell_cpu_budget() -> tuple[int, int]:
+    """Return steady cell requests and the reserve for one overlapping replacement."""
+    worker = max(CPU_REQUESTS["worker"], CPU_REQUESTS["egress-init"])
+    cell = worker + sum(
+        cpu for role, cpu in CPU_REQUESTS.items() if role not in {"worker", "egress-init"}
+    )
+    return cell, max(worker, CPU_REQUESTS["stub"])
 
 
 def local_ipv4(value: str) -> str:
@@ -417,7 +438,10 @@ def container(
         "name": name,
         "image": image,
         "imagePullPolicy": "Never" if image.startswith("j4-") else "IfNotPresent",
-        "resources": {"limits": {"cpu": cpu, "memory": memory}},
+        "resources": {
+            "limits": {"cpu": cpu, "memory": memory},
+            "requests": {"cpu": f"{CPU_REQUESTS[name]}m", "memory": memory},
+        },
     }
     if command:
         result["command"] = list(command)

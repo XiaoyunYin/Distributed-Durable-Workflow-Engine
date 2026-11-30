@@ -1197,6 +1197,7 @@ def test_stop_retains_conclusive_failure_when_teardown_fails(monkeypatch, hosted
     monkeypatch.setattr(campaign, "hosted_job", lambda *args: {"id": 43})
     monkeypatch.setattr(campaign, "runner_inventory", lambda _: inventory)
     monkeypatch.setattr(campaign.Host, "bootstrap", lambda self, output: None)
+    monkeypatch.setattr(campaign.Host, "require_cell_cpu", lambda self: {})
     monkeypatch.setattr(campaign.Host, "remove_namespace", remove_namespace)
     monkeypatch.setattr(campaign.Host, "destroy", destroy)
     monkeypatch.setattr(campaign, "Topology", topology)
