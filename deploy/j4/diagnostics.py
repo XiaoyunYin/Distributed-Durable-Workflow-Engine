@@ -225,6 +225,17 @@ class CommandFailure(RuntimeError):
         super().__init__(f"J4 command failed ({type(error).__name__})")
 
 
+class StartupContainerExited(RuntimeError):
+    def __init__(self, pod: str) -> None:
+        self.pod = pod
+        self.reason = {
+            "stub": "J4_STUB_EXITED",
+            "runtime": "J4_RUNTIME_EXITED",
+            "worker": "J4_WORKER_EXITED",
+        }[pod]
+        super().__init__(self.reason)
+
+
 def stdin_values(data: str | None) -> Iterable[str]:
     if data:
         yield data
@@ -254,6 +265,8 @@ def write_failure(output: Path, stage: str, error: Exception) -> Scan | None:
             "error_type": type(error).__name__,
         }
     )
+    if isinstance(error, StartupContainerExited):
+        details["reason"] = error.reason
     write_json(path, {"stage": stage, **details})
     return scan
 
@@ -264,6 +277,8 @@ def capture_state(
     namespace: str | None,
     run: Callable[[list[str], float], subprocess.CompletedProcess[str]],
     scan: Scan,
+    *,
+    failed_pod: str | None = None,
 ) -> None:
     """Take a bounded, best-effort snapshot while the job still owns the nodes."""
     deadline = time.monotonic() + 45
@@ -359,7 +374,7 @@ def capture_state(
                             }
                         )
                     )
-                    if not ready:
+                    if not ready or (ns == namespace and name == failed_pod):
                         logs.append((ns, name, container["name"]))
         namespaces[ns] = {"pods": pods, "events": events}
     # Snapshot all namespaces and node image stores before spending time on logs.

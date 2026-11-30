@@ -88,6 +88,10 @@ BASE_MOUNTS = {
     "/sys/firmware",
     "/sys/devices/virtual/powercap",
 }
+KIND_DMI_MOUNTS = {
+    "/sys/devices/virtual/dmi/id/product_name",
+    "/sys/devices/virtual/dmi/id/product_uuid",
+}
 
 
 def clock_sample() -> dict[str, str | int]:
@@ -110,12 +114,23 @@ def inventory(role: str) -> dict[str, object]:
         raise RuntimeError(f"unexpected J4 {role} environment names: {sorted(names - approved)}")
     if sys.platform != "linux":
         raise RuntimeError("J4 credential inventory requires Linux")
-    mounts = {row.split(" ")[4] for row in Path("/proc/self/mountinfo").read_text().splitlines()}
     scope = BASE_MOUNTS | {"/etc/j4", "/evidence"}
     if role in {"worker", "caller"}:
         scope.add("/run/j4-egress")
-    if mounts - scope:
-        raise RuntimeError(f"unexpected J4 {role} mount paths: {sorted(mounts - scope)}")
+    mounts, unexpected = set(), set()
+    for row in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields = row.split(" ", 6)
+        path = fields[4]
+        mounts.add(path)
+        if path in KIND_DMI_MOUNTS:
+            # Field 6 is per-mount. The superblock may be writable behind a read-only bind.
+            options = fields[5].split(",")
+            if "ro" not in options or "rw" in options:
+                unexpected.add(path)
+        elif path not in scope:
+            unexpected.add(path)
+    if unexpected:
+        raise RuntimeError(f"unexpected J4 {role} mount paths: {sorted(unexpected)}")
     if role == "caller" and os.access("/proc/1/environ", os.R_OK):
         raise RuntimeError("provider caller can read the worker's process environment")
     return {
