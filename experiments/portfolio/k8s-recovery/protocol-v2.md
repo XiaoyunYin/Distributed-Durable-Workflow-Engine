@@ -1940,3 +1940,18 @@ The complete reviewed J12 qualification passed at
 fixture, identities and routes. K5/K6 and J5 select the legacy routes and
 credentials under the disclosure above. [Run-bound results](../public-api-auth/46307787503/results.md)
 · [Actions run 46307787503, attempt 1](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46307787503/attempts/1)
+
+### B.13 Phase C trace-host pre-authentication exits (R445, pending review)
+
+Phase C enables PostgreSQL receipt, authentication, and authorization logging.
+A vanished-startup rejection retains redacted server log lines for the exact
+session and TCP peer, together with the log high-water timestamp when available.
+For an anonymous starting backend from the trace host, Phase C permits
+`pre_auth_exit` only when its exact session and peer have a connection receipt,
+the session has no authentication or authorization evidence, and a server log
+line is strictly later than the disappearance sample. Phase C continues to
+reject unexplained vanishes and to apply the two-vanish limit within each
+startup sampling window. Starting backends count toward the total connection
+budget, and the existing pod, authenticated-client and denial-probe witnesses
+continue to apply. This CI reliability change preserves the registered K values
+and measurement verdict rules.

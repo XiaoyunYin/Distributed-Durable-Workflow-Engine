@@ -359,7 +359,7 @@ class Deployment(Smoke):
                 self.psql(
                     server,
                     "admin",
-                    "ALTER SYSTEM SET log_connections='authorization'; "
+                    "ALTER SYSTEM SET log_connections='receipt,authentication,authorization'; "
                     "ALTER SYSTEM SET log_line_prefix='dur053-k6 %c %r %e %n|'; "
                     "SELECT pg_reload_conf();",
                 )
@@ -377,16 +377,24 @@ class Deployment(Smoke):
         if not self.trace_host:
             return ""
         container = self.sink_container if server == "sink" else ENGINE_CONTAINER
-        output = self.harness.command(
-            ["docker", "logs", "--since", earliest, container], timeout=2, record=False
+        since = datetime.fromisoformat(earliest).replace(microsecond=0).isoformat()
+        # Keep raw log output private even if the command fails or times out.
+        output = subprocess.run(
+            ["docker", "logs", "--since", since, container],
+            cwd=ROOT,
+            env=self.env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1,
+            check=False,
         )
-        return output.stderr + output.stdout
+        require(output.returncode == 0, "DB_TRACE_LOGS")
+        return output.stderr + "\n" + output.stdout
 
     @contextmanager
-    def trace_session(
-        self, server: str, role: str, query: str
-    ) -> Iterator[Callable[[float], bytes]]:
-        """Read one JSON row per autocommit query over a single hosted psql connection."""
+    def trace_session(self, server: str, role: str) -> Iterator[Callable[[float, str], bytes]]:
+        """Read one response per autocommit query over a single hosted psql connection."""
         stage = "PSQL_" + server.upper()
         require(self.deadline > datetime.now(UTC), "ENGINEERING_DEADLINE")
         try:
@@ -405,14 +413,13 @@ class Deployment(Smoke):
                 stdin, stdout = process.stdin, process.stdout
                 assert stdin is not None and stdout is not None
                 ready.register(stdout, EVENT_READ)
-                statement = query.encode()
 
-                def sample(timeout: float) -> bytes:
+                def sample(timeout: float, query: str) -> bytes:
                     remaining = (self.deadline - datetime.now(UTC)).total_seconds()
                     require(remaining > 0, "ENGINEERING_DEADLINE")
                     deadline = time.monotonic() + min(timeout, remaining)
                     try:
-                        stdin.write(statement)
+                        stdin.write(query.encode())
                         stdin.flush()
                         output = bytearray()
                         while not output.endswith(b"\n"):
