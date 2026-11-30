@@ -9,8 +9,9 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict
 from urllib.parse import quote, unquote, urlsplit
 
 from psycopg import ProgrammingError
@@ -21,6 +22,31 @@ from scripts.dur053_k6_b_evidence import CREDENTIAL_PATTERN
 
 REDACTED = "<redacted>"
 TAIL_BYTES = 4096
+HEALTH_MESSAGE_BYTES = 256
+FORWARD_LOG_BYTES = 128 * 1024
+HEALTH_ROLES = {
+    "stub": (8082, "/readyz"),
+    "runtime": (8080, "/healthz"),
+    "worker": (8081, "/healthz"),
+}
+MAX_HEALTH_ATTEMPTS = 1001  # The 25-second wait polls no faster than every 25 ms.
+DiagnosticCommand = Callable[[list[str], float], subprocess.CompletedProcess[str]]
+SELF_CHECK = """\
+import http.client
+import json
+import sys
+from urllib.parse import urlsplit
+
+url = urlsplit(sys.argv[1])
+connection = http.client.HTTPConnection(url.hostname, url.port, timeout=2)
+try:
+    connection.request("GET", url.path, headers={"Connection": "close"})
+    print(json.dumps({"http_status": connection.getresponse().status}))
+except (OSError, http.client.HTTPException) as error:
+    print(json.dumps({"error_type": type(error).__name__, "message": str(error)}))
+finally:
+    connection.close()
+"""
 CONTENT_FLAGS = {
     "--build-arg",
     "--data",
@@ -236,6 +262,207 @@ class StartupContainerExited(RuntimeError):
         super().__init__(self.reason)
 
 
+def valid_http_status(value: object) -> bool:
+    return type(value) is int and 100 <= value <= 599
+
+
+@dataclass
+class HealthProbe:
+    attempts: int = 0
+    last_status: int | None = None
+    last_exception: tuple[str, str] | None = None
+
+    def status(self, code: int) -> None:
+        if valid_http_status(code):
+            self.last_status = code
+
+
+class HealthWaitTimeout(TimeoutError):
+    def __init__(self, role: str, namespace: str, forward_log: Path, probe: HealthProbe) -> None:
+        self.role, self.namespace, self.forward_log, self.probe = (
+            role,
+            namespace,
+            forward_log,
+            probe,
+        )
+        super().__init__(f"J4 {role} health")
+
+
+def diagnostic_command(run: DiagnosticCommand, args: list[str], timeout: float) -> dict[str, Any]:
+    try:
+        result = run(args, timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {
+            "exit_code": None,
+            "error_type": type(error).__name__,
+            "stdout": getattr(error, "stdout", None),
+            "stderr": getattr(error, "stderr", None),
+        }
+    return {
+        "exit_code": result.returncode,
+        "error_type": None,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+    }
+
+
+def short_message(value: str | bytes | None, scan: Scan) -> str:
+    return scan.tail(value).encode()[-HEALTH_MESSAGE_BYTES:].decode("utf-8", errors="ignore")
+
+
+def exception_evidence(kind: str, message: str, scan: Scan) -> dict[str, str]:
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", kind):
+        return {"error_type": "InvalidDiagnosticResult", "message": ""}
+    return {"error_type": scan.text(kind), "message": short_message(message, scan)}
+
+
+def forward_log_prefix(path: Path, scan: Scan) -> dict[str, Any]:
+    try:
+        with path.open("rb") as log:
+            raw = log.read(FORWARD_LOG_BYTES + 1)
+    except OSError as error:
+        return {"text": "", "truncated": False, "error_type": type(error).__name__}
+    truncated = len(raw) > FORWARD_LOG_BYTES
+    if truncated:
+        raw = raw[:FORWARD_LOG_BYTES].rpartition(b"\n")[0]
+    safe = scan.text(raw.decode("utf-8", errors="replace")).encode()
+    return {
+        "text": safe[:FORWARD_LOG_BYTES].decode("utf-8", errors="ignore"),
+        "truncated": truncated or len(safe) > FORWARD_LOG_BYTES,
+        "error_type": None,
+    }
+
+
+def self_check_result(result: dict[str, Any], scan: Scan) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "http_status": None,
+        "error_type": result["error_type"],
+        "message": "",
+    }
+    if result["exit_code"] != 0:
+        report["error_type"] = report["error_type"] or "KubectlExecError"
+        report["message"] = short_message(result["stderr"] or result["stdout"], scan)
+        return report
+    try:
+        raw = result["stdout"]
+        value = json.loads(raw) if len(raw) <= TAIL_BYTES else None
+    except (TypeError, ValueError, RecursionError):
+        value = None
+    if isinstance(value, dict):
+        if value.keys() == {"http_status"} and valid_http_status(value["http_status"]):
+            report["http_status"] = value["http_status"]
+            return report
+        if value.keys() == {"error_type", "message"} and all(
+            isinstance(item, str) for item in value.values()
+        ):
+            report.update(exception_evidence(value["error_type"], value["message"], scan))
+            return report
+    report["error_type"] = "InvalidDiagnosticResult"
+    return report
+
+
+class UnavailableSelfCheck(TypedDict):
+    status: Literal["unavailable"]
+    reason: Literal["no_interpreter_in_runtime_image"]
+
+
+def health_timeout_evidence(
+    error: HealthWaitTimeout,
+    run: DiagnosticCommand,
+    scan: Scan,
+) -> dict[str, Any]:
+    role = error.role
+    port, path = HEALTH_ROLES[role]
+    kube = ["kubectl", "-n", error.namespace]
+    pod = diagnostic_command(run, [*kube, "get", "pod", role, "-o", "json"], 3)
+    restart_count = None
+    try:
+        if pod["exit_code"] == 0 and len(pod["stdout"]) <= 256 * 1024:
+            spec = json.loads(pod["stdout"])
+            containers = spec.get("spec", {}).get("containers", [])
+            env = {
+                entry["name"]: entry["value"]
+                for container in containers
+                if container["name"] == role
+                for entry in container.get("env", [])
+                if isinstance(entry.get("value"), str)
+            }
+            scan = Scan((*scan.values, *environment_values(env)))
+            for container in spec.get("status", {}).get("containerStatuses", []):
+                count = container.get("restartCount")
+                if container.get("name") == role and type(count) is int and 0 <= count <= 2**31 - 1:
+                    restart_count = count
+                    break
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        pass
+
+    logs: dict[str, Any] = {"restart_count": restart_count, "current": None, "previous": None}
+    for previous in (False, True):
+        if previous and restart_count == 0:
+            break
+        result = diagnostic_command(
+            run,
+            [
+                *kube,
+                "logs",
+                role,
+                "-c",
+                role,
+                "--tail=100",
+                *(["--previous"] if previous else []),
+            ],
+            5,
+        )
+        logs["previous" if previous else "current"] = {
+            "exit_code": result["exit_code"],
+            "error_type": result["error_type"],
+            "stdout_tail": scan.tail(result["stdout"]),
+            "stderr_tail": scan.tail(result["stderr"]),
+        }
+    self_check: UnavailableSelfCheck | dict[str, Any]
+    if role == "runtime":
+        unavailable: UnavailableSelfCheck = {
+            "status": "unavailable",
+            "reason": "no_interpreter_in_runtime_image",
+        }
+        self_check = unavailable
+    else:
+        check = diagnostic_command(
+            run,
+            [
+                *kube,
+                "exec",
+                role,
+                "-c",
+                role,
+                "--",
+                "python",
+                "-c",
+                SELF_CHECK,
+                f"http://127.0.0.1:{port}{path}",
+            ],
+            5,
+        )
+        self_check = self_check_result(check, scan)
+    probe = error.probe
+    return {
+        "role": role,
+        "probe": {
+            "attempts": min(max(probe.attempts, 0), MAX_HEALTH_ATTEMPTS),
+            "last_exception": exception_evidence(*probe.last_exception, scan)
+            if probe.last_exception
+            else None,
+            "last_http_status": probe.last_status,
+        },
+        "pod_logs": logs,
+        "port_forward": {
+            "stdout": forward_log_prefix(error.forward_log, scan),
+            "stderr": forward_log_prefix(error.forward_log.with_suffix(".stderr.log"), scan),
+        },
+        "self_check": self_check,
+    }
+
+
 def stdin_values(data: str | None) -> Iterable[str]:
     if data:
         yield data
@@ -246,14 +473,20 @@ def stdin_values(data: str | None) -> Iterable[str]:
         yield from json_values(value)
 
 
-def write_failure(output: Path, stage: str, error: Exception) -> Scan | None:
+def write_failure(
+    output: Path,
+    stage: str,
+    error: Exception,
+    *,
+    run: DiagnosticCommand | None = None,
+) -> Scan | None:
     path = output / "stage-failure.json"
     if path.exists():
         return None
     if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
         error = CommandFailure(error.cmd, error)
     scan = error.scan if isinstance(error, CommandFailure) else Scan(environment_values(os.environ))
-    details = (
+    details: dict[str, Any] = (
         error.details
         if isinstance(error, CommandFailure)
         else {
@@ -267,6 +500,8 @@ def write_failure(output: Path, stage: str, error: Exception) -> Scan | None:
     )
     if isinstance(error, StartupContainerExited):
         details["reason"] = error.reason
+    if isinstance(error, HealthWaitTimeout) and run is not None:
+        details["health_timeout"] = health_timeout_evidence(error, run, scan)
     write_json(path, {"stage": stage, **details})
     return scan
 
@@ -275,7 +510,7 @@ def capture_state(
     output: Path,
     cluster: str,
     namespace: str | None,
-    run: Callable[[list[str], float], subprocess.CompletedProcess[str]],
+    run: DiagnosticCommand,
     scan: Scan,
     *,
     failed_pod: str | None = None,

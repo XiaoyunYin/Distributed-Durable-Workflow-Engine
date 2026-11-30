@@ -6,14 +6,23 @@ import json
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
 
 from deploy.j4 import campaign, diagnostics
-from deploy.j4.diagnostics import REDACTED, CommandFailure, StartupContainerExited, redact_argv
+from deploy.j4 import host as host_module
+from deploy.j4.diagnostics import (
+    REDACTED,
+    CommandFailure,
+    HealthWaitTimeout,
+    StartupContainerExited,
+    redact_argv,
+)
 from deploy.j4.evidence import SECOND, registered_plan, seal, verify_index
 from deploy.j4.host import Host, Topology, archive_config_id, seal_images
 from deploy.j4.overlay import Overlay
@@ -353,7 +362,7 @@ def test_health_wait_retains_early_exit_and_pod_logs(
         return subprocess.CompletedProcess(args, 0, stdout, "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(Topology, "health", lambda *_: None)
+    monkeypatch.setattr(Topology, "health", lambda *_, **__: None)
     monkeypatch.setattr(Topology, "forward", lambda *_: 8080)
     reason = f"J4_{role.upper()}_EXITED"
     out.mkdir()
@@ -383,7 +392,7 @@ def test_health_wait_allows_initial_termination_before_restart_is_observed(monke
     topology = Topology.__new__(Topology)
     topology.host = host
     health = iter([None, {"status": "ok"}])
-    monkeypatch.setattr(topology, "health", lambda _: next(health))
+    monkeypatch.setattr(topology, "health", lambda *_, **__: next(health))
 
     def pod(*args, **_):
         assert args == ("pod", "stub")
@@ -397,6 +406,213 @@ def test_health_wait_allows_initial_termination_before_restart_is_observed(monke
 
     monkeypatch.setattr(topology, "object", pod)
     assert topology.http_ready("stub") == {"status": "ok"}
+
+
+def test_forward_health_accepts_a_300_millisecond_response(host):
+    class DelayedHealth(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/readyz"
+            time.sleep(0.3)
+            body = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with HTTPServer(("127.0.0.1", 0), DelayedHealth) as server:
+        server.timeout = 2
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        try:
+            topology = Topology.__new__(Topology)
+            topology.host = host
+            topology.ports = {"stub": server.server_port}
+            assert topology.http_ready("stub") == {"status": "ok"}
+        finally:
+            thread.join(3)
+
+
+def test_recovery_health_keeps_the_short_poll_timeout(monkeypatch):
+    topology = Topology.__new__(Topology)
+    topology.ports = {"worker": 12345}
+
+    def request(port, path, *, timeout, on_status):
+        assert (port, path, timeout, on_status) == (12345, "/healthz", 0.2, None)
+        return 200, {"status": "ok"}
+
+    monkeypatch.setattr(host_module, "request", request)
+    assert topology.health("worker") == {"status": "ok"}
+
+
+def test_forward_log_reports_truncation_without_retaining_a_partial_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "FORWARD_LOG_BYTES", 13)
+    path = tmp_path / "forward.log"
+    path.write_bytes(b"complete\ncredential-line")
+    assert diagnostics.forward_log_prefix(path, diagnostics.Scan()) == {
+        "text": "complete",
+        "truncated": True,
+        "error_type": None,
+    }
+
+
+def test_loopback_self_check_rejects_extra_fields():
+    result = {
+        "exit_code": 0,
+        "error_type": None,
+        "stdout": '{"http_status": 200, "unexpected": "must not be retained"}',
+    }
+    assert diagnostics.self_check_result(result, diagnostics.Scan()) == {
+        "http_status": None,
+        "error_type": "InvalidDiagnosticResult",
+        "message": "",
+    }
+
+
+@pytest.mark.parametrize(
+    ("role", "port", "path", "restarts", "check_reply", "expected_check"),
+    (
+        (
+            "stub",
+            8082,
+            "/readyz",
+            0,
+            {"http_status": 200},
+            {"http_status": 200, "error_type": None, "message": ""},
+        ),
+        (
+            "worker",
+            8081,
+            "/healthz",
+            1,
+            {"error_type": "TimeoutError", "message": "socket timed out"},
+            {"http_status": None, "error_type": "TimeoutError", "message": "socket timed out"},
+        ),
+        (
+            "runtime",
+            8080,
+            "/healthz",
+            0,
+            None,
+            {"status": "unavailable", "reason": "no_interpreter_in_runtime_image"},
+        ),
+    ),
+)
+def test_health_timeout_seals_bounded_diagnostics(
+    monkeypatch,
+    tmp_path,
+    host,
+    role,
+    port,
+    path,
+    restarts,
+    check_reply,
+    expected_check,
+):
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        NS, NS, "C0", "j4-health", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    host.started = True
+    secret = "opaque-health-credential"
+    monkeypatch.setenv("J4_TEST_SECRET", secret)
+    clock = 0
+    host.deadline_ns = 35 * SECOND
+    attempts = []
+    commands = []
+
+    def sleep(seconds):
+        nonlocal clock
+        clock += round(seconds * SECOND)
+
+    monkeypatch.setattr(
+        host_module, "time", SimpleNamespace(monotonic_ns=lambda: clock, sleep=sleep)
+    )
+
+    def request(local_port, endpoint, *, timeout, on_status):
+        assert (local_port, endpoint) == (39719, path)
+        assert 0 < timeout <= min(1, (25 * SECOND - clock) / SECOND)
+        attempts.append(timeout)
+        if len(attempts) == 1:
+            on_status(503)
+            return 503, {}
+        sleep(timeout)
+        raise TimeoutError("x" * 400 + f" request timed out ({secret})")
+
+    def popen(args, **kwargs):
+        assert args[-2:] == [f"pod/{role}", f":{port}"]
+        kwargs["stdout"].write(b"Forwarding from 127.0.0.1:39719 -> 8082\nHandling connection\n")
+        kwargs["stdout"].flush()
+        kwargs["stderr"].write(f"error forwarding: {secret}\n".encode())
+        kwargs["stderr"].flush()
+        return SimpleNamespace(
+            stdin=None, poll=lambda: None, terminate=lambda: None, wait=lambda _: 0
+        )
+
+    def run(args, **_):
+        completed = subprocess.CompletedProcess(args, 0, "", "")
+        if args[0] == "sudo":
+            return completed
+        if args[:2] == ["docker", "ps"]:
+            assert (out / "stage-failure.json").is_file()
+            return completed
+        assert args[:3] == ["kubectl", "-n", NS]
+        commands.append(args[3:])
+        if args[3:6] == ["get", "pod", role]:
+            completed.stdout = json.dumps(
+                {
+                    "status": {
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [{"name": role, "restartCount": restarts}],
+                    }
+                }
+            )
+        elif args[3:7] == ["logs", role, "-c", role]:
+            completed.stdout = f"pod log ({secret})\n"
+        elif args[3:10] == ["exec", role, "-c", role, "--", "python", "-c"]:
+            assert role in {"stub", "worker"}
+            assert "timeout=2" in args[10]
+            assert args[11:] == [f"http://127.0.0.1:{port}{path}"]
+            completed.stdout = json.dumps(check_reply)
+        else:
+            pytest.fail(f"unexpected command {args}")
+        return completed
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(host_module, "request", request)
+    stage = f"overlay.{role}-health"
+    with pytest.raises(HealthWaitTimeout), ExitStack() as stack, host.failure_guard(out):
+        topology = Topology(host, overlay, out, stack)
+        topology.forward(role)
+        host.mark(stage, NS)
+        topology.http_ready(role)
+
+    assert 25 * SECOND <= clock < 25.1 * SECOND
+    assert attempts[0] == 1 and attempts[-1] < 1
+    assert sum(command[0] == "exec" for command in commands) == (role != "runtime")
+    assert sum("--previous" in command for command in commands) == bool(restarts)
+    seal(out)
+    verify_index(out)
+    raw = (out / "stage-failure.json").read_bytes()
+    report = json.loads(raw)
+    assert report["stage"] == stage and report["timeout"] is True
+    evidence = report["health_timeout"]
+    assert set(evidence) == {"role", "probe", "port_forward", "pod_logs", "self_check"}
+    assert evidence["role"] == role
+    assert evidence["probe"]["attempts"] == len(attempts)
+    assert evidence["probe"]["last_http_status"] == 503
+    last_error = evidence["probe"]["last_exception"]
+    assert last_error["error_type"] == "TimeoutError"
+    assert len(last_error["message"].encode()) == 256
+    assert evidence["port_forward"]["stdout"]["text"].endswith("Handling connection\n")
+    assert evidence["port_forward"]["stderr"]["text"] == f"error forwarding: {REDACTED}\n"
+    assert evidence["pod_logs"]["current"]["stdout_tail"] == f"pod log ({REDACTED})\n"
+    assert bool(evidence["pod_logs"]["previous"]) == bool(restarts)
+    assert evidence["self_check"] == expected_check
+    credential_scan = Evidence(tmp_path)
+    credential_scan.secret(secret)
+    credential_scan.check(raw)
 
 
 @pytest.mark.parametrize("nodes", ([], ["kind-first", "kind-second"]))
