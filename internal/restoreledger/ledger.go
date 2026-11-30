@@ -34,12 +34,13 @@ type seal struct {
 }
 
 type Exchange struct {
-	Operation   Operation
-	SendSynced  int64
-	Outcome     *Outcome
-	OutcomeSync int64
-	sendRow     uint64
-	outcomeRow  uint64
+	Operation      Operation
+	SendRecordedNS int64
+	SendSynced     int64
+	Outcome        *Outcome
+	OutcomeSync    int64
+	sendRow        uint64
+	outcomeRow     uint64
 }
 
 // Acked requires both a successful observed response and durable fsync proof.
@@ -110,7 +111,7 @@ func (j *journal) accept(r row, raw []byte) error {
 			return errors.New("duplicate request ID or invalid send intent")
 		}
 		j.requests[r.Send.RequestID] = len(j.report.Exchanges)
-		j.report.Exchanges = append(j.report.Exchanges, Exchange{Operation: *r.Send, sendRow: r.Number})
+		j.report.Exchanges = append(j.report.Exchanges, Exchange{Operation: *r.Send, SendRecordedNS: r.Monotonic, sendRow: r.Number})
 	case r.Outcome != nil:
 		x := j.exchange(r.Outcome.RequestID)
 		if x == nil || x.Outcome != nil || !r.Outcome.valid(x.Operation, x.SendSynced, r.Monotonic) {

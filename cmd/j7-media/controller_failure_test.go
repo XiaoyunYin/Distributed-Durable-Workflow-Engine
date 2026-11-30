@@ -194,7 +194,9 @@ func verifyPublishedMarkerFailure(t *testing.T, dir string, want controllerFailu
 		t.Fatal(err)
 	}
 	raw, err := b.read(controllerFailureFile)
-	if err != nil || got != want || stage.Stage != string(stepMarkers) || stage.ControllerFailureSHA != b.original(controllerFailureFile) ||
+	wantRaw, encodeErr := json.Marshal(want)
+	if err != nil || encodeErr != nil || !bytes.Equal(raw, append(wantRaw, '\n')) ||
+		stage.Stage != string(stepMarkers) || stage.ControllerFailureSHA != b.original(controllerFailureFile) ||
 		!strings.Contains(log.String(), "J7 controller failure "+string(raw)) || len(b.index.Withheld) != 0 {
 		t.Fatalf("controller receipt or link differs: %+v, %+v, %v", got, stage, err)
 	}
@@ -224,5 +226,52 @@ func verifyPublishedMarkerFailure(t *testing.T, dir string, want controllerFailu
 	duplicate := strings.Replace(string(raw), `"authority":`, `"authority":"`+stageSecret+`","authority":`, 1)
 	if err := checkedControllerFailure([]byte(duplicate)); err == nil {
 		t.Fatal("controller receipt accepted a duplicate field")
+	}
+}
+
+type delayedMarkerJournal struct {
+	*markerSubmissionJournal
+}
+
+func (j delayedMarkerJournal) RecordSend(o restoreledger.Operation) (int64, error) {
+	j.stamp += int64(200 * time.Millisecond)
+	return j.markerSubmissionJournal.RecordSend(o)
+}
+
+func TestMissedMarkerWindowRetainsBoundedTiming(t *testing.T) {
+	p, j := newMarkerSubmissionFixture(t)
+	client := &http.Client{Transport: fixtureSubmissionTransport(func(req *http.Request) (*http.Response, error) {
+		t.Fatalf("late marker reached HTTP transport: %s", req.Method)
+		return nil, nil
+	})}
+	s := markerFixtureSender(fixtureHTTP{client: client, origin: "http://fixture.example", token: stageSecret})
+	dir := t.TempDir()
+	err := driveObservedDrill(t.Context(), dir, "q1", func(ctx context.Context, step drillStep) error {
+		if step != stepMarkers {
+			return nil
+		}
+		_, err := s.Run(ctx, delayedMarkerJournal{j}, p, j.stamp)
+		return err
+	})
+	var failed *j7markers.Failure
+	if !errors.As(err, &failed) || failed.SendWindow == nil || !failed.SendWindow.Valid() ||
+		failed.SendWindow.IntentFsyncNS < int64(200*time.Millisecond) || failed.SendWindow.DeviationNS <= int64(100*time.Millisecond) ||
+		j.outcome.Disposition != restoreledger.NotSent || j.outcome.Code != j7markers.MissedSendWindow || j.outcome.SentNS != 0 {
+		t.Fatalf("missing durable not-sent timing diagnostics: %v %+v", err, j.outcome)
+	}
+	want := controllerFailure{Schema: "j7.controller-failure.v1", Phase: "markers", Action: "submit",
+		Sequence: 1, Authority: markerAuthority, Class: "timeout", Reason: j7markers.MissedSendWindow, SendWindow: failed.SendWindow}
+	verifyPublishedMarkerFailure(t, dir, want)
+
+	tooLarge := *want.SendWindow
+	tooLarge.WaitNS = int64(time.Minute) + 1
+	want.SendWindow = &tooLarge
+	if validateControllerFailure(want) == nil {
+		t.Fatal("published out-of-range missed-window diagnostics")
+	}
+	want.SendWindow = failed.SendWindow
+	want.Reason = ""
+	if validateControllerFailure(want) == nil {
+		t.Fatal("published send timings without a missed-window reason")
 	}
 }

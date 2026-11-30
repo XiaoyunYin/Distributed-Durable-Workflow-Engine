@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -184,5 +185,60 @@ func TestE1TimeBearingJoinsCompareInstants(t *testing.T) {
 	call.ObservedAt = call.ObservedAt.Add(time.Microsecond)
 	if sameSinkCall(observed, call) {
 		t.Fatal("accepted a different sink call time")
+	}
+}
+
+func TestE1ComparisonsCoverEveryField(t *testing.T) {
+	checkE1ComparedFields(t, orphanGrant.equal)
+	checkE1ComparedFields(t, readerSession.equal)
+	checkE1ComparedFields(t, attemptAtCut.equal)
+	checkE1ComparedFields(t, effectAtCut.equal)
+	checkE1ComparedFields(t, sameSinkCall)
+}
+
+func checkE1ComparedFields[T any](t *testing.T, equal func(T, T) bool) {
+	t.Helper()
+	typ := reflect.TypeFor[T]()
+	t.Run(typ.Name(), func(t *testing.T) {
+		var baseline T
+		if !equal(baseline, baseline) {
+			t.Fatal("identical values did not compare equal")
+		}
+		for i := range typ.NumField() {
+			t.Run(typ.Field(i).Name, func(t *testing.T) {
+				changed := baseline
+				changeE1ComparedField(t, reflect.ValueOf(&changed).Elem().Field(i))
+				if equal(baseline, changed) || equal(changed, baseline) {
+					t.Fatal("comparison ignored the changed field")
+				}
+			})
+		}
+	})
+}
+
+func changeE1ComparedField(t *testing.T, field reflect.Value) {
+	t.Helper()
+	if field.Type() == reflect.TypeFor[time.Time]() {
+		field.Set(reflect.ValueOf(field.Interface().(time.Time).Add(time.Nanosecond)))
+		return
+	}
+	switch field.Kind() {
+	case reflect.Bool:
+		field.SetBool(!field.Bool())
+	case reflect.String:
+		field.SetString(field.String() + "changed")
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		field.SetInt(field.Int() + 1)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		field.SetUint(field.Uint() + 1)
+	case reflect.Pointer:
+		field.Set(reflect.New(field.Type().Elem()))
+	case reflect.Struct:
+		if field.NumField() == 0 {
+			t.Fatal("empty field cannot be changed")
+		}
+		changeE1ComparedField(t, field.Field(0))
+	default:
+		t.Fatalf("add a field mutation for %s", field.Type())
 	}
 }

@@ -9,7 +9,37 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 )
+
+const MissedSendWindow = "MISSED_SEND_WINDOW"
+const sendDiagnosticLimit = int64(60 * time.Second)
+
+// SendWindowDiagnostics records bounded nanoseconds, with the start and
+// deviation relative to the fixed schedule.
+type SendWindowDiagnostics struct {
+	PrearmStartOffsetNS int64 `json:"prearm_start_offset_ns"`
+	TokenNS             int64 `json:"token_ns"`
+	IntentFsyncNS       int64 `json:"intent_fsync_ns"`
+	WaitNS              int64 `json:"wait_ns"`
+	DeviationNS         int64 `json:"deviation_ns"`
+}
+
+func (d SendWindowDiagnostics) Valid() bool {
+	return d.PrearmStartOffsetNS >= -int64(sendPrearmMax) && d.PrearmStartOffsetNS <= sendDiagnosticLimit &&
+		d.DeviationNS >= -int64(sendPrearmMax) && d.DeviationNS <= sendDiagnosticLimit &&
+		min(d.TokenNS, d.IntentFsyncNS, d.WaitNS) >= 0 && max(d.TokenNS, d.IntentFsyncNS, d.WaitNS) <= sendDiagnosticLimit
+}
+
+func sendWindowDiagnostics(start, token, fsync, wait, deviation int64) *SendWindowDiagnostics {
+	return &SendWindowDiagnostics{
+		PrearmStartOffsetNS: min(max(start, -int64(sendPrearmMax)), sendDiagnosticLimit),
+		TokenNS:             min(max(token, 0), sendDiagnosticLimit),
+		IntentFsyncNS:       min(max(fsync, 0), sendDiagnosticLimit),
+		WaitNS:              min(max(wait, 0), sendDiagnosticLimit),
+		DeviationNS:         min(max(deviation, -int64(sendPrearmMax)), sendDiagnosticLimit),
+	}
+}
 
 // Failure describes a marker submit using only fields that can be made public.
 // It deliberately does not carry a request, response body or transport error.
@@ -19,6 +49,7 @@ type Failure struct {
 	Class      string
 	HTTPStatus int
 	EngineCode string
+	SendWindow *SendWindowDiagnostics
 	detail     string
 }
 

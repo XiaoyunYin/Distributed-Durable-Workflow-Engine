@@ -83,8 +83,12 @@ func (l *fixtureLedger) append(at int64, row fixtureLedgerRow) {
 }
 
 func (l *fixtureLedger) exchange(at int64, op restoreledger.Operation, result restoreledger.Outcome) int64 {
-	l.append(at-2, fixtureLedgerRow{Send: &op})
-	l.append(at-1, fixtureLedgerRow{Sync: l.rows})
+	recorded := at - 2
+	if op.Phase == "markers" {
+		recorded = max(l.last, at-int64(500*time.Millisecond))
+	}
+	l.append(recorded, fixtureLedgerRow{Send: &op})
+	l.append(recorded+1, fixtureLedgerRow{Sync: l.rows})
 	result.RequestID, result.SentNS, result.CompletedNS = op.RequestID, at, at+1
 	if result.ResponseSHA256 == "" {
 		result.ResponseSHA256 = testDigest
@@ -205,10 +209,10 @@ func buildDrillFixtureWithOrphanContract(t *testing.T, contract *orphanContractF
 		StartedNS: f.ns(65), CompletedNS: f.ns(66), EvidenceSHA: proofSHA}
 	f.ledger.append(proof.CompletedNS+1, fixtureLedgerRow{Probe: &proof})
 	sendMarker(13)
-	ack15 := sendMarker(14)
 	freeze := restoreledger.Witness{Kind: restoreledger.StateProbe, Phase: "writers-frozen", Authority: h.Source,
-		StartedNS: f.ns(74) + 100, CompletedNS: f.ns(74) + 200, EvidenceSHA: testDigest}
+		StartedNS: f.ns(73) + 100, CompletedNS: f.ns(73) + 200, EvidenceSHA: testDigest}
 	f.ledger.append(freeze.CompletedNS+1, fixtureLedgerRow{Probe: &freeze})
+	ack15 := sendMarker(14)
 	loss := outageReceipt{Schema: "j7.source-loss.v1", BootID: h.BootID, Source: h.Source, BackupSHA256: backSHA,
 		BindingSHA256: bindSHA, CutSHA256: cutSHA, LedgerSHA256: f.ledger.digest(), Inventory: cut.Inventory,
 		EffectProof: proof, WriterFreeze: freeze, FlushPastCut: 16, M15AckNS: ack15, KillNS: f.ns(75), KillAckNS: f.ns(75) + 1,

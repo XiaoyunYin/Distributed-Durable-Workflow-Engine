@@ -20,18 +20,19 @@ const controllerFailureFile = "controller-failure.json"
 var markerFailureAuthority = regexp.MustCompile(`^j7-[0-9]{1,20}-1-(q1|r[123])-source-db$`)
 
 type controllerFailure struct {
-	Schema        string                   `json:"schema"`
-	Phase         string                   `json:"phase"`
-	Action        string                   `json:"action"`
-	Sequence      int                      `json:"sequence"`
-	Authority     string                   `json:"authority"`
-	Class         string                   `json:"error_class"`
-	HTTPStatus    int                      `json:"http_status,omitempty"`
-	EngineCode    string                   `json:"engine_error_code,omitempty"`
-	Check         string                   `json:"check,omitempty"`
-	SinkShape     *sinkFailureShape        `json:"sink_shape,omitempty"`
-	Reason        string                   `json:"reason,omitempty"`
-	RestoreTarget *restoreTargetDiagnostic `json:"restore_target,omitempty"`
+	Schema        string                           `json:"schema"`
+	Phase         string                           `json:"phase"`
+	Action        string                           `json:"action"`
+	Sequence      int                              `json:"sequence"`
+	Authority     string                           `json:"authority"`
+	Class         string                           `json:"error_class"`
+	HTTPStatus    int                              `json:"http_status,omitempty"`
+	EngineCode    string                           `json:"engine_error_code,omitempty"`
+	Check         string                           `json:"check,omitempty"`
+	SinkShape     *sinkFailureShape                `json:"sink_shape,omitempty"`
+	Reason        string                           `json:"reason,omitempty"`
+	SendWindow    *j7markers.SendWindowDiagnostics `json:"send_window,omitempty"`
+	RestoreTarget *restoreTargetDiagnostic         `json:"restore_target,omitempty"`
 	*WriterFreezeDiagnostics
 }
 
@@ -55,6 +56,9 @@ func retainControllerFailure(dir string, step drillStep, cause error) error {
 		f.Phase, f.Action = "markers", "submit"
 		f.Sequence, f.Authority, f.Class = marker.Sequence, marker.Authority, marker.Class
 		f.HTTPStatus, f.EngineCode = marker.HTTPStatus, marker.EngineCode
+		if marker.SendWindow != nil {
+			f.Reason, f.SendWindow = j7markers.MissedSendWindow, marker.SendWindow
+		}
 	case errors.Is(cause, context.DeadlineExceeded):
 		f.Class = "timeout"
 	case errors.Is(cause, context.Canceled):
@@ -105,12 +109,24 @@ func validateControllerFailure(f controllerFailure) error {
 	default:
 		return errors.New("invalid J7 controller failure phase or action")
 	}
-	if f.Reason == sourceWriterFreezeReason {
+	switch f.Reason {
+	case sourceWriterFreezeReason:
 		if f.Action != sourceWriterFreezeAction || f.WriterFreezeDiagnostics == nil || !f.WriterFreezeDiagnostics.valid() {
 			return errors.New("invalid J7 source writer freeze diagnostics")
 		}
-	} else if (f.Action != "await-replay" && f.Reason != "") || f.WriterFreezeDiagnostics != nil {
-		return errors.New("invalid J7 controller failure reason or diagnostics")
+	case j7markers.MissedSendWindow:
+		if f.Phase != "markers" || f.Action != "submit" || (f.Class != "timeout" && f.Class != "context_cancelled") ||
+			f.HTTPStatus != 0 || f.SendWindow == nil || !f.SendWindow.Valid() {
+			return errors.New("invalid J7 missed send window diagnostics")
+		}
+	default:
+		if f.Action != "await-replay" && f.Reason != "" {
+			return errors.New("invalid J7 controller failure reason")
+		}
+	}
+	if f.Reason != sourceWriterFreezeReason && f.WriterFreezeDiagnostics != nil ||
+		f.Reason != j7markers.MissedSendWindow && f.SendWindow != nil {
+		return errors.New("invalid J7 controller failure diagnostics")
 	}
 	if f.Action != "await-replay" && (f.Class == "restore" || f.RestoreTarget != nil) {
 		return errors.New("restore target diagnostics require a J7 replay failure")

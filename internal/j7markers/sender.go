@@ -65,10 +65,12 @@ func (s Sender) run(ctx context.Context, ledger Journal, plan Plan, originNS int
 	var lastAck int64
 	for _, marker := range plan.Markers {
 		scheduled := originNS + marker.OffsetNS
-		if err := wait(ctx, ledger, scheduled); err != nil {
+		// The previous marker's durable ack, cut and hook all precede
+		// this wait, so pre-arming cannot overlap any of them.
+		if err := wait(ctx, ledger, scheduled-int64(sendPrearmMax)); err != nil {
 			return 0, err
 		}
-		syncedAck, err := s.send(ctx, &client, ledger, endpoint, plan.Fixture, marker, scheduled)
+		syncedAck, err := s.send(ctx, &client, ledger, endpoint, plan.Fixture, marker, scheduled, wait)
 		if err != nil {
 			return 0, fmt.Errorf("marker M%02d: %w", marker.Sequence, err)
 		}
@@ -140,8 +142,26 @@ func markerOperation(marker Marker, f Fixture, authority string, scheduled int64
 }
 
 func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, endpoint string,
-	f Fixture, marker Marker, scheduled int64) (int64, error) {
-	failure := &Failure{Sequence: marker.Sequence, Authority: ledger.Header().Source}
+	f Fixture, marker Marker, scheduled int64, wait func(context.Context, Journal, int64) error) (int64, error) {
+	failure := &Failure{Sequence: marker.Sequence, Authority: ledger.Header().Source, Class: "ledger"}
+	prearmStarted, err := ledger.NowNS()
+	if err != nil {
+		return 0, failure
+	}
+	var token string
+	var tokenTime int64
+	if s.BearerToken != nil {
+		token, err = s.BearerToken(ctx)
+		if err != nil || token == "" || strings.ContainsAny(token, " \t\r\n") {
+			failure.Class = requestFailureClass(err, "validation")
+			return 0, failure
+		}
+		tokenDone, err := ledger.NowNS()
+		if err != nil {
+			return 0, failure
+		}
+		tokenTime = tokenDone - prearmStarted
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(marker.Request))
 	if err != nil {
 		failure.Class = "validation"
@@ -150,20 +170,26 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-ID", marker.RequestID)
-	if s.BearerToken != nil {
-		token, err := s.BearerToken(ctx)
-		if err != nil || token == "" || strings.ContainsAny(token, " \t\r\n") {
-			failure.Class = requestFailureClass(err, "validation")
-			return 0, failure
-		}
+	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	op := markerOperation(marker, f, ledger.Header().Source, scheduled)
+	intentStarted, err := ledger.NowNS()
+	if err != nil {
+		return 0, failure
+	}
 	if _, err := ledger.RecordSend(op); err != nil {
-		failure.Class = "ledger"
+		return 0, failure
+	}
+	intentDone, err := ledger.NowNS()
+	if err != nil {
+		return 0, failure
+	}
+	if err := wait(ctx, ledger, scheduled); err != nil && ctx.Err() == nil {
 		return 0, failure
 	}
 	out := restoreledger.Outcome{RequestID: op.RequestID}
+	var missedWindow *SendWindowDiagnostics
 	reqCtx, cancel := context.WithTimeout(ctx, responseLimit)
 	defer cancel()
 	sent, err := ledger.NowNS()
@@ -173,8 +199,10 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 	}
 	switch {
 	case !withinWindow(sent, scheduled), ctx.Err() != nil:
-		out.Disposition, out.Code = restoreledger.NotSent, "MISSED_SEND_WINDOW"
+		out.Disposition, out.Code = restoreledger.NotSent, MissedSendWindow
 		failure.Class = requestFailureClass(ctx.Err(), "timeout")
+		missedWindow = sendWindowDiagnostics(prearmStarted-scheduled, tokenTime, intentDone-intentStarted,
+			sent-intentDone, sent-scheduled)
 	default:
 		out.SentNS = sent
 		if err := receive(client, req.WithContext(reqCtx), ledger, f, marker, &out, failure); err != nil {
@@ -188,7 +216,7 @@ func (s Sender) send(ctx context.Context, client *http.Client, ledger Journal, e
 		return 0, failure
 	}
 	if out.Disposition != restoreledger.Acknowledged {
-		failure.detail = out.Code
+		failure.detail, failure.SendWindow = out.Code, missedWindow
 		return 0, failure
 	}
 	if out.CompletedNS-out.SentNS > int64(responseLimit) {

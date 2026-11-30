@@ -70,7 +70,9 @@ func fixtureForFault(t *testing.T, count int) *faultFixture {
 				SubmissionKey: marker.SubmissionKey, RequestSHA256: marker.RequestSHA256, ScheduledNS: at},
 			Outcome: &restoreledger.Outcome{Disposition: restoreledger.Acknowledged, SentNS: at,
 				CompletedNS: at + 10, PayloadHash: "sub-v1:" + testDigest},
-			OutcomeSync: at + 15,
+			SendRecordedNS: at - int64(500*time.Millisecond),
+			SendSynced:     at - int64(350*time.Millisecond),
+			OutcomeSync:    at + 15,
 		})
 	}
 	f.clock.Store(f.report.Exchanges[count-1].OutcomeSync + 10)
