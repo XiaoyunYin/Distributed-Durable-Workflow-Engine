@@ -56,12 +56,12 @@ type orphanVerdict struct {
 }
 
 func sameSinkCall(a, b k6sink.Call) bool {
-	applicationA, applicationB := a.ApplicationID, b.ApplicationID
-	responseA, responseB := a.ResponseHash, b.ResponseHash
-	a.ApplicationID, b.ApplicationID, a.ResponseHash, b.ResponseHash = nil, nil, nil, nil
-	observedAt := a.ObservedAt.Equal(b.ObservedAt)
-	a.ObservedAt, b.ObservedAt = time.Time{}, time.Time{}
-	return observedAt && a == b && sameOptionalString(applicationA, applicationB) && sameOptionalString(responseA, responseB)
+	return a.CallID == b.CallID && a.Operation == b.Operation && a.WorkflowID == b.WorkflowID &&
+		a.LogicalKey == b.LogicalKey && a.IntentID == b.IntentID && a.ResourceID == b.ResourceID &&
+		a.MessageID == b.MessageID && a.Attempt == b.Attempt && a.RequestID == b.RequestID &&
+		a.BodyHash == b.BodyHash && a.ConnectionHash == b.ConnectionHash && a.Outcome == b.Outcome &&
+		sameOptionalString(a.ApplicationID, b.ApplicationID) && sameOptionalString(a.ResponseHash, b.ResponseHash) &&
+		a.ObservedAt.Equal(b.ObservedAt)
 }
 
 func sameOptionalString(a, b *string) bool {

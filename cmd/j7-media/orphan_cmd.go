@@ -163,7 +163,7 @@ func (o orphanInputs) loadRebound(sha string) (reboundInputs, error) {
 	}
 	i.restoreInputs = in
 	if in.fault.Ledger != o.cfg.Ledger || in.config.Cohorts != o.cfg.Cohorts || in.config.SinkDSNFile != o.cfg.SinkDSN ||
-		in.header != o.header || in.cut.Cohorts.EvidenceSHA != o.cohortSHA || in.cohorts.E1 != o.hold ||
+		in.header != o.header || in.cut.Cohorts.EvidenceSHA != o.cohortSHA || !in.cohorts.E1.equal(o.hold) ||
 		o.cfg.Namespace != in.markers[0].Namespace || o.cfg.Clock.StartNS > in.fault.OriginNS ||
 		within(in.fault.Archive, o.cfg.Evidence) || within(in.fault.BackupDir, o.cfg.Evidence) ||
 		within(in.binding.Volume.Mountpoint, o.cfg.Evidence) {
@@ -273,7 +273,7 @@ func checkOrphanRebindIdentity(db, old orphanDB, restored restoreReceipt, target
 		reason = "database"
 	case db.StartedNS < restored.CompletedNS:
 		reason = "sampled-before-restore"
-	case db.Grant != old.Grant:
+	case !db.Grant.equal(old.Grant):
 		reason = orphanGrantChanged + strings.Join(orphanGrantChangedFields(old.Grant, db.Grant), ", ")
 	default:
 		return nil
@@ -282,10 +282,18 @@ func checkOrphanRebindIdentity(db, old orphanDB, restored restoreReceipt, target
 }
 
 func orphanGrantChangedFields(old, current orphanGrant) []string {
+	if old.equal(current) {
+		return nil
+	}
 	a, b := reflect.ValueOf(old), reflect.ValueOf(current)
 	var changed []string
 	for i := range a.NumField() {
-		if !a.Field(i).Equal(b.Field(i)) {
+		x, y := a.Field(i), b.Field(i)
+		if t, ok := x.Interface().(time.Time); ok {
+			if !t.Equal(y.Interface().(time.Time)) {
+				changed = append(changed, a.Type().Field(i).Name)
+			}
+		} else if !x.Equal(y) {
 			changed = append(changed, a.Type().Field(i).Name)
 		}
 	}
@@ -428,8 +436,8 @@ func (o orphanInputs) verify(ctx context.Context, i reboundInputs) (orphanVerdic
 	expectedGrant := pinned.Grant
 	expectedGrant.Status = "DISPATCHED"
 	if final.Address != pinned.Address || final.Timeline != pinned.Timeline || final.SystemID != pinned.SystemID ||
-		final.Database != pinned.Database || final.StartedNS < rebind.CompletedNS || final.Grant != expectedGrant ||
-		!slices.ContainsFunc(final.Sessions, func(s readerSession) bool { return slices.Contains(pinned.Sessions, s) }) {
+		final.Database != pinned.Database || final.StartedNS < rebind.CompletedNS || !final.Grant.equal(expectedGrant) ||
+		!slices.ContainsFunc(final.Sessions, func(s readerSession) bool { return slices.ContainsFunc(pinned.Sessions, s.equal) }) {
 		return r, errors.New("E1 final observation lost the verified target or its retained grant-reader session")
 	}
 	if err := errors.Join(final.checkGrant(o.cfg.Clock, o.hold, o.cfg.Namespace, "DISPATCHED"),

@@ -252,7 +252,10 @@ func buildDrillFixtureWithOrphanContract(t *testing.T, contract *orphanContractF
 	if contract != nil {
 		f.put("orphan-target.json", target)
 	}
-	orphanRecord.RebindSHA = f.put("reader-rebind.json", orphanRebind)
+	f.put(orphanRebindFile, orphanRebind)
+	// Bind the mixed spellings before writing any receipt or ledger digest.
+	f.files[orphanRebindFile] = postgresStyleTimestamps(f.files[orphanRebindFile])
+	orphanRecord.RebindSHA = restoreledger.SHA256(f.files[orphanRebindFile])
 	orphanRecord.RestoreSHA = restoreSHA
 	f.put("orphan.json", orphanRecord)
 	if err := recordOrphanWitness(&f.ledger, orphanRebindPhase, orphanRebind, orphanRecord.RebindSHA); err != nil {

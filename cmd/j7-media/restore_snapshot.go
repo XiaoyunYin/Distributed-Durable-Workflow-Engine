@@ -24,6 +24,11 @@ type attemptAtCut struct {
 	Deadline   time.Time `json:"heartbeat_deadline"`
 }
 
+func (a attemptAtCut) equal(other attemptAtCut) bool {
+	return a.WorkflowID == other.WorkflowID && a.NodeID == other.NodeID && a.Iteration == other.Iteration &&
+		a.Attempt == other.Attempt && a.ClaimSHA == other.ClaimSHA && a.Deadline.Equal(other.Deadline)
+}
+
 type dispatchAtCut struct {
 	Attempt   attemptAtCut `json:"attempt"`
 	EventID   string       `json:"event_id"`
@@ -50,6 +55,12 @@ type effectAtCut struct {
 	ScopeHash     string       `json:"scope_hash"`
 	GrantSHA      string       `json:"grant_token_sha256"`
 	Fence         int64        `json:"fence"`
+}
+
+func (e effectAtCut) equal(other effectAtCut) bool {
+	return e.Attempt.equal(other.Attempt) && e.Intent == other.Intent && e.Resource == other.Resource &&
+		e.LogicalKey == other.LogicalKey && e.CanonicalHash == other.CanonicalHash && e.ScopeHash == other.ScopeHash &&
+		e.GrantSHA == other.GrantSHA && e.Fence == other.Fence
 }
 
 type cohortsAtCut struct {
