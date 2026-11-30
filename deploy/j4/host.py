@@ -21,16 +21,21 @@ from deploy.j4.capacity import require_cell_cpu
 from deploy.j4.diagnostics import (
     HEALTH_ROLES,
     MAX_FORWARD_RESTARTS,
+    MAX_STARTUP_ATTEMPTS,
     CommandFailure,
     HealthProbe,
     HealthWaitTimeout,
     Scan,
+    ServiceStartupTimeout,
+    StartupAttempt,
     StartupContainerExited,
+    StartupService,
     capture_state,
     environment_values,
     write_failure,
 )
 from deploy.j4.evidence import digest, read_jsonl, write_json
+from deploy.j4.kafka_admin import KAFKA_ADMIN
 from deploy.j4.overlay import ROOT, Overlay, kind_config
 from deploy.j4.qualification import (
     require_calico_policies,
@@ -578,13 +583,13 @@ class Topology:
     def service(self, role):
         return self.object("service", role)["spec"]["clusterIP"]
 
-    def ready(self, *roles):
+    def ready(self, *roles, timeout: float = 70):
         self.kube(
             "wait",
             "--for=condition=Ready",
             *(f"pod/{r}" for r in roles),
             "--timeout=65s",
-            timeout=70,
+            timeout=timeout,
         )
 
     def exec(self, role, *args, **options):
@@ -715,39 +720,110 @@ class Topology:
         self.host.mark("overlay.services-apply")
         self.apply(self.overlay.service_pods(self.broker, LOCK["postgres"], LOCK["kafka"]))
         self.host.mark("overlay.services-ready")
-        self.ready("postgres", "kafka", "stub", "wrong-pod", "outside", "dns-decoy", "probe")
+        self.wait_service(
+            ("postgres", "kafka"),
+            lambda timeout: self.ready(
+                "postgres",
+                "kafka",
+                "stub",
+                "wrong-pod",
+                "outside",
+                "dns-decoy",
+                "probe",
+                timeout=timeout,
+            ),
+            budget=70,
+            attempt_timeout=70,
+        )
+        self.host.mark("overlay.postgres-startup")
+        self.wait_service(
+            ("postgres",),
+            lambda timeout: self.exec(
+                "postgres", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", timeout=timeout
+            ),
+            budget=12,
+            attempt_timeout=6,
+            retry=True,
+        )
+        self.host.mark("overlay.kafka-startup")
+        self.wait_service(
+            ("kafka",),
+            partial(self.kafka_admin, "list"),
+            budget=16,
+            attempt_timeout=8,
+            retry=True,
+        )
+        self.host.mark("overlay.kafka-topics")
+        self.wait_service(
+            ("kafka",),
+            partial(self.kafka_admin, "create"),
+            budget=12,
+            attempt_timeout=12,
+        )
         self.host.mark("overlay.services-forward")
-        self.forward("postgres")
+        self.wait_service(
+            ("postgres",),
+            lambda timeout: self.forward(
+                "postgres", deadline_ns=time.monotonic_ns() + int(timeout * 1e9)
+            ),
+            budget=8,
+            attempt_timeout=8,
+        )
         self.forward("stub")
         self.host.mark("overlay.stub-health")
         self.http_ready("stub")
-        self.host.mark("overlay.postgres-startup")
-        self.wait_service("postgres", "pg_isready", "-U", "postgres")
-        kafka = "/opt/kafka/bin/kafka-topics.sh"
-        self.host.mark("overlay.kafka-startup")
-        self.wait_service("kafka", kafka, "--bootstrap-server", "localhost:9092", "--list")
-        self.host.mark("overlay.kafka-topics")
-        for topic in (TASK, EVENT):
-            self.exec(
-                "kafka",
-                kafka,
-                "--bootstrap-server",
-                "localhost:9092",
-                "--create",
-                "--topic",
-                topic,
-                "--partitions",
-                "1",
-                "--replication-factor",
-                "1",
-            )
 
-    def wait_service(self, role, *args):
-        self.host.wait_command(
-            lambda: self.exec(role, *args, timeout=6),
-            30,
-            f"J4 {role} startup",
+    def kafka_admin(self, operation: str, timeout: float) -> None:
+        # The broker returns its Service address in metadata. The probe already has Kafka access.
+        self.exec(
+            "probe",
+            "python",
+            "-c",
+            KAFKA_ADMIN,
+            operation,
+            f"{self.broker}:9092",
+            str(int(timeout * 1000)),
+            *((TASK, EVENT) if operation == "create" else ()),
+            timeout=timeout,
         )
+
+    def wait_service(
+        self,
+        services: tuple[StartupService, ...],
+        operation: Callable[[float], object],
+        *,
+        budget: float,
+        attempt_timeout: float,
+        retry: bool = False,
+    ) -> None:
+        until = min(self.host.deadline_ns, time.monotonic_ns() + int(budget * 1e9))
+        attempts: list[StartupAttempt] = []
+        command = None
+        while (started := time.monotonic_ns()) < until and len(attempts) < MAX_STARTUP_ATTEMPTS:
+            try:
+                operation(min(attempt_timeout, (until - started) / 1e9))
+            except CommandFailure as error:
+                command = error
+                timed_out = bool(error.details["timeout"] or error.details["exit_code"] == 124)
+                if not retry and not timed_out:
+                    raise
+            except TimeoutError:
+                command, timed_out = None, True
+            else:
+                if time.monotonic_ns() < until:
+                    return
+                command, timed_out = None, True
+            attempts.append(
+                {
+                    "duration_ms": (time.monotonic_ns() - started) // 1_000_000,
+                    "outcome": "timeout" if timed_out else "failed",
+                }
+            )
+            remaining = until - time.monotonic_ns()
+            if not retry or remaining <= 0:
+                break
+            time.sleep(min(0.5, remaining / 1e9))
+        raise ServiceStartupTimeout(self.overlay.namespace, services, attempts, command) from None
 
     def postgres(self, *, readonly: bool):
         import psycopg

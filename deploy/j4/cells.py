@@ -6,11 +6,13 @@ import json
 import time
 
 from deploy.j4.checker import check
-from deploy.j4.evidence import SECOND, read_jsonl, write_json
+from deploy.j4.evidence import CELL, SECOND, read_jsonl, write_json
 from deploy.j4.host import DEFINITION, PROVIDER, request, wait_for
 from deploy.j4.qualification import live_clock_proof, require_clock_continuity
 
 CUTS = {"C1", "C2", "C4", "B1", "B2", "B3"}
+# Leave time for the B4 terminal window and both duplicate-delivery observations.
+CELL_SETUP_SECONDS = 110
 TERMINAL = {"SUCCEEDED", "FAILED", "REJECTED", "CANCELED", "ABANDONED"}
 KILL_SCRIPT = """
 pid="$1"
@@ -394,7 +396,7 @@ class Cell:
         self.host.mark("cell.checker")
         return check(self.run)
 
-    def run_case(self, selection, revision):
+    def prepare(self, selection, revision):
         self.t.setup_infra()
         self.t.seed()
         self.t.start_runtime(selection, revision)
@@ -427,6 +429,17 @@ class Cell:
         target = self.worker_identity() if self.arm in CUTS else None
         if self.arm == "C4":
             self.cut(worker, target)
+        return worker, target
+
+    def run_case(self, selection, revision):
+        cell_deadline = self.host.deadline_ns
+        self.host.deadline_ns = cell_deadline - (CELL - CELL_SETUP_SECONDS) * SECOND
+        try:
+            worker, target = self.prepare(selection, revision)
+            self.host.mark("cell.setup-deadline")
+            self.host.seconds(1)
+        finally:
+            self.host.deadline_ns = cell_deadline
         self.submit()
         if target and self.arm != "C4":
             self.cut(worker, target)

@@ -10,21 +10,28 @@ import threading
 import time
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from math import ceil
 from types import SimpleNamespace
 
 import pytest
+from kafka import admin as kafka_admin_module
+from kafka.errors import RequestTimedOutError
+from kafka.protocol.admin import CreateTopicsResponse
 
 from deploy.j4 import campaign, diagnostics
 from deploy.j4 import host as host_module
+from deploy.j4.cells import CELL_SETUP_SECONDS, Cell
 from deploy.j4.diagnostics import (
     REDACTED,
     CommandFailure,
     HealthWaitTimeout,
+    ServiceStartupTimeout,
     StartupContainerExited,
     redact_argv,
 )
-from deploy.j4.evidence import SECOND, registered_plan, seal, verify_index
+from deploy.j4.evidence import BOOTSTRAP, CELL, SECOND, registered_plan, seal, verify_index
 from deploy.j4.host import Host, Topology, archive_config_id, seal_images
+from deploy.j4.kafka_admin import KAFKA_ADMIN
 from deploy.j4.overlay import Overlay
 from deploy.j4.relay_preflight import RelaySelection
 from scripts.dur053_k6_b_evidence import Evidence
@@ -309,6 +316,8 @@ def test_services_ready_timeout_retains_pending_pod_scheduling(monkeypatch, tmp_
     ]
 
     def run(args, **_):
+        if args[:2] == ["sudo", "chgrp"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
         assert args[:3] == ["kubectl", "-n", NS]
         if args[3] == "wait":
             return subprocess.CompletedProcess(
@@ -317,14 +326,25 @@ def test_services_ready_timeout_retains_pending_pod_scheduling(monkeypatch, tmp_
                 "",
                 "timed out waiting for the condition on pods/probe\n",
             )
+        if args[3] == "logs":
+            assert args[4:] == [args[4], "-c", args[4], "--tail=40"]
+            return subprocess.CompletedProcess(args, 0, f"{args[4]} still starting", "")
+        if args[3:5] == ["get", "pod"]:
+            return subprocess.CompletedProcess(args, 0, "{}", "")
         assert args[3:] == ["get", "pods", "--field-selector=status.phase=Pending", "-o", "json"]
         return subprocess.CompletedProcess(args, 0, json.dumps({"items": pods}), "")
 
     monkeypatch.setattr(host, "env", {"PYTHONDONTWRITEBYTECODE": "1"})
     monkeypatch.setattr(subprocess, "run", run)
-    host.mark("overlay.services-ready", NS)
-    with pytest.raises(CommandFailure), host.failure_guard(out):
-        host.kube("wait", "--for=condition=Ready", "pod/dns-decoy", "pod/probe", ns=NS)
+    overlay = Overlay(
+        NS, NS, "C0", "j4-cell", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, out, stack)
+        monkeypatch.setattr(topology, "apply", lambda _: None)
+        monkeypatch.setattr(topology, "service", lambda _: "10.96.0.6")
+        with pytest.raises(ServiceStartupTimeout), host.failure_guard(out):
+            topology.setup_infra()
 
     raw = (out / "stage-failure.json").read_bytes()
     assert secret.encode() not in raw
@@ -334,6 +354,216 @@ def test_services_ready_timeout_retains_pending_pod_scheduling(monkeypatch, tmp_
         {"name": role, "reason": "Unschedulable", "message": f"{message} {REDACTED}"}
         for role in ("dns-decoy", "probe")
     ]
+    assert report["service_startup"]["attempts"][0]["outcome"] == "timeout"
+    assert {
+        role: result["stdout_tail"] for role, result in report["service_startup"]["logs"].items()
+    } == {"kafka": "kafka still starting", "postgres": "postgres still starting"}
+
+
+@pytest.fixture
+def startup_clock(monkeypatch, host):
+    now = 0
+
+    def advance(seconds):
+        nonlocal now
+        now += round(seconds * SECOND)
+
+    monkeypatch.setattr(
+        host_module, "time", SimpleNamespace(monotonic_ns=lambda: now, sleep=advance)
+    )
+    host.deadline_ns = 100 * SECOND
+    return advance
+
+
+def test_startup_retries_slow_kafka_from_probe_then_creates_topics_once(
+    monkeypatch, tmp_path, host, startup_clock
+):
+    overlay = Overlay(
+        NS, NS, "C0", "j4-cell", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    calls = []
+
+    def run(args, **options):
+        if args[:2] == ["sudo", "chgrp"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[3] == "wait":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[5] == "postgres":
+            assert args[7:] == ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            return subprocess.CompletedProcess(args, 0, "", "")
+        assert args[3:10] == ["exec", "-i", "probe", "--", "python", "-c", KAFKA_ADMIN]
+        operation, address, budget, *topics = args[10:]
+        assert address == "10.96.0.6:9092"
+        calls.append((operation, topics, int(budget)))
+        if len(calls) == 1:
+            startup_clock(7)
+            return subprocess.CompletedProcess(args, 124, "", "")
+        startup_clock(min(7, options["timeout"]))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, tmp_path, stack)
+        monkeypatch.setattr(topology, "apply", lambda _: None)
+        monkeypatch.setattr(topology, "service", lambda _: "10.96.0.6")
+        monkeypatch.setattr(topology, "forward", lambda *_, **__: None)
+        monkeypatch.setattr(topology, "http_ready", lambda _: None)
+        topology.setup_infra()
+    assert calls == [
+        ("list", [], 8000),
+        ("list", [], 8000),
+        ("create", [host_module.TASK, host_module.EVENT], 12000),
+    ]
+
+
+@pytest.mark.parametrize("timed_out", (False, True))
+def test_kafka_admin_payload_checks_topic_acknowledgments_and_closes(
+    monkeypatch, capsys, timed_out
+):
+    topics = [host_module.TASK, host_module.EVENT]
+    calls = []
+
+    class Admin:
+        def __init__(self, *, bootstrap_servers, request_timeout_ms):
+            assert bootstrap_servers == ["10.96.0.6:9092"] and request_timeout_ms == 6000
+
+        def create_topics(self, requested, *, timeout_ms):
+            assert timeout_ms == 5750
+            calls.extend(
+                (topic.name, topic.num_partitions, topic.replication_factor) for topic in requested
+            )
+            if timed_out:
+                raise RequestTimedOutError
+            return CreateTopicsResponse[3](0, [(topic, 0, None) for topic in topics])
+
+        def close(self):
+            calls.append("closed")
+
+    monkeypatch.setattr(kafka_admin_module, "KafkaAdminClient", Admin)
+    monkeypatch.setattr(sys, "argv", ["-c", "create", "10.96.0.6:9092", "12000", *topics])
+    program = compile(KAFKA_ADMIN, "<kafka-admin>", "exec")
+    if timed_out:
+        with pytest.raises(SystemExit) as stop:
+            exec(program, {})
+        assert stop.value.code == 124
+        assert capsys.readouterr().err == "RequestTimedOutError\n"
+    else:
+        exec(program, {})
+    assert calls == [(topics[0], 1, 1), (topics[1], 1, 1), "closed"]
+
+
+@pytest.mark.parametrize(
+    ("role", "stage", "budget", "attempt_timeout"),
+    (
+        ("kafka", "overlay.kafka-startup", 16, 8),
+        ("postgres", "overlay.postgres-startup", 12, 6),
+        ("kafka", "overlay.kafka-topics", 12, 12),
+    ),
+)
+def test_service_startup_timeout_retains_attempt_timings_and_ready_container_tail(
+    monkeypatch, tmp_path, host, startup_clock, role, stage, budget, attempt_timeout
+):
+    overlay = Overlay(
+        NS, NS, "C0", "j4-cell", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    retry = stage != "overlay.kafka-topics"
+    secret = "service-private-secret"
+    pod = {
+        "spec": {"containers": [{"env": [{"name": "API_KEY", "value": secret}]}]},
+        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+    }
+    calls = []
+
+    def run(args, **options):
+        if args[:2] == ["sudo", "chgrp"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        assert args[:3] == ["kubectl", "-n", NS]
+        if args[3] == "get":
+            assert args[4:] == ["pod", role, "-o", "json"]
+            return subprocess.CompletedProcess(args, 0, json.dumps(pod), "")
+        if args[3] == "logs":
+            assert args[4:] == [role, "-c", role, "--tail=40"]
+            lines = [f"log-{n:02} " + "x" * 300 for n in range(45)]
+            return subprocess.CompletedProcess(args, 0, "\n".join([*lines, secret]), "")
+        assert args[3] == "exec"
+        timeout = options["timeout"]
+        calls.append(timeout)
+        startup_clock(timeout)
+        if retry and len(calls) == 1:
+            return subprocess.CompletedProcess(args, 1, "", "not ready")
+        if not retry:
+            return subprocess.CompletedProcess(args, 124, "", "")
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    host.mark(stage, NS)
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, tmp_path, stack)
+        with pytest.raises(ServiceStartupTimeout), host.failure_guard(tmp_path):
+            topology.wait_service(
+                (role,),
+                lambda timeout: topology.exec(role, "startup-test", timeout=timeout),
+                budget=budget,
+                attempt_timeout=attempt_timeout,
+                retry=retry,
+            )
+    evidence = (tmp_path / "stage-failure.json").read_bytes()
+    assert secret.encode() not in evidence
+    report = json.loads(evidence)
+    assert report["stage"] == stage and report["timeout"] is True
+    startup = report["service_startup"]
+    assert calls == ([attempt_timeout, budget - attempt_timeout - 0.5] if retry else [budget])
+    assert startup["attempts"] == (
+        [
+            {"duration_ms": attempt_timeout * 1000, "outcome": "failed"},
+            {"duration_ms": (budget - attempt_timeout) * 1000 - 500, "outcome": "timeout"},
+        ]
+        if retry
+        else [{"duration_ms": budget * 1000, "outcome": "timeout"}]
+    )
+    assert startup["logs"].keys() == {role}
+    tail = startup["logs"][role]["stdout_tail"]
+    assert len(tail.encode()) == 8192 and len(tail.splitlines()) <= 40
+    assert "log-00" not in tail and "log-44" in tail and tail.endswith(REDACTED)
+
+
+def test_cell_setup_reserves_registered_observation_windows():
+    submit = 3
+    # C2 can republish up to 2 s after terminal and observe 30 s after its 5 s disposition.
+    core = submit + 90 + 2 + 5 + 30
+    # B4's fourth timeout precedes terminal. The second republish can take place at L+3 s.
+    b4 = ceil(submit + 120 + 16.039 + 0.750 + 18 + 3 + 5 + 5)
+    reconciliation = 10
+    assert BOOTSTRAP == 1500
+    assert (core, b4) == (130, 171)
+    assert CELL - CELL_SETUP_SECONDS - max(core, b4) - reconciliation == 9
+
+
+@pytest.mark.parametrize("setup_seconds", (109, 110))
+def test_cell_setup_deadline_is_enforced_before_submission(host, startup_clock, setup_seconds):
+    host.deadline_ns = CELL * SECOND
+
+    def prepare(*_):
+        assert host.deadline_ns == CELL_SETUP_SECONDS * SECOND
+        startup_clock(setup_seconds)
+        return {}, None
+
+    submitted = []
+    cell = SimpleNamespace(
+        arm="C0",
+        host=host,
+        prepare=prepare,
+        submit=lambda: submitted.append(host.deadline_ns),
+        finish=lambda: "reconciled",
+    )
+    if setup_seconds == CELL_SETUP_SECONDS:
+        with pytest.raises(TimeoutError):
+            Cell.run_case(cell, None, None)
+        assert not submitted
+    else:
+        assert Cell.run_case(cell, None, None) == "reconciled"
+        assert submitted == [CELL * SECOND]
+    assert host.deadline_ns == CELL * SECOND
 
 
 def test_timeout_redacts_exec_flag_stdin_env_and_credentials(monkeypatch, tmp_path, host):

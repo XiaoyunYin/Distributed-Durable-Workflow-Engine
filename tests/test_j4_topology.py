@@ -144,6 +144,11 @@ def test_cell_overlay_fits_the_single_node_with_one_replacement(arm: str) -> Non
         "dns-decoy",
         "probe",
     }
+    assert pods["kafka"]["containers"][0]["readinessProbe"] == {
+        "tcpSocket": {"port": 9092},
+        "periodSeconds": 1,
+        "timeoutSeconds": 1,
+    }
     expected = {
         "postgres": ("1", "1Gi", "500m"),
         "kafka": ("1", "2Gi", "500m"),
