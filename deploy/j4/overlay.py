@@ -101,8 +101,6 @@ class Overlay:
             for img in (self.runtime_image, self.worker_image)
         ):
             raise ValueError("expected sealed local J4 image aliases")
-        if self.relay.name in {"J4_RECORDED_LLM_ACTIVITY", "J4_PROVIDER_RESILIENCE"}:
-            raise ValueError("invalid J4 relay binding")
 
     @property
     def b2(self) -> bool:

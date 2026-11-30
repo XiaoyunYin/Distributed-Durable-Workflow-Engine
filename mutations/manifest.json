@@ -1531,8 +1531,8 @@
       "id": "k2-operator-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesOperator {",
-      "new": "if s.routes == RoutesCombined || s.routes == RoutesOperator || s.routes == RoutesWorkerControl {",
+      "old": "if legacyCombined || s.routes == RoutesOperator {",
+      "new": "if legacyCombined || s.routes == RoutesOperator || s.routes == RoutesWorkerControl {",
       "command": [
         "go",
         "test",
@@ -1549,7 +1549,7 @@
       "id": "k2-worker-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesWorkerControl {",
+      "old": "if legacyCombined || s.routes == RoutesWorkerControl {",
       "new": "if true {",
       "command": [
         "go",
@@ -1567,7 +1567,7 @@
       "id": "k2-public-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesPublic || s.routes == RoutesOperator {",
+      "old": "if s.routes == RoutesPublic || legacyCombined || legacyOperator {",
       "new": "if true {",
       "command": [
         "go",
@@ -2033,7 +2033,7 @@
       "id": "k2-actor-workflow-create",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "\tif identity := authenticatedIdentity(r.Context()); identity != \"\" {\n\t\trequest.ActorID = identity\n\t}\n\tif request.ActorID == \"\" {",
+      "old": "\tif tenant == nil {\n\t\tif identity := authenticatedIdentity(r.Context()); identity != \"\" {\n\t\t\trequest.ActorID = identity\n\t\t}\n\t}\n\tif request.ActorID == \"\" {",
       "new": "\tif request.ActorID == \"\" {",
       "command": [
         "go",
@@ -2375,8 +2375,8 @@
       "id": "k2b-demand-submission-denied",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesPublic || s.routes == RoutesOperator {",
-      "new": "if s.routes != RoutesWorkerControl && s.routes != RoutesNone {",
+      "old": "if s.routes == RoutesPublic || legacyCombined || legacyOperator {",
+      "new": "if s.routes == RoutesPublic || legacyCombined || legacyOperator || s.routes == RoutesDemand {",
       "command": [
         "go",
         "test",
@@ -2393,8 +2393,8 @@
       "id": "k2b-demand-auth",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler)\n\t\t}",
-      "new": "if false && s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler)\n\t\t}",
+      "old": "} else if s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler, false)\n\t\t}",
+      "new": "} else if s.routes == RoutesDemand {\n\t\tif false && s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler, false)\n\t\t}",
       "command": [
         "go",
         "test",
@@ -2405,6 +2405,78 @@
         "-v"
       ],
       "expected": "demand bearer guard bypassed",
+      "requires_database": false
+    },
+    {
+      "id": "j12-legacy-combined-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "legacyCombined := s.routes == RoutesCombined && !s.publicAPIAuth",
+      "new": "legacyCombined := s.routes == RoutesCombined",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows returned 401, want 404",
+      "requires_database": false
+    },
+    {
+      "id": "j12-legacy-operator-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "legacyOperator := s.routes == RoutesOperator && !s.publicAPIAuth",
+      "new": "legacyOperator := s.routes == RoutesOperator",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows returned 401, want 404",
+      "requires_database": false
+    },
+    {
+      "id": "j12-tenant-decision-and-cancel-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "if legacyCombined || legacyOperator || (s.publicAPIAuth && s.routes == RoutesPublic) {",
+      "new": "if legacyCombined || legacyOperator {",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows/own/cancel-request returned 404, want 202",
+      "requires_database": false
+    },
+    {
+      "id": "j12-tenant-workflow-actor",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "\t\trequest.Namespace = tenant.Namespace\n\t\trequest.ActorID = tenant.Subject\n",
+      "new": "\t\trequest.Namespace = tenant.Namespace\n",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12TenantRouteBindings$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "submit did not pass the verified binding",
       "requires_database": false
     },
     {

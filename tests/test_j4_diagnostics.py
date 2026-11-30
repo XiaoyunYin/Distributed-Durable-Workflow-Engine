@@ -1,0 +1,604 @@
+"""Exercise the hosted stop paths without starting a cluster."""
+
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import time
+from contextlib import ExitStack
+from types import SimpleNamespace
+
+import pytest
+
+from deploy.j4 import campaign, diagnostics
+from deploy.j4.diagnostics import REDACTED, CommandFailure, StartupContainerExited, redact_argv
+from deploy.j4.evidence import SECOND, registered_plan, seal, verify_index
+from deploy.j4.host import Host, Topology, archive_config_id, seal_images
+from deploy.j4.overlay import Overlay
+from deploy.j4.relay_preflight import RelaySelection
+from scripts.dur053_k6_b_evidence import Evidence
+
+NS = "j4-c0-1"
+PIN = "sha256:" + "a" * 64
+WORKER_ID = "sha256:" + "b" * 64
+ARGV = ["kubectl", "-n", NS, "exec", "-i", "probe", "--", "python", "secret_abcdefghij"]
+
+
+@pytest.fixture
+def host(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    images = {
+        role: {"tag": f"j4-{role}:sealed", "id": value}
+        for role, value in (("runtime", PIN), ("worker", WORKER_ID))
+    }
+    return Host(tmp_path, raw, "j4-101-1", images, time.monotonic_ns() + 30 * SECOND)
+
+
+@pytest.mark.parametrize("phase", ("bootstrap", "overlay", "cell"))
+def test_each_controller_phase_retains_failed_command(monkeypatch, tmp_path, host, phase):
+    out = tmp_path / "evidence"
+    selection = RelaySelection()
+    expected = {
+        "bootstrap": "bootstrap.image-build",
+        "overlay": "overlay.namespace",
+        "cell": "cell.worker-identity",
+    }[phase]
+
+    def fail(args, **_):
+        return subprocess.CompletedProcess(
+            args, int(args[0] != "sudo"), "safe stdout", "safe stderr"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    if phase == "bootstrap":
+        with pytest.raises(CommandFailure), host.failure_guard(out):
+            seal_images(host, host.images, out, None)
+        argv = [
+            "docker",
+            "build",
+            "-f",
+            "deploy/k8s/Dockerfile",
+            "--target",
+            "runtime",
+            "-t",
+            "j4-runtime:sealed",
+            ".",
+        ]
+    elif phase == "overlay":
+        overlay = Overlay(
+            NS, NS, "C0", "j4-cell", "j4-runtime:sealed", "j4-worker:sealed", selection
+        )
+        cell = out / NS
+        cell.mkdir(parents=True)
+        with ExitStack() as stack:
+            topology = Topology(host, overlay, cell, stack)
+            with pytest.raises(CommandFailure), host.failure_guard(out):
+                topology.setup_infra()
+        argv = ["kubectl", "apply", "-f", "-"]
+    else:
+
+        class PrepareOnly(Topology):
+            def __init__(self, host, overlay, out, stack):
+                self.host, self.overlay, self.out = host, overlay, out
+
+            def traces(self):
+                return {}
+
+        monkeypatch.setattr(campaign, "Topology", PrepareOnly)
+        monkeypatch.setattr(campaign.Cell, "run_case", lambda self, *_: self.worker_identity())
+        monkeypatch.setattr(campaign, "runner_inventory", lambda _: {})
+        monkeypatch.setattr(campaign, "require_runner_capacity", lambda *_: None)
+
+        def reset(self, ns):
+            assert ns == NS and (out / "stage-failure.json").exists()
+
+        monkeypatch.setattr(Host, "remove_namespace", reset)
+        record = {"source_revision": "a" * 40, "cells": registered_plan("qualification")}
+        status, _ = campaign.run_cells(host, out, record, selection, time.monotonic(), {})
+        assert status == "invalid"
+        argv = ["kubectl", "-n", NS, "get", "pod", "worker", "-o", "json"]
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stage"] == expected
+    assert report["argv"] == argv
+    assert report["exit_code"] == 1 and report["timeout"] is False
+    assert report["stderr_tail"] == "safe stderr"
+    assert report["stdout_tail"] == "safe stdout"
+    assert not (out / "cluster-state.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("stage", "argv"),
+    (
+        (
+            "bootstrap.calico-rollout",
+            [
+                "kubectl",
+                "-n",
+                "kube-system",
+                "rollout",
+                "status",
+                "ds/calico-node",
+                "--timeout=240s",
+            ],
+        ),
+        (
+            "bootstrap.calico-attestation",
+            ["kubectl", "-n", "kube-system", "get", "ds/calico-node", "-o", "json"],
+        ),
+    ),
+)
+def test_bootstrap_distinguishes_the_two_historical_candidates(
+    monkeypatch,
+    tmp_path,
+    host,
+    stage,
+    argv,
+):
+    out = tmp_path / "evidence"
+    monkeypatch.setitem(sys.modules, "yaml", SimpleNamespace(safe_load_all=lambda _: []))
+    monkeypatch.setitem(
+        sys.modules,
+        "dur053_k3",
+        SimpleNamespace(
+            download=lambda *_: b"fixture",
+            configure_calico=lambda *_: None,
+            lock_addon_images=lambda *_: set(),
+        ),
+    )
+    monkeypatch.setattr(Host, "load_node_images", lambda *_: None)
+
+    def run(args, **_):
+        code = int(args == argv)
+        return subprocess.CompletedProcess(args, code, "", "failed Calico call" if code else "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(CommandFailure), host.failure_guard(out):
+        host.bootstrap(out)
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stage"] == stage
+    assert report["argv"] == argv
+    assert not (out / "infrastructure.json").exists()
+
+
+def test_timeout_redacts_exec_flag_stdin_env_and_credentials(monkeypatch, tmp_path, host):
+    out = tmp_path / "evidence"
+    flag, stdin, env, scram = (
+        "arbitrary flag contents",
+        "opaque stdin fixture",
+        "opaque env value",
+        "SCRAM-SHA-256$4096:fixture",
+    )
+    jwt = "eyJ" + "a" * 15 + "." + "b" * 15 + "." + "c" * 15
+    args = [*ARGV[:3], "--token", flag, f"--password={flag}", *ARGV[3:]]
+    body = json.dumps({"payload": stdin})
+
+    def fail(argv, **kwargs):
+        assert kwargs["input"] == body
+        assert kwargs["env"]["TEST_J4_SECRET"] == env
+        echoes = "\n".join([flag, body, stdin, env, ARGV[-1], scram, jwt, "late diagnostic"])
+        raise subprocess.TimeoutExpired(
+            argv,
+            2,
+            output=("a" * 5000 + "\n" + echoes).encode(),
+            stderr=echoes.encode(),
+        )
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    host.mark("overlay.worker-attestation", NS)
+    with pytest.raises(CommandFailure), host.failure_guard(out):
+        host.cmd(args, data=body, env={"TEST_J4_SECRET": env})
+    path = out / "stage-failure.json"
+    saved = path.read_text()
+    report = json.loads(saved)
+    assert report["argv"] == [
+        *ARGV[:3],
+        "--token",
+        REDACTED,
+        "--password=" + REDACTED,
+        *ARGV[3:7],
+        REDACTED,
+        REDACTED,
+    ]
+    assert report["stage"] == "overlay.worker-attestation"
+    assert report["exit_code"] is None and report["timeout"] is True
+    assert len(report["stdout_tail"].encode()) == 4096
+    assert report["stdout_tail"].endswith("late diagnostic")
+    assert report["stderr_tail"].endswith("late diagnostic")
+    assert all(secret not in saved for secret in (flag, stdin, env, ARGV[-1], scram, jwt))
+    assert redact_argv(["kubectl", "patch", "pod", "-p", stdin])[0][-1] == REDACTED
+    assert redact_argv(["docker", "build", f"--build-arg=TOKEN={flag}"])[0][-1] == (
+        "--build-arg=" + REDACTED
+    )
+
+
+@pytest.mark.parametrize("inherit_env", (False, True))
+def test_environment_scan_keeps_public_values_and_redacts_credentials(monkeypatch, inherit_env):
+    public_env = {
+        "GOMAXPROCS": "2",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CI": "true",
+        "ImageOS": "ubuntu24",
+        "MOUNT_ROOT": "/opt/actions/working-directory",
+        "WINDOWS_ROOT": r"D:\actions\working-directory",
+        "RELATIVE_ROOT": "../actions/working-directory",
+        "GITHUB_SHA": "public-source-revision",
+    }
+    secret_env = {
+        "GH_TOKEN": "gh-fixture",
+        "GITHUB_TOKEN": "github-fixture",
+        "api_key": "abc",
+        "POSTGRES_DSN": "postgresql://fixture:db%40pw@postgres/db",
+        "DATABASE_DSN": "host=postgres password='db two' dbname=fixture",
+        "UNCLASSIFIED": "opaque-credential-123456",
+        "KEY_FILE": "/opt/actions/private-key-file",
+    }
+    environment = public_env | secret_env
+    public = list(public_env.values())
+    secrets = [*secret_env.values(), "db@pw", "db%40pw", "db two"]
+    if inherit_env:
+        monkeypatch.setattr(diagnostics, "os", SimpleNamespace(environ=environment))
+    args = ["kubectl", "get", "pod", *public, *secrets]
+    output = "\n".join([*public, *secrets, "process exited with status 1"])
+    failure = CommandFailure(
+        args,
+        subprocess.CalledProcessError(1, args, output=output, stderr=output),
+        env=None if inherit_env else environment,
+    )
+    assert failure.details["argv"] == [*args[:3], *public, *([REDACTED] * len(secrets))]
+    for stream in ("stdout_tail", "stderr_tail"):
+        tail = failure.details[stream]
+        assert tail.splitlines()[: len(public)] == public
+        assert tail.endswith("process exited with status 1")
+        assert all(secret not in tail for secret in secrets)
+
+
+def test_streaming_kubectl_failure_retains_stderr(monkeypatch, tmp_path, host):
+    out = tmp_path / "evidence"
+    host.mark("overlay.broker-witness", NS)
+
+    def start(args, **kwargs):
+        assert args == ARGV
+        kwargs["stderr"].write(b"container is waiting\n")
+        kwargs["stderr"].flush()
+        return SimpleNamespace(stdin=None, poll=lambda: 1)
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    with pytest.raises(CommandFailure), ExitStack() as stack, host.failure_guard(out):
+        host.start(ARGV, tmp_path / "stream", stack, lambda: False, 1)
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stage"] == "overlay.broker-witness"
+    assert report["argv"] == [*ARGV[:-2], REDACTED, REDACTED]
+    assert report["stderr_tail"] == "container is waiting\n"
+    assert report["exit_code"] == 1
+
+
+@pytest.mark.parametrize(
+    ("role", "stage", "status"),
+    (
+        (
+            "stub",
+            "bootstrap.journal-stub-health",
+            {"restartCount": 0, "state": {"waiting": {"reason": "CrashLoopBackOff"}}},
+        ),
+        (
+            "runtime",
+            "overlay.runtime-health",
+            {"restartCount": 1, "state": {"terminated": {"exitCode": 1}}},
+        ),
+        (
+            "worker",
+            "overlay.worker-health",
+            {
+                "restartCount": 1,
+                "state": {"running": {}},
+                "lastState": {"terminated": {"exitCode": 1}},
+            },
+        ),
+    ),
+)
+def test_health_wait_retains_early_exit_and_pod_logs(
+    monkeypatch, tmp_path, host, role, stage, status
+):
+    out = tmp_path / "evidence"
+    journal = role == "stub"
+    namespace = "j4-journal" if journal else NS
+    overlay = Overlay(
+        namespace,
+        namespace,
+        "C0",
+        "j4-health",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    host.started = True
+    pod = {
+        "kind": "Pod",
+        "metadata": {"name": role},
+        "spec": {"containers": [{"name": role}]},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "True" if role == "worker" else "False"}],
+            "containerStatuses": [{"name": role, **status}],
+        },
+    }
+    status_reads = 0
+
+    def run(args, **kwargs):
+        nonlocal status_reads
+        stdout = ""
+        if args[0] == "sudo" or args[1] == "apply" or args[3:4] == ["wait"]:
+            pass
+        elif args[:2] == ["docker", "ps"]:
+            assert (out / "stage-failure.json").is_file()
+            stdout = "kind-first\n"
+        elif args[:2] == ["docker", "exec"]:
+            assert args[3:] == ["crictl", "images", "--digests"]
+        elif args[1:3] in (["delete", "ns"], ["get", "ns"]):
+            assert (out / "cluster-state.json").is_file()
+        elif args[3:5] == ["get", "service"]:
+            stdout = '{"spec": {"clusterIP": "10.96.0.3"}}'
+        elif args[3:5] == ["get", "pod"]:
+            assert args[2] == namespace and args[5] == role and kwargs["timeout"] <= 2
+            status_reads += 1
+            stdout = json.dumps(pod)
+        elif args[3:5] == ["get", "pods,events"]:
+            stdout = json.dumps({"items": [pod] if args[2] == namespace else []})
+        elif args[3:5] == ["logs", role]:
+            stdout = "startup failure\n" if "--previous" in args else "current log\n"
+        else:
+            pytest.fail(f"unexpected command {args}")
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(Topology, "health", lambda *_: None)
+    monkeypatch.setattr(Topology, "forward", lambda *_: 8080)
+    reason = f"J4_{role.upper()}_EXITED"
+    out.mkdir()
+    if journal:
+        with pytest.raises(StartupContainerExited, match=reason):
+            campaign.verify_stub_reopen(host, overlay, out / "journal-reopen")
+    else:
+        with pytest.raises(StartupContainerExited, match=reason), ExitStack() as stack:
+            topology = Topology(host, overlay, out, stack)
+            host.mark(stage, namespace)
+            with host.failure_guard(out):
+                topology.http_ready(role)
+    seal(out)
+    verify_index(out)
+    assert status_reads == 1
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stage"] == stage and report["reason"] == reason
+    assert report["timeout"] is False
+    logs = json.loads((out / "cluster-state.json").read_bytes())["container_logs"]
+    assert [(log["pod"], log["previous"], log["stdout_tail"]) for log in logs] == [
+        (role, False, "current log\n"),
+        (role, True, "startup failure\n"),
+    ]
+
+
+def test_health_wait_allows_initial_termination_before_restart_is_observed(monkeypatch, host):
+    topology = Topology.__new__(Topology)
+    topology.host = host
+    health = iter([None, {"status": "ok"}])
+    monkeypatch.setattr(topology, "health", lambda _: next(health))
+
+    def pod(*args, **_):
+        assert args == ("pod", "stub")
+        return {
+            "status": {
+                "containerStatuses": [
+                    {"name": "stub", "restartCount": 0, "state": {"terminated": {"exitCode": 1}}},
+                ],
+            },
+        }
+
+    monkeypatch.setattr(topology, "object", pod)
+    assert topology.http_ready("stub") == {"status": "ok"}
+
+
+@pytest.mark.parametrize("nodes", ([], ["kind-first", "kind-second"]))
+def test_state_is_captured_before_namespace_deletion(monkeypatch, tmp_path, host, nodes):
+    out = tmp_path / "evidence"
+    destination = out / "journal-reopen"
+    out.mkdir()
+    overlay = Overlay(
+        "j4-journal",
+        "j4-journal",
+        "C0",
+        "j4-reopen",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    host.started = True
+    monkeypatch.setattr(host, "env", {"GOMAXPROCS": "2", "PYTHONDONTWRITEBYTECODE": "1"})
+    secret = "opaque pod env value"
+    scram = "SCRAM-SHA-256$4096:log-secret"
+    scheduling = "0/1 nodes are available: 1 node(s) had untolerated taint"
+
+    def pod(name, ready):
+        return {
+            "kind": "Pod",
+            "metadata": {"name": name, "annotations": {"unretained": "pod configuration"}},
+            "spec": {
+                "containers": [
+                    {
+                        "name": "stub",
+                        "env": [
+                            {"name": "PASS", "value": secret},
+                            {"name": "J4_RECORDED_LLM_ACTIVITY", "value": "1"},
+                        ],
+                    }
+                ],
+                "initContainers": [{"name": "init"}],
+            },
+            "status": {
+                "phase": "Running" if ready else "Pending",
+                "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
+                "containerStatuses": [
+                    {
+                        "name": "stub",
+                        "state": {"waiting": {"reason": "ErrImageNeverPull"}},
+                    }
+                ],
+            },
+        }
+
+    commands = []
+
+    def run(args, **kwargs):
+        commands.append(args)
+        stdout, stderr, status = "", "", 0
+        if args[0] == "sudo":
+            pass
+        elif args[:2] == ["docker", "ps"]:
+            assert (out / "stage-failure.json").is_file()
+            stdout = "\n".join(nodes)
+        elif args[:2] == ["docker", "exec"]:
+            assert args[3:] == ["crictl", "images", "--digests"]
+            stdout = f"j4-worker {PIN}"
+        elif args[1:3] == ["apply", "-f"]:
+            status, stderr = 1, "apply failed with exit status 1"
+        elif args[3:5] == ["get", "pods,events"]:
+            items = (
+                []
+                if args[2] == "kube-system"
+                else [
+                    pod("waiting", False),
+                    pod("ready", True),
+                    {
+                        "kind": "Event",
+                        "metadata": {"name": "image-event"},
+                        "reason": "Failed",
+                        "message": f"{scheduling} ({secret})",
+                        "count": 3,
+                    },
+                ]
+            )
+            stdout = json.dumps({"items": items})
+        elif args[3] == "logs":
+            assert args[4] == "waiting"
+            stdout = f"startup detail\n{secret}\n{scram}\n"
+        elif args[1:3] == ["delete", "ns"]:
+            assert (out / "cluster-state.json").exists() == bool(nodes)
+        elif args[1:3] == ["get", "ns"]:
+            pass
+        else:
+            pytest.fail(f"unexpected command {args}")
+        return subprocess.CompletedProcess(args, status, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(CommandFailure):
+        campaign.verify_stub_reopen(host, overlay, destination)
+    seal(out)
+    verify_index(out)
+    report = json.loads((out / "stage-failure.json").read_bytes())
+    assert report["stderr_tail"] == "apply failed with exit status 1"
+    if nodes:
+        state = json.loads((out / "cluster-state.json").read_bytes())
+        snapshot = state["namespaces"]["j4-journal"]
+        assert snapshot["pods"][0]["status"]["containerStatuses"][0]["state"] == {
+            "waiting": {"reason": "ErrImageNeverPull"},
+        }
+        assert snapshot["events"] == [
+            {
+                "name": "image-event",
+                "reason": "Failed",
+                "message": f"{scheduling} ({REDACTED})",
+                "count": 3,
+                "involvedObject": {},
+            }
+        ]
+        assert set(state["node_images"]) == set(nodes)
+        assert {(log["container"], log["previous"]) for log in state["container_logs"]} == {
+            ("stub", False),
+            ("stub", True),
+            ("init", False),
+            ("init", True),
+        }
+        assert all(
+            log["stdout_tail"].startswith("startup detail") for log in state["container_logs"]
+        )
+    else:
+        assert not any(args[1:3] == ["-n", "j4-journal"] for args in commands)
+    credential_scan = Evidence(tmp_path)
+    credential_scan.secret(secret)
+    credential_scan.secret(scram)
+    for path in out.rglob("*.json"):
+        credential_scan.check(path.read_bytes())
+
+
+@pytest.mark.parametrize("problem", (None, "registry-digest", "candidate-id", "late-registration"))
+def test_node_pins_are_resolved_through_cri(monkeypatch, host, problem):
+    image = f"docker.io/calico/node:v3@{PIN}"
+    args_seen = []
+
+    def run(args, **kwargs):
+        args_seen.append(args)
+        stdout = ""
+        if args[:3] == ["kind", "get", "nodes"]:
+            stdout = "kind-control-plane\n"
+        elif args[3:5] == ["crictl", "inspecti"]:
+            if (
+                problem == "late-registration"
+                and args[-1] == "j4-runtime:sealed"
+                and args_seen.count(args) == 1
+            ):
+                return subprocess.CompletedProcess(args, 1, "", "image not yet registered")
+            value = {
+                image: {
+                    "repoDigests": [
+                        "docker.io/calico/node@"
+                        + (WORKER_ID if problem == "registry-digest" else PIN)
+                    ]
+                },
+                "j4-runtime:sealed": {"id": WORKER_ID if problem == "candidate-id" else PIN},
+                "j4-worker:sealed": {"id": WORKER_ID},
+            }[args[-1]]
+            stdout = json.dumps({"status": value})
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if problem in {"registry-digest", "candidate-id"}:
+        with pytest.raises(ValueError, match="J4 node image"):
+            host.load_node_images({image})
+    else:
+        host.load_node_images({image})
+    assert args_seen[1][3:] == ["crictl", "pull", image]
+    assert args_seen[2][3:] == ["crictl", "inspecti", image]
+    if problem != "registry-digest":
+        assert args_seen[3] == [
+            "kind",
+            "load",
+            "docker-image",
+            "--name",
+            host.name,
+            "j4-runtime:sealed",
+            "j4-worker:sealed",
+        ]
+        assert args_seen[4][3:] == ["crictl", "inspecti", "j4-runtime:sealed"]
+        if problem == "late-registration":
+            assert args_seen[5] == args_seen[4]
+
+
+@pytest.mark.parametrize("config_path", ("config.json", "blobs/sha256/config"))
+def test_candidate_seal_hashes_archived_config(tmp_path, config_path):
+    archive = tmp_path / "candidate.tar.gz"
+    config = b'{"architecture":"amd64","os":"linux"}'
+    manifest = json.dumps(
+        [
+            {"Config": config_path, "RepoTags": ["j4-runtime:sealed"]},
+            {"Config": "different-config.json", "RepoTags": None},
+        ]
+    ).encode()
+    with tarfile.open(archive, "w:gz") as image:
+        for name, content in (("manifest.json", manifest), (config_path, config)):
+            entry = tarfile.TarInfo(name)
+            entry.size = len(content)
+            image.addfile(entry, io.BytesIO(content))
+    assert archive_config_id(archive, "j4-runtime:sealed") == (
+        "sha256:" + hashlib.sha256(config).hexdigest()
+    )

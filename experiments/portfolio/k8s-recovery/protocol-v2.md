@@ -1909,3 +1909,34 @@ legacy Prometheus response bytes. The J9a comparison enables literal `1`
 in both candidate arms. The registered K overlays continue to use their
 existing settings. Review this disclosure before running registered K
 profiles from the changed checkout.
+
+### B.12 Phase C sink rollout startup attribution (R432, pending review)
+
+Each vanished-startup rejection retains the missing backend's last activity row
+and the timestamps of that observation and its disappearance. The collector can
+resolve an otherwise unexplained sink startup only during the witnessed sink
+rollout. Its TCP peer must match a unique sink pod by pod address or an exact
+conntrack tuple. Pod observations must establish that this pod was created or
+its sink container terminated within the rollout window. The backend must still
+be starting with the registered sink application and role wherever visible.
+Anonymous startups count conservatively against the sink application's pool cap
+when evaluating this attribution. Connection and sampling limits and the
+existing authenticated and denial-probe witnesses continue to apply. This CI
+reliability change preserves registered K values and verdict rules.
+
+### D037 disclosure - J12 public API authentication
+
+Pending independent review before use by a registered K job. J12 introduces
+`RUNTIME_PUBLIC_API_AUTH` and the J12-only requester migration 000026. K5/K6
+and J5 select the legacy routes and credentials, with the switch absent or a
+witnessed literal `0` and the J12 migration excluded. J12 JWT trust settings
+are outside the K6 control inventory. The registry lists the profile and links
+to the [J12 listener and credential matrix](../public-api-auth/protocol.md).
+
+#### J12 hosted qualification status (2026-11-29)
+
+The complete reviewed J12 qualification passed at
+`caf962f5c65317797a98a883663d2041583a05c1` on the registered single-host
+fixture, identities and routes. K5/K6 and J5 select the legacy routes and
+credentials under the disclosure above. [Run-bound results](../public-api-auth/46307787503/results.md)
+· [Actions run 46307787503, attempt 1](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46307787503/attempts/1)

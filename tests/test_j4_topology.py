@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from workers import recorded_probe
@@ -17,7 +18,7 @@ from deploy.j4.qualification import (
     require_clock_continuity,
     require_probe_evidence,
 )
-from deploy.j4.relay_preflight import RelaySelection, relay_selection
+from deploy.j4.relay_preflight import RELAY_SWITCH, RelaySelection, relay_selection
 
 PIN = "postgres@sha256:" + "e" * 64
 KAFKA = "kafka@sha256:" + "f" * 64
@@ -91,7 +92,7 @@ def overlay(arm: str = "C2") -> Overlay:
         "workflow",
         "j4-runtime:revision",
         "j4-worker:revision",
-        RelaySelection("SYNTHETIC_RELAY", "1"),
+        RelaySelection(),
     )
 
 
@@ -143,10 +144,11 @@ def test_worker_and_runtime_have_explicit_private_control_lanes() -> None:
     runtime = case.runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-worker-addr=0.0.0.0:8083" in runtime["args"]
     assert runtime["args"][-2:] == ["--j4-c2-workflow", "workflow"]
-    assert {"name": "SYNTHETIC_RELAY", "value": "1"} in runtime["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in runtime["env"]
     mutant = overlay("B5").runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-fixed-delay-control" in mutant["args"]
     assert {"name": "J4_PROVIDER_RESILIENCE", "value": "1"} in mutant["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in mutant["env"]
 
 
 def test_calico_policy_refuses_wider_running_egress() -> None:
@@ -299,3 +301,61 @@ def test_credential_inventory_rejects_unexpected_names_without_values(
     with pytest.raises(RuntimeError, match=key) as failure:
         recorded_probe.inventory("caller")
     assert "must-not-appear" not in str(failure.value)
+
+
+@pytest.mark.parametrize("role", ("stub", "worker", "caller"))
+@pytest.mark.parametrize("case", ("read-only", "rw-name", "rw-uuid", "stacked-rw", "extra"))
+def test_kind_dmi_mounts_require_read_only_mount_options(
+    role: str,
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dmi = "/sys/devices/virtual/dmi/id"
+    name, uuid = (f"{dmi}/{item}" for item in ("product_name", "product_uuid"))
+    unknown = f"{dmi}/product_serial"
+    rows = [
+        "290 289 0:84 / / rw,relatime - overlay overlay rw,lowerdir=/layers/base",
+        "291 290 0:91 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro",
+        f"292 291 0:84 /product_name {name} ro,relatime - overlay overlay rw",
+        f"293 291 0:84 /product_uuid {uuid} ro,relatime - overlay overlay rw",
+    ]
+    rejected = None
+    if case == "rw-name":
+        rows[2] = f"292 291 0:84 /product_name {name} rw,relatime - overlay overlay ro"
+        rejected = name
+    elif case == "rw-uuid":
+        rows[3] = f"293 291 0:84 /product_uuid {uuid} rw,relatime - overlay overlay ro"
+        rejected = uuid
+    elif case == "stacked-rw":
+        rows.insert(2, f"294 291 0:84 /product_name {name} rw,relatime - overlay overlay rw")
+        rejected = name
+    elif case == "extra":
+        rows.append(f"294 291 0:84 /product_serial {unknown} ro,relatime - overlay overlay rw")
+        rejected = unknown
+
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def proc_file(path: str) -> Path:
+        assert path == "/proc/self/mountinfo"
+        return mountinfo
+
+    monkeypatch.setattr(recorded_probe, "Path", proc_file)
+    monkeypatch.setattr(recorded_probe, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        recorded_probe,
+        "os",
+        SimpleNamespace(
+            environ={"PYTHONPATH": "/app/python"},
+            getuid=lambda: 65533 if role == "caller" else 65532,
+            access=lambda *_: False,
+            R_OK=4,
+        ),
+    )
+    if rejected:
+        with pytest.raises(RuntimeError, match=f"unexpected J4 {role} mount paths") as failure:
+            recorded_probe.inventory(role)
+        assert rejected in str(failure.value)
+    else:
+        assert recorded_probe.inventory(role)["mounts"] == ["/", "/sys", name, uuid]
