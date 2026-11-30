@@ -54,6 +54,21 @@ LIVE_RESERVATION = 3600
 CALICO_ROLLOUT_SECONDS = 600
 NODE_READY_SECONDS = 300
 KEDA_ROLLOUT_SECONDS = 300
+ADDON_PULL_SECONDS = 300
+DOCKER_HUB_HOSTS = (
+    'server = "https://registry-1.docker.io"\n'
+    '[host."https://mirror.gcr.io"]\n'
+    '  capabilities = ["pull"]\n'
+)
+TRANSIENT_PULL_ERROR = re.compile(
+    r"\btoomanyrequests\b|\b429\s+Too Many Requests\b"
+    r"|\b(?:HTTP(?:/\d(?:\.\d)?)?(?:\s+status)?|status(?:\s+code)?)"
+    r"(?:\s*[:=]\s*|\s+)(?:429|5\d{2})\b"
+    r"|\bunexpected status from [^\r\n]+:\s*(?:429|5\d{2})\b"
+    r"|\b5\d{2}\s+(?:Internal Server Error|Not Implemented|Bad Gateway"
+    r"|Service Unavailable|Gateway Timeout)\b",
+    re.IGNORECASE,
+)
 
 
 def save(path: Path, value: Any) -> None:
@@ -494,11 +509,29 @@ class Driver:
         for image in sorted(self.addon_images):
             # PullImage registers the digest in the CRI image store before it
             # returns. A ctr tag only queues an asynchronous containerd event.
-            pulled = self.command([*cri, "pull", image], timeout=300, allowed=True)
-            require(
-                pulled.returncode == 0,
-                f"addon-image-pull {image}: {(pulled.stderr or pulled.stdout).strip()}",
-            )
+            prefix = f"K3 guard: addon-image-pull {image}: "
+            # The attempts and backoffs share the original per-image timeout
+            # and leave the live job's diagnostic and teardown reserves intact.
+            deadline = time.monotonic() + ADDON_PULL_SECONDS
+            if self.live_start is not None:
+                deadline = min(deadline, self.live_start + self.live_reservation - 900)
+            for delay in (5, 15, None):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(prefix + "pull deadline exceeded")
+                try:
+                    pulled = self.command([*cri, "pull", image], timeout=remaining, allowed=True)
+                except TimeoutError as error:
+                    raise TimeoutError(prefix + str(error)) from error
+                if pulled.returncode == 0:
+                    break
+                if (
+                    delay is None
+                    or deadline - time.monotonic() <= delay
+                    or not TRANSIENT_PULL_ERROR.search(pulled.stderr + "\n" + pulled.stdout)
+                ):
+                    raise ValueError(prefix + (pulled.stderr or pulled.stdout).strip())
+                time.sleep(delay)
             self.command([*cri, "inspecti", image])
         save(self.output / "addon-images.json", sorted(self.addon_images))
 
@@ -544,28 +577,19 @@ class Driver:
         self.cluster_started = True
         self.command(["docker", "network", "connect", "kind", CLUSTER + "-registry"])
         node = CLUSTER + "-control-plane"
-        self.command(
-            ["docker", "exec", node, "mkdir", "-p", "/etc/containerd/certs.d/localhost:5001"]
+        local_registry = f"http://{CLUSTER}-registry:5000"
+        local_hosts = (
+            f'server = "{local_registry}"\n[host."{local_registry}"]\n'
+            '  capabilities = ["pull", "resolve"]\n'
         )
-        hosts = (
-            'server = "http://'
-            + CLUSTER
-            + '-registry:5000"\n[host."http://'
-            + CLUSTER
-            + '-registry:5000"]\n  capabilities = ["pull", "resolve"]\n'
-        )
-        self.command(
-            [
-                "docker",
-                "exec",
-                "-i",
-                node,
-                "sh",
-                "-c",
-                "cat > /etc/containerd/certs.d/localhost:5001/hosts.toml",
-            ],
-            data=hosts,
-        )
+        # The pinned kind node already loads registry hosts from certs.d.
+        for registry, hosts in (("localhost:5001", local_hosts), ("docker.io", DOCKER_HUB_HOSTS)):
+            directory = f"/etc/containerd/certs.d/{registry}"
+            self.command(["docker", "exec", node, "mkdir", "-p", directory])
+            self.command(
+                ["docker", "exec", "-i", node, "sh", "-c", f"cat > {directory}/hosts.toml"],
+                data=hosts,
+            )
         for image in self.images.values():
             self.command(
                 [
