@@ -362,7 +362,7 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
             host.mark("bootstrap.journal-stub-ready")
             t.ready("stub")
             host.mark("bootstrap.journal-stub-forward")
-            port = t.forward("stub")
+            t.forward("stub")
             host.mark("bootstrap.journal-stub-health")
             t.http_ready("stub")
             host.mark("bootstrap.journal-first-write")
@@ -377,8 +377,8 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
                 "j4-qualification-journal-probe",
             )
 
-            def post(port):
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            def post():
+                conn = http.client.HTTPConnection("127.0.0.1", t.ports["stub"], timeout=2)
                 try:
                     headers = {
                         **call.headers(),
@@ -393,7 +393,7 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
                 finally:
                     conn.close()
 
-            first, payload = post(port)
+            first, payload = post()
             before = wait_for(
                 lambda: len(read_jsonl(journal)) == 3 and journal.read_bytes(),
                 time.monotonic_ns() + 2 * SECOND,
@@ -407,12 +407,12 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
             host.mark("bootstrap.journal-replacement-ready")
             t.ready("stub")
             host.mark("bootstrap.journal-replacement-forward")
-            port = t.forward("stub")
+            t.forward("stub")
             host.mark("bootstrap.journal-replacement-health")
             t.http_ready("stub")
             host.mark("bootstrap.journal-reopen")
             replacement = t.object("pod", "stub")["metadata"]["uid"]
-            second, _ = post(port)
+            second, _ = post()
             after = wait_for(
                 lambda: len(read_jsonl(journal)) == 6 and journal.read_bytes(),
                 time.monotonic_ns() + 2 * SECOND,

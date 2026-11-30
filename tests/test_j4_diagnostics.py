@@ -363,7 +363,13 @@ def test_health_wait_retains_early_exit_and_pod_logs(
 
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(Topology, "health", lambda *_, **__: None)
-    monkeypatch.setattr(Topology, "forward", lambda *_: 8080)
+
+    def dead_forward(topology, role, **options):
+        assert not options, "a pod startup exit should stop the wait before a rebind"
+        topology.forwards[role] = SimpleNamespace(poll=lambda: 1)
+        return 8080
+
+    monkeypatch.setattr(Topology, "forward", dead_forward)
     reason = f"J4_{role.upper()}_EXITED"
     out.mkdir()
     if journal:
@@ -372,6 +378,7 @@ def test_health_wait_retains_early_exit_and_pod_logs(
     else:
         with pytest.raises(StartupContainerExited, match=reason), ExitStack() as stack:
             topology = Topology(host, overlay, out, stack)
+            topology.forward(role)
             host.mark(stage, namespace)
             with host.failure_guard(out):
                 topology.http_ready(role)
@@ -391,6 +398,7 @@ def test_health_wait_retains_early_exit_and_pod_logs(
 def test_health_wait_allows_initial_termination_before_restart_is_observed(monkeypatch, host):
     topology = Topology.__new__(Topology)
     topology.host = host
+    topology.forwards = {}
     health = iter([None, {"status": "ok"}])
     monkeypatch.setattr(topology, "health", lambda *_, **__: next(health))
 
@@ -427,6 +435,7 @@ def test_forward_health_accepts_a_300_millisecond_response(host):
             topology = Topology.__new__(Topology)
             topology.host = host
             topology.ports = {"stub": server.server_port}
+            topology.forwards = {}
             assert topology.http_ready("stub") == {"status": "ok"}
         finally:
             thread.join(3)
@@ -445,11 +454,12 @@ def test_recovery_health_keeps_the_short_poll_timeout(monkeypatch):
 
 
 def test_forward_log_reports_truncation_without_retaining_a_partial_line(tmp_path, monkeypatch):
-    monkeypatch.setattr(diagnostics, "FORWARD_LOG_BYTES", 13)
-    path = tmp_path / "forward.log"
-    path.write_bytes(b"complete\ncredential-line")
-    assert diagnostics.forward_log_prefix(path, diagnostics.Scan()) == {
-        "text": "complete",
+    monkeypatch.setattr(diagnostics, "FORWARD_LOG_BYTES", 20)
+    first, second = tmp_path / "first.log", tmp_path / "second.log"
+    first.write_bytes(b"first\n")
+    second.write_bytes(b"second\ncredential-line")
+    assert diagnostics.forward_log_prefix((first, second), diagnostics.Scan()) == {
+        "text": "first\nsecond",
         "truncated": True,
         "error_type": None,
     }
@@ -601,6 +611,7 @@ def test_health_timeout_seals_bounded_diagnostics(
     assert set(evidence) == {"role", "probe", "port_forward", "pod_logs", "self_check"}
     assert evidence["role"] == role
     assert evidence["probe"]["attempts"] == len(attempts)
+    assert evidence["probe"]["forward_restarts"] == 0
     assert evidence["probe"]["last_http_status"] == 503
     last_error = evidence["probe"]["last_exception"]
     assert last_error["error_type"] == "TimeoutError"
@@ -613,6 +624,216 @@ def test_health_timeout_seals_bounded_diagnostics(
     credential_scan = Evidence(tmp_path)
     credential_scan.secret(secret)
     credential_scan.check(raw)
+
+
+@pytest.mark.parametrize("role", ("stub", "runtime"))
+def test_health_recovers_after_one_refused_forward(monkeypatch, tmp_path, host, role):
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        NS,
+        NS,
+        "C0",
+        "j4-health",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    processes = []
+    restart_counts = []
+    endpoint = "/readyz" if role == "stub" else "/healthz"
+    original_health = Topology.health
+
+    def start(args, *, stdin, stdout, stderr, **_):
+        process = SimpleNamespace(stdin=stdin, exit_code=None)
+        process.poll = lambda: process.exit_code
+        process.terminate = lambda: setattr(process, "exit_code", 0)
+        process.wait = lambda _: process.exit_code
+        processes.append(process)
+        stdout.write(f"Forwarding from 127.0.0.1:{40000 + len(processes)}\n".encode())
+        stdout.flush()
+        return process
+
+    def run(args, **_):
+        assert args[0] == "sudo" or args[3:6] == ["get", "pod", role]
+        return subprocess.CompletedProcess(args, 0, "{}", "")
+
+    def health(topology, role, *, timeout, probe):
+        restart_counts.append(probe.forward_restarts)
+        return original_health(topology, role, timeout=timeout, probe=probe)
+
+    def request(port, path, *, timeout, on_status):
+        assert path == endpoint and 0 < timeout <= 1
+        if port == 40001:
+            processes[0].exit_code = 1
+            raise ConnectionRefusedError("first forward lost connection")
+        assert port == 40002
+        on_status(200)
+        return 200, {"status": "ok"}
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(host_module, "request", request)
+    monkeypatch.setattr(Topology, "health", health)
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, out, stack)
+        assert topology.forward(role) == 40001
+        assert topology.http_ready(role) == {"status": "ok"}
+        assert topology.ports[role] == 40002
+    assert restart_counts == [0, 1]
+    assert len(processes) == 2
+
+
+def test_journal_posts_use_the_rebound_port_for_both_pods(monkeypatch, tmp_path, host):
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        "j4-journal",
+        "j4-journal",
+        "C0",
+        "j4-health",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    starts = iter((40001, 40003))
+    pod_ids = iter(("original", "replacement"))
+    ports = []
+
+    def forward(topology, role):
+        topology.ports[role] = next(starts)
+        return topology.ports[role]
+
+    def ready(topology, role):
+        topology.ports[role] += 1
+        return {"status": "ok"}
+
+    def run(args, **_):
+        stdout = ""
+        if args[3:5] == ["get", "service"]:
+            stdout = '{"spec":{"clusterIP":"10.96.0.3"}}'
+        elif args[3:5] == ["get", "pod"]:
+            stdout = json.dumps({"metadata": {"uid": next(pod_ids)}})
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    def connect(address, port, *, timeout):
+        assert address == "127.0.0.1" and timeout == 2
+        ports.append(port)
+        first = len(ports) == 1
+        payload = {}
+
+        def post(method, path, *, body, headers):
+            assert method == "POST"
+            payload["provider_call_id"] = headers["X-J4-Call"]
+            journal = host.raw / overlay.cell / "stub/stub.jsonl"
+            with journal.open("a", encoding="utf-8") as stream:
+                branch = "success" if first else "duplicate_id"
+                stream.write((json.dumps({"branch": branch}) + "\n") * 3)
+
+        return SimpleNamespace(
+            request=post,
+            getresponse=lambda: SimpleNamespace(
+                status=200 if first else 400,
+                read=lambda: json.dumps(payload).encode(),
+            ),
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(Topology, "forward", forward)
+    monkeypatch.setattr(Topology, "http_ready", ready)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(campaign.http.client, "HTTPConnection", connect)
+    campaign.verify_stub_reopen(host, overlay, out / "journal-reopen")
+    assert ports == [40002, 40004]
+
+
+@pytest.mark.parametrize("limit", ("restart-cap", "deadline"))
+def test_health_timeout_keeps_all_forward_streams(monkeypatch, tmp_path, host, limit):
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        NS,
+        NS,
+        "C0",
+        "j4-health",
+        "j4-runtime:sealed",
+        "j4-worker:sealed",
+        RelaySelection(),
+    )
+    clock = 0
+    host.deadline_ns = 35 * SECOND
+    processes = []
+    secret = "forward-private-credential"
+    monkeypatch.setenv("J4_TEST_SECRET", secret)
+
+    def sleep(seconds):
+        nonlocal clock
+        clock += round(seconds * SECOND)
+
+    monkeypatch.setattr(
+        host_module, "time", SimpleNamespace(monotonic_ns=lambda: clock, sleep=sleep)
+    )
+
+    def start(args, *, stdin, stdout, stderr, **_):
+        process = SimpleNamespace(stdin=stdin, exit_code=None)
+        process.poll = lambda: process.exit_code
+        process.terminate = lambda: setattr(process, "exit_code", 0)
+        process.wait = lambda _: process.exit_code
+        processes.append(process)
+        number = len(processes)
+        stdout.write(f"forward stdout attempt-{number}\n".encode())
+        stderr.write(f"forward stderr attempt-{number} {secret}\n".encode())
+        if number == 2 and limit == "restart-cap":
+            # One restart exits before it can publish a local port.
+            process.exit_code = 1
+        elif number != 2:
+            stdout.write(f"Forwarding from 127.0.0.1:{40000 + number}\n".encode())
+        stdout.flush()
+        stderr.flush()
+        return process
+
+    def request(port, path, **_):
+        nonlocal clock
+        assert path == "/healthz" and port == 40000 + len(processes)
+        processes[-1].exit_code = 1
+        if limit == "deadline":
+            clock = 24 * SECOND
+        raise ConnectionRefusedError
+
+    def run(args, **_):
+        if args[0] == "sudo" or args[3:5] == ["logs", "runtime"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        assert args[3:6] == ["get", "pod", "runtime"]
+        status = {"containerStatuses": [{"name": "runtime", "restartCount": 0}]}
+        return subprocess.CompletedProcess(args, 0, json.dumps({"status": status}), "")
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(host_module, "request", request)
+    with pytest.raises(HealthWaitTimeout), ExitStack() as stack, host.failure_guard(out):
+        topology = Topology(host, overlay, out, stack)
+        topology.forward("runtime")
+        host.mark("overlay.runtime-health", NS)
+        topology.http_ready("runtime")
+
+    report = json.loads((out / "stage-failure.json").read_bytes())["health_timeout"]
+    restarts = 20 if limit == "restart-cap" else 1
+    assert 25 * SECOND <= clock <= 25.05 * SECOND
+    assert len(processes) == restarts + 1
+    assert all(process.exit_code is not None for process in processes)
+    assert report["probe"]["forward_restarts"] == restarts
+    assert report["self_check"] == {
+        "status": "unavailable",
+        "reason": "no_interpreter_in_runtime_image",
+    }
+    streams = report["port_forward"]
+    assert all(not record["truncated"] for record in streams.values())
+    assert [
+        line for line in streams["stdout"]["text"].splitlines() if line.startswith("forward ")
+    ] == [f"forward stdout attempt-{number}" for number in range(1, restarts + 2)]
+    assert streams["stderr"]["text"].splitlines() == [
+        f"forward stderr attempt-{number} {REDACTED}" for number in range(1, restarts + 2)
+    ]
 
 
 @pytest.mark.parametrize("nodes", ([], ["kind-first", "kind-second"]))

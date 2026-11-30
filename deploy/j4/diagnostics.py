@@ -30,6 +30,7 @@ HEALTH_ROLES = {
     "worker": (8081, "/healthz"),
 }
 MAX_HEALTH_ATTEMPTS = 1001  # The 25-second wait polls no faster than every 25 ms.
+MAX_FORWARD_RESTARTS = 20
 DiagnosticCommand = Callable[[list[str], float], subprocess.CompletedProcess[str]]
 SELF_CHECK = """\
 import http.client
@@ -269,6 +270,7 @@ def valid_http_status(value: object) -> bool:
 @dataclass
 class HealthProbe:
     attempts: int = 0
+    forward_restarts: int = 0
     last_status: int | None = None
     last_exception: tuple[str, str] | None = None
 
@@ -278,11 +280,17 @@ class HealthProbe:
 
 
 class HealthWaitTimeout(TimeoutError):
-    def __init__(self, role: str, namespace: str, forward_log: Path, probe: HealthProbe) -> None:
-        self.role, self.namespace, self.forward_log, self.probe = (
+    def __init__(
+        self,
+        role: str,
+        namespace: str,
+        forward_logs: tuple[Path, ...],
+        probe: HealthProbe,
+    ) -> None:
+        self.role, self.namespace, self.forward_logs, self.probe = (
             role,
             namespace,
-            forward_log,
+            forward_logs,
             probe,
         )
         super().__init__(f"J4 {role} health")
@@ -316,20 +324,28 @@ def exception_evidence(kind: str, message: str, scan: Scan) -> dict[str, str]:
     return {"error_type": scan.text(kind), "message": short_message(message, scan)}
 
 
-def forward_log_prefix(path: Path, scan: Scan) -> dict[str, Any]:
-    try:
-        with path.open("rb") as log:
-            raw = log.read(FORWARD_LOG_BYTES + 1)
-    except OSError as error:
-        return {"text": "", "truncated": False, "error_type": type(error).__name__}
-    truncated = len(raw) > FORWARD_LOG_BYTES
-    if truncated:
-        raw = raw[:FORWARD_LOG_BYTES].rpartition(b"\n")[0]
+def forward_log_prefix(paths: Iterable[Path], scan: Scan) -> dict[str, Any]:
+    raw = bytearray()
+    error_type = None
+    truncated = False
+    for path in paths:
+        remaining = FORWARD_LOG_BYTES - len(raw)
+        try:
+            with path.open("rb") as log:
+                part = log.read(remaining + 1)
+        except OSError as error:
+            error_type = type(error).__name__
+            continue
+        if len(part) > remaining:
+            raw.extend(part[:remaining].rpartition(b"\n")[0])
+            truncated = True
+            break
+        raw.extend(part)
     safe = scan.text(raw.decode("utf-8", errors="replace")).encode()
     return {
         "text": safe[:FORWARD_LOG_BYTES].decode("utf-8", errors="ignore"),
         "truncated": truncated or len(safe) > FORWARD_LOG_BYTES,
-        "error_type": None,
+        "error_type": error_type,
     }
 
 
@@ -449,6 +465,7 @@ def health_timeout_evidence(
         "role": role,
         "probe": {
             "attempts": min(max(probe.attempts, 0), MAX_HEALTH_ATTEMPTS),
+            "forward_restarts": min(max(probe.forward_restarts, 0), MAX_FORWARD_RESTARTS),
             "last_exception": exception_evidence(*probe.last_exception, scan)
             if probe.last_exception
             else None,
@@ -456,8 +473,11 @@ def health_timeout_evidence(
         },
         "pod_logs": logs,
         "port_forward": {
-            "stdout": forward_log_prefix(error.forward_log, scan),
-            "stderr": forward_log_prefix(error.forward_log.with_suffix(".stderr.log"), scan),
+            "stdout": forward_log_prefix(error.forward_logs, scan),
+            "stderr": forward_log_prefix(
+                (path.with_suffix(".stderr.log") for path in error.forward_logs),
+                scan,
+            ),
         },
         "self_check": self_check,
     }
