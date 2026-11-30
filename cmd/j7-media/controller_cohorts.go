@@ -273,7 +273,7 @@ func (d *liveDrill) captureCohorts(ctx context.Context, store *state.Store) erro
 	if err != nil {
 		return err
 	}
-	if err := d.witness(orphanSourcePhase, d.ledger.Header().Source, src.DB.Timeline, src.DB.StartedNS, src.CompletedNS, sourceSHA); err != nil {
+	if err := recordOrphanWitness(d.ledger, orphanSourcePhase, src, sourceSHA); err != nil {
 		return err
 	}
 	end, err := d.now()

@@ -17,11 +17,12 @@ import (
 )
 
 type drillFixture struct {
-	t      *testing.T
-	files  map[string][]byte
-	header restoreledger.Header
-	clock  orphanClock
-	ledger fixtureLedger
+	t               *testing.T
+	files           map[string][]byte
+	header          restoreledger.Header
+	clock           orphanClock
+	ledger          fixtureLedger
+	orphanConfigSHA string
 }
 
 func (f *drillFixture) put(name string, value any) string {
@@ -57,11 +58,12 @@ type fixtureLedgerSeal struct {
 }
 
 type fixtureLedger struct {
-	f     *drillFixture
-	data  bytes.Buffer
-	rows  uint64
-	prior string
-	last  int64
+	f           *drillFixture
+	data        bytes.Buffer
+	rows        uint64
+	prior       string
+	last        int64
+	editWitness func(*restoreledger.Witness)
 }
 
 func (l *fixtureLedger) append(at int64, row fixtureLedgerRow) {
@@ -92,6 +94,16 @@ func (l *fixtureLedger) exchange(at int64, op restoreledger.Operation, result re
 	return at + 3
 }
 
+func (l *fixtureLedger) Header() restoreledger.Header { return l.f.header }
+
+func (l *fixtureLedger) RecordWitness(w restoreledger.Witness) error {
+	if l.editWitness != nil {
+		l.editWitness(&w)
+	}
+	l.append(w.CompletedNS+1, fixtureLedgerRow{Probe: &w})
+	return nil
+}
+
 func (l *fixtureLedger) digest() string { return restoreledger.SHA256(l.data.Bytes()) }
 
 func (f *drillFixture) witness(authority, phase, sha string, timeline uint32, start, end int64) {
@@ -102,6 +114,11 @@ func (f *drillFixture) witness(authority, phase, sha string, timeline uint32, st
 }
 
 func buildDrillFixture(t *testing.T) *drillFixture {
+	t.Helper()
+	return buildDrillFixtureWithOrphanContract(t, nil)
+}
+
+func buildDrillFixtureWithOrphanContract(t *testing.T, contract *orphanContractFixture) *drillFixture {
 	t.Helper()
 	orphan := makeOrphanFixture()
 	media := fixtureForFault(t, 15)
@@ -114,6 +131,10 @@ func buildDrillFixture(t *testing.T) *drillFixture {
 	topology := f.put("topology.json", map[string]int{"kind_nodes": 1})
 	policy := f.put("policy.json", map[string]int{"rto_seconds": 600})
 	f.put("marker-plan.json", media.plan)
+	if contract != nil {
+		f.ledger.editWitness = contract.editWitness
+		contract.bindOrphanConfig(f, &orphan, media.plan.Fixture.Namespace)
+	}
 	work := drillWorkload{Schema: "j7.workload.v1", Clock: f.clock, MarkerOrigin: f.ns(4), Fixture: media.plan.Fixture,
 		SinkKey:   hex.EncodeToString(orphan.signing.Public().(ed25519.PublicKey)),
 		RelayPeer: orphan.rows[0].RelayPeer, SinkPeer: orphan.rows[0].SinkPeer}
@@ -164,6 +185,9 @@ func buildDrillFixture(t *testing.T) *drillFixture {
 	binding := sourceBinding{BootID: h.BootID, Authority: h.Source, BackupSHA256: backSHA,
 		StartedAt: "source-start", Run: faultConfig{Container: strings.Repeat("2", 64)},
 		Volume: sourceVolume{Name: "j7-source", Mountpoint: "/source"}}
+	if contract != nil {
+		contract.bindFaultConfig(f, &binding, backSHA, work.MarkerOrigin, orphan.hold.Attempt.WorkflowID)
+	}
 	bindSHA := f.put("source-binding.json", binding)
 	cut := cutReceipt{Schema: "j7.archive-cut.v1", BootID: h.BootID, Source: h.Source, BackupSHA256: backSHA,
 		StartedNS: f.ns(59) + int64(time.Millisecond), CompletedNS: f.ns(60), AckNS: ack12, LedgerSHA256: f.ledger.digest(),
@@ -216,15 +240,17 @@ func buildDrillFixture(t *testing.T) *drillFixture {
 	}
 	r.Verdict.RetainedWorkflows = append(append([]string(nil), r.Verdict.RecoveredMarkers...), "d1", "d2", "f1", "l1", "e1")
 	r.Verdict.Orphan = orphan.apply.Receipt
+	if contract != nil {
+		r.ConfigSHA = contract.bindRestoreConfig(f, lossSHA, work.SinkKey, orphan.prior.Database)
+	}
 	restoreSHA := f.put("restore.json", r)
 	orphanRebind.RestoreSHA = restoreSHA
 	orphanRecord.RebindSHA = f.put("reader-rebind.json", orphanRebind)
 	orphanRecord.RestoreSHA = restoreSHA
 	f.put("orphan.json", orphanRecord)
-	f.ledger.append(orphanRebind.CompletedNS+1, fixtureLedgerRow{Probe: &restoreledger.Witness{
-		Kind: restoreledger.AuthorityChange, Phase: orphanRebindPhase, Authority: h.Target, Former: h.Source,
-		StartedNS: orphanRebind.DB.StartedNS, CompletedNS: orphanRebind.CompletedNS, Timeline: 2, EvidenceSHA: orphanRecord.RebindSHA,
-	}})
+	if err := recordOrphanWitness(&f.ledger, orphanRebindPhase, orphanRebind, orphanRecord.RebindSHA); err != nil {
+		t.Fatal(err)
+	}
 	freshKafka.SourceSHA = f.put("kafka-source.json", oldKafka)
 	freshKafka.RestoreSHA = restoreSHA
 	freshSHA := f.put("kafka-fresh.json", freshKafka)

@@ -88,12 +88,14 @@ func (f *drillFixture) targetFences(owner j7fences.OwnerEvidence, worker j7fence
 
 func (f *drillFixture) orphanFixtures(o orphanFixture) (orphanObservation, orphanVerdict) {
 	h := &f.header
-	src := orphanObservation{Schema: "j7.e1-source-hold.v1", BootID: h.BootID, Authority: h.Source, DB: o.prior,
+	src := orphanObservation{Schema: "j7.e1-source-hold.v1", BootID: h.BootID, Authority: h.Source, ConfigSHA: f.orphanConfigSHA, DB: o.prior,
 		SinkSHA: f.put("source-sink.json", o.source), CompletedNS: o.prior.EndedNS + 2}
 	sourceSHA := f.put("source-engine.json", src)
-	f.witness(h.Source, orphanSourcePhase, sourceSHA, 1, src.DB.StartedNS, src.CompletedNS)
+	if err := recordOrphanWitness(&f.ledger, orphanSourcePhase, src, sourceSHA); err != nil {
+		f.t.Fatal(err)
+	}
 	dst := orphanObservation{Schema: "j7.e1-reader-rebind.v1", BootID: h.BootID, Authority: h.Target,
-		DB: o.rebound, CompletedNS: o.rebound.EndedNS + 2, SourceSHA: sourceSHA}
+		DB: o.rebound, ConfigSHA: f.orphanConfigSHA, CompletedNS: o.rebound.EndedNS + 2, SourceSHA: sourceSHA}
 	zero := 0
 	var stream bytes.Buffer
 	encode := json.NewEncoder(&stream)

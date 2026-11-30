@@ -395,9 +395,7 @@ func (d *liveDrill) rebind(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h := d.ledger.Header()
-	if err := d.ledger.RecordWitness(restoreledger.Witness{Kind: restoreledger.AuthorityChange, Phase: orphanRebindPhase,
-		Authority: h.Target, Former: h.Source, Timeline: r.DB.Timeline, StartedNS: r.DB.StartedNS, CompletedNS: r.CompletedNS, EvidenceSHA: sha}); err != nil {
+	if err := recordOrphanWitness(d.ledger, orphanRebindPhase, r, sha); err != nil {
 		return err
 	}
 	live, err := observeReopenedEndpoint(ctx, d.now, liveEndpointProbes(d.db.source.HostPort,
@@ -447,6 +445,14 @@ func saveFixtureBytes(path string, raw []byte) error {
 	}
 	return syncDirectory(filepath.Dir(path))
 }
+func recordOrphanWitness(ledger endpointJournal, phase string, sample orphanObservation, sha string) error {
+	w, err := orphanLedgerWitness(ledger.Header(), phase, sample, sha)
+	if err != nil {
+		return err
+	}
+	return ledger.RecordWitness(w)
+}
+
 func (d *liveDrill) witness(phase, authority string, timeline uint32, start, end int64, sha string) error {
 	return d.ledger.RecordWitness(restoreledger.Witness{Kind: restoreledger.StateProbe, Phase: phase, Authority: authority, Timeline: timeline,
 		EvidenceSHA: sha, StartedNS: start, CompletedNS: end})

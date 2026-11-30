@@ -105,6 +105,24 @@ func loadOrphanInputs(path, boot string, now restoreledger.Clock) (orphanInputs,
 	return o, nil
 }
 
+func orphanLedgerWitness(h restoreledger.Header, phase string, sample orphanObservation, sha string) (restoreledger.Witness, error) {
+	lsn, err := parseLSN(sample.DB.FlushLSN)
+	if err != nil || lsn == 0 {
+		return restoreledger.Witness{}, fmt.Errorf("%s requires a valid nonzero flush LSN", phase)
+	}
+	w := restoreledger.Witness{Phase: phase, Timeline: sample.DB.Timeline, LSN: sample.DB.FlushLSN,
+		StartedNS: sample.DB.StartedNS, CompletedNS: sample.CompletedNS, EvidenceSHA: sha}
+	switch phase {
+	case orphanSourcePhase:
+		w.Kind, w.Authority = restoreledger.StateProbe, h.Source
+	case orphanRebindPhase:
+		w.Kind, w.Authority, w.Former = restoreledger.AuthorityChange, h.Target, h.Source
+	default:
+		return restoreledger.Witness{}, errors.New("unknown E1 witness phase")
+	}
+	return w, nil
+}
+
 type reboundInputs struct {
 	restoreInputs
 	restored   restoreReceipt
