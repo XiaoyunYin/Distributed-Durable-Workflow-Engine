@@ -548,9 +548,11 @@ def run_cells(host, output, record, selection, started, allowances):
         )
         cell = None
         row["status"] = "invalid"
-        host.mark("overlay.prepare")
         try:
             with ExitStack() as stack, host.failure_guard(output):
+                host.mark("cell.cpu-preflight")
+                row["cpu_preflight"] = host.require_cell_cpu()
+                host.mark("overlay.prepare")
                 cell = Cell(
                     Topology(host, overlay, out, stack),
                     {key: row[key] for key in ("cell", "arm", "repeat")},
@@ -604,9 +606,11 @@ def run_cells(host, output, record, selection, started, allowances):
             host.mark("cell.namespace-reset")
             host.remove_namespace(overlay.namespace)
             host.mark("cell.raw-export")
-            export_raw(host.raw / overlay.cell, out)
-            shutil.rmtree(host.raw / overlay.cell)
-            if (host.raw / overlay.cell).exists():
+            raw = host.raw / overlay.cell
+            export_raw(raw, out)
+            if raw.exists():
+                shutil.rmtree(raw)
+            if raw.exists():
                 raise ValueError("J4 working journal survived reset")
             if row["status"] == "pass":
                 check_raw(out, cell.run)

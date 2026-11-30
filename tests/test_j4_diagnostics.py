@@ -100,6 +100,7 @@ def test_each_controller_phase_retains_failed_command(monkeypatch, tmp_path, hos
         monkeypatch.setattr(campaign.Cell, "run_case", lambda self, *_: self.worker_identity())
         monkeypatch.setattr(campaign, "runner_inventory", lambda _: {})
         monkeypatch.setattr(campaign, "require_runner_capacity", lambda *_: None)
+        monkeypatch.setattr(Host, "require_cell_cpu", lambda self: {})
 
         def reset(self, ns):
             assert ns == NS and (out / "stage-failure.json").exists()
@@ -137,9 +138,10 @@ def test_each_controller_phase_retains_failed_command(monkeypatch, tmp_path, hos
             "bootstrap.calico-attestation",
             ["kubectl", "-n", "kube-system", "get", "ds/calico-node", "-o", "json"],
         ),
+        (None, None),
     ),
 )
-def test_bootstrap_distinguishes_the_two_historical_candidates(
+def test_bootstrap_distinguishes_calico_failures_and_seals_node_allocatable(
     monkeypatch,
     tmp_path,
     host,
@@ -158,18 +160,180 @@ def test_bootstrap_distinguishes_the_two_historical_candidates(
         ),
     )
     monkeypatch.setattr(Host, "load_node_images", lambda *_: None)
+    monkeypatch.setattr(host_module, "require_calico_ready", lambda *_: None)
+    secret = "opaque-node-evidence-token"
+    monkeypatch.setitem(host.env, "TEST_TOKEN", secret)
 
     def run(args, **_):
         code = int(args == argv)
-        return subprocess.CompletedProcess(args, code, "", "failed Calico call" if code else "")
+        stdout = "{}"
+        if args[:3] == ["kubectl", "get", "nodes"]:
+            stdout = json.dumps(
+                {
+                    "items": [
+                        {
+                            "status": {
+                                "nodeInfo": {},
+                                "allocatable": {"cpu": "4", "memory": secret, "pods": "0" * 65},
+                            }
+                        }
+                    ]
+                }
+            )
+        return subprocess.CompletedProcess(
+            args,
+            code,
+            stdout,
+            "failed Calico call" if code else "",
+        )
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(CommandFailure), host.failure_guard(out):
+    if stage:
+        with pytest.raises(CommandFailure), host.failure_guard(out):
+            host.bootstrap(out)
+        report = json.loads((out / "stage-failure.json").read_bytes())
+        assert report["stage"] == stage
+        assert report["argv"] == argv
+        assert not (out / "infrastructure.json").exists()
+    else:
         host.bootstrap(out)
-    report = json.loads((out / "stage-failure.json").read_bytes())
-    assert report["stage"] == stage
-    assert report["argv"] == argv
-    assert not (out / "infrastructure.json").exists()
+        evidence = json.loads((out / "infrastructure.json").read_bytes())
+        assert evidence["node_allocatable"] == {"cpu": "4", "memory": REDACTED}
+
+
+@pytest.mark.parametrize("allocatable", ("3.7", "3699000u"))
+def test_cell_cpu_preflight_uses_live_requests_before_topology_creation(
+    monkeypatch,
+    tmp_path,
+    host,
+    allocatable,
+):
+    out = tmp_path / "evidence"
+    pods = [
+        {
+            "status": {"phase": "Running"},
+            "spec": {
+                "containers": [{"resources": {"limits": {"cpu": "900m"}}}],
+            },
+        },
+        {
+            "metadata": {"deletionTimestamp": "2026-11-30T11:07:18Z"},
+            "status": {"phase": "Running"},
+            "spec": {
+                "containers": [{"resources": {"requests": {"cpu": "50m"}}}],
+            },
+        },
+        {
+            "status": {"phase": "Pending"},
+            "spec": {
+                "containers": [{"resources": {"requests": {"cpu": "250m"}}}],
+                "initContainers": [
+                    {"restartPolicy": "Always", "resources": {"requests": {"cpu": "25m"}}},
+                    {"resources": {"requests": {"cpu": "500m"}}},
+                ],
+                "overhead": {"cpu": "25m"},
+            },
+        },
+        {
+            "status": {"phase": "Succeeded"},
+            "spec": {
+                "containers": [{"resources": {"requests": {"cpu": "5"}}}],
+            },
+        },
+        {
+            "status": {"phase": "Failed"},
+            "spec": {
+                "containers": [{"resources": {"requests": {"cpu": "5"}}}],
+            },
+        },
+    ]
+    commands = []
+
+    def run(args, **_):
+        commands.append(args)
+        if args == ["kubectl", "get", "nodes", "-o", "json"]:
+            items = [{"status": {"allocatable": {"cpu": allocatable}}}]
+        else:
+            assert args == ["kubectl", "get", "pods", "-A", "-o", "json"]
+            items = pods
+        return subprocess.CompletedProcess(args, 0, json.dumps({"items": items}), "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if allocatable == "3.7":
+        assert host.require_cell_cpu() == {
+            "allocatable_millicores": 3700,
+            "existing_requests_millicores": 1500,
+            "cell_requests_millicores": 1950,
+            "replacement_millicores": 250,
+            "required_millicores": 2200,
+            "available_millicores": 2200,
+        }
+    else:
+        monkeypatch.setattr(campaign, "runner_inventory", lambda _: {"cpus": 4})
+        monkeypatch.setattr(campaign, "require_runner_capacity", lambda *_: None)
+        monkeypatch.setattr(Host, "remove_namespace", lambda *_: None)
+        monkeypatch.setattr(campaign, "Topology", lambda *_: pytest.fail("overlay applied"))
+        record = {"source_revision": "a" * 40, "cells": registered_plan("qualification")}
+        status, _ = campaign.run_cells(host, out, record, RelaySelection(), time.monotonic(), {})
+        assert status == "invalid" and record["cells"][0]["cleanup"] == "pass"
+        report = json.loads((out / "stage-failure.json").read_bytes())
+        assert report["stage"] == "cell.cpu-preflight"
+        assert report["reason"] == "J4_CELL_CPU_UNSCHEDULABLE"
+        assert report["cpu_preflight"]["required_millicores"] == 2200
+        assert report["cpu_preflight"]["available_millicores"] == 2199
+        assert "required 2200m, available 2199m" in record["cells"][0]["error"]
+    assert len(commands) == 2
+
+
+def test_services_ready_timeout_retains_pending_pod_scheduling(monkeypatch, tmp_path, host):
+    out = tmp_path / "evidence"
+    secret = "scheduler-private-token"
+    message = "0/1 nodes are available: 1 Insufficient cpu."
+    pods = [
+        {
+            "metadata": {"name": name},
+            "spec": {"containers": [{"env": [{"name": "API_KEY", "value": secret}]}]},
+            "status": {
+                "phase": phase,
+                "conditions": [
+                    {"type": "Ready", "reason": "ContainersNotReady"},
+                    {
+                        "type": "PodScheduled",
+                        "reason": "Unschedulable",
+                        "message": f"{message} {secret}",
+                    },
+                ],
+            },
+        }
+        for name, phase in (("dns-decoy", "Pending"), ("probe", "Pending"), ("stub", "Running"))
+    ]
+
+    def run(args, **_):
+        assert args[:3] == ["kubectl", "-n", NS]
+        if args[3] == "wait":
+            return subprocess.CompletedProcess(
+                args,
+                1,
+                "",
+                "timed out waiting for the condition on pods/probe\n",
+            )
+        assert args[3:] == ["get", "pods", "--field-selector=status.phase=Pending", "-o", "json"]
+        return subprocess.CompletedProcess(args, 0, json.dumps({"items": pods}), "")
+
+    monkeypatch.setattr(host, "env", {"PYTHONDONTWRITEBYTECODE": "1"})
+    monkeypatch.setattr(subprocess, "run", run)
+    host.mark("overlay.services-ready", NS)
+    with pytest.raises(CommandFailure), host.failure_guard(out):
+        host.kube("wait", "--for=condition=Ready", "pod/dns-decoy", "pod/probe", ns=NS)
+
+    raw = (out / "stage-failure.json").read_bytes()
+    assert secret.encode() not in raw
+    report = json.loads(raw)
+    assert report["stage"] == "overlay.services-ready" and report["timeout"] is True
+    assert report["pending_scheduling"]["pods"] == [
+        {"name": role, "reason": "Unschedulable", "message": f"{message} {REDACTED}"}
+        for role in ("dns-decoy", "probe")
+    ]
 
 
 def test_timeout_redacts_exec_flag_stdin_env_and_credentials(monkeypatch, tmp_path, host):

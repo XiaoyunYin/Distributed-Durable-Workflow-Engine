@@ -10,7 +10,9 @@ import pytest
 from workers import recorded_probe
 
 from deploy.j4 import qualification
-from deploy.j4.overlay import Overlay, kind_config
+from deploy.j4.capacity import pod_cpu_millicores
+from deploy.j4.evidence import ARMS
+from deploy.j4.overlay import Overlay, cell_cpu_budget, kind_config
 from deploy.j4.qualification import (
     clock_proof,
     require_calico_policies,
@@ -119,6 +121,55 @@ def test_kind_overlay_keeps_calico_and_infrastructure_pins(tmp_path: Path) -> No
         and not spec["enableServiceLinks"]
         for spec in pods.values()
     )
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_cell_overlay_fits_the_single_node_with_one_replacement(arm: str) -> None:
+    case = overlay(arm)
+    manifests = [
+        *case.bootstrap(),
+        *case.service_pods(ADDRESSES[1], PIN, KAFKA),
+        case.runtime("10.96.0.5", ADDRESSES[1]),
+        *case.worker(*ADDRESSES),
+    ]
+    pods = {obj["metadata"]["name"]: obj["spec"] for obj in manifests if obj["kind"] == "Pod"}
+    assert set(pods) == {
+        "postgres",
+        "kafka",
+        "runtime",
+        "worker",
+        "stub",
+        "wrong-pod",
+        "outside",
+        "dns-decoy",
+        "probe",
+    }
+    expected = {
+        "postgres": ("1", "1Gi", "500m"),
+        "kafka": ("1", "2Gi", "500m"),
+        "runtime": ("1", "1Gi", "500m"),
+        "worker": ("500m", "512Mi", "250m"),
+        "stub": ("250m", "256Mi", "100m"),
+        **dict.fromkeys(
+            ("wrong-pod", "outside", "dns-decoy", "probe", "egress-init"), ("250m", "256Mi", "25m")
+        ),
+    }
+    for spec in pods.values():
+        for container in spec["containers"] + spec.get("initContainers", []):
+            cpu_limit, memory_limit, cpu_request = expected.pop(container["name"])
+            assert container["resources"] == {
+                "limits": {"cpu": cpu_limit, "memory": memory_limit},
+                "requests": {"cpu": cpu_request, "memory": memory_limit},
+            }
+    assert not expected
+
+    requests = {role: pod_cpu_millicores(spec) for role, spec in pods.items()}
+    steady = sum(requests.values())
+    replacement = max(requests["worker"], requests["stub"])
+    assert (steady, replacement) == cell_cpu_budget() == (1950, 250)
+    # Reserve 1.5 CPU for the control plane, CoreDNS, Calico and node addons in this model.
+    kube_system_baseline = 1500
+    assert 4000 - (steady + replacement + kube_system_baseline) == 300
 
 
 def test_worker_and_runtime_have_explicit_private_control_lanes() -> None:

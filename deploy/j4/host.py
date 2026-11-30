@@ -17,14 +17,17 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
+from deploy.j4.capacity import require_cell_cpu
 from deploy.j4.diagnostics import (
     HEALTH_ROLES,
     MAX_FORWARD_RESTARTS,
     CommandFailure,
     HealthProbe,
     HealthWaitTimeout,
+    Scan,
     StartupContainerExited,
     capture_state,
+    environment_values,
     write_failure,
 )
 from deploy.j4.evidence import digest, read_jsonl, write_json
@@ -286,19 +289,35 @@ class Host:
             json.loads(self.kube("-n", "kube-system", "get", "ds/calico-node", "-o", "json")),
             LOCK["images"],
         )
-        nodes = json.loads(self.kube("get", "nodes", "-o", "json"))["items"]
-        if len(nodes) != 1:
-            raise ValueError("J4 requires exactly one live kind node")
+        node = self.single_node()
+        allocatable = node["status"]["allocatable"]
+        scan = Scan(environment_values(self.env))
         write_json(
             output / "infrastructure.json",
             {
                 "node": LOCK["node"],
-                "node_versions": nodes[0]["status"]["nodeInfo"],
+                "node_versions": node["status"]["nodeInfo"],
+                "node_allocatable": {
+                    resource: scan.text(value)
+                    for resource in ("cpu", "memory", "ephemeral-storage", "pods")
+                    if isinstance(value := allocatable.get(resource), str) and len(value) <= 64
+                },
                 "calico": manifests,
                 "images": sorted(pinned),
                 "lock_sha256": digest(ROOT / "deploy/k8s/tools.lock.json"),
             },
         )
+
+    def single_node(self) -> dict:
+        nodes = json.loads(self.kube("get", "nodes", "-o", "json", timeout=10))["items"]
+        if len(nodes) != 1:
+            raise ValueError("J4 requires exactly one live kind node")
+        return nodes[0]
+
+    def require_cell_cpu(self) -> dict[str, int]:
+        allocatable = self.single_node()["status"]["allocatable"]["cpu"]
+        pods = json.loads(self.kube("get", "pods", "-A", "-o", "json", timeout=10))["items"]
+        return require_cell_cpu(allocatable, pods)
 
     def load_node_images(self, digests: set[str]) -> None:
         nodes = self.cmd(["kind", "get", "nodes", "--name", self.name]).splitlines()

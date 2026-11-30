@@ -17,6 +17,7 @@ from urllib.parse import quote, unquote, urlsplit
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 
+from deploy.j4.capacity import CellCpuUnschedulable
 from deploy.j4.evidence import write_json
 from scripts.dur053_k6_b_evidence import CREDENTIAL_PATTERN
 
@@ -229,17 +230,22 @@ class DeleteWaitTarget:
     pod: str | None
 
 
-def delete_wait_target(
-    args: list[str],
+def timed_out_wait(
     error: subprocess.CalledProcessError | subprocess.TimeoutExpired | OSError,
-) -> DeleteWaitTarget | None:
+) -> bool:
     if isinstance(error, subprocess.CalledProcessError):
         stderr = error.stderr or ""
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
-        if "timed out waiting for the condition" not in stderr:
-            return None
-    elif not isinstance(error, subprocess.TimeoutExpired):
+        return "timed out waiting for the condition" in stderr
+    return isinstance(error, subprocess.TimeoutExpired)
+
+
+def delete_wait_target(
+    args: list[str],
+    error: subprocess.CalledProcessError | subprocess.TimeoutExpired | OSError,
+) -> DeleteWaitTarget | None:
+    if not timed_out_wait(error):
         return None
     if args[:2] == ["kubectl", "-n"] and args[3:5] == ["delete", "pod"] and len(args) > 6:
         target = DeleteWaitTarget(args[2], args[5])
@@ -268,6 +274,13 @@ class CommandFailure(RuntimeError):
         argv_scan = Scan(env_values)
         self.scan = Scan([*private, *env_values, *stdin_values(data)])
         self.delete_wait = delete_wait_target(args, error)
+        self.ready_wait_namespace = (
+            args[2]
+            if args[:2] == ["kubectl", "-n"]
+            and args[3:5] == ["wait", "--for=condition=Ready"]
+            and timed_out_wait(error)
+            else None
+        )
         self.details = {
             "argv": [
                 arg if arg == REDACTED or arg.endswith("=" + REDACTED) else argv_scan.text(arg)
@@ -276,7 +289,11 @@ class CommandFailure(RuntimeError):
             "exit_code": error.returncode
             if isinstance(error, subprocess.CalledProcessError)
             else None,
-            "timeout": isinstance(error, subprocess.TimeoutExpired) or self.delete_wait is not None,
+            "timeout": (
+                isinstance(error, subprocess.TimeoutExpired)
+                or self.delete_wait is not None
+                or self.ready_wait_namespace is not None
+            ),
             "stderr_tail": self.scan.tail(getattr(error, "stderr", None)),
             "stdout_tail": self.scan.tail(getattr(error, "stdout", None)),
             "error_type": type(error).__name__,
@@ -396,6 +413,91 @@ def object_rows(value: object) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)]
 
 
+def scan_pod_environment(pod: dict[str, Any], scan: Scan) -> Scan:
+    spec = pod.get("spec")
+    if not isinstance(spec, dict):
+        return scan
+    env = {
+        entry["name"]: entry["value"]
+        for key in ("containers", "initContainers")
+        for container in object_rows(spec.get(key))
+        for entry in object_rows(container.get("env"))
+        if isinstance(entry.get("name"), str) and isinstance(entry.get("value"), str)
+    }
+    return Scan((*scan.values, *environment_values(env)))
+
+
+def pending_scheduling(namespace: str, run: DiagnosticCommand, scan: Scan) -> dict[str, Any]:
+    result = diagnostic_command(
+        run,
+        [
+            "kubectl",
+            "-n",
+            namespace,
+            "get",
+            "pods",
+            "--field-selector=status.phase=Pending",
+            "-o",
+            "json",
+        ],
+        5,
+    )
+    pods: list[dict[str, Any]] = []
+    evidence: dict[str, Any] = {
+        "pods": pods,
+        "truncated": False,
+        "exit_code": result["exit_code"],
+        "error_type": result["error_type"],
+        "stderr_tail": scan.tail(result["stderr"]),
+    }
+    if result["exit_code"] != 0:
+        return evidence
+    raw = result["stdout"]
+    if len(raw.encode()) > 256 * 1024:
+        evidence["truncated"] = True
+        return evidence
+    try:
+        items = json.loads(raw)["items"]
+        if not isinstance(items, list):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError):
+        evidence["error_type"] = "InvalidDiagnosticResult"
+        return evidence
+    evidence["truncated"] = len(items) > 16
+    for pod in object_rows(items[:16]):
+        metadata, status = pod.get("metadata"), pod.get("status")
+        if not isinstance(metadata, dict) or not isinstance(status, dict):
+            continue
+        name = metadata.get("name")
+        if (
+            status.get("phase") != "Pending"
+            or not isinstance(name, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)
+        ):
+            continue
+        scheduled = next(
+            (
+                item
+                for item in object_rows(status.get("conditions"))
+                if item.get("type") == "PodScheduled"
+            ),
+            {},
+        )
+        pod_scan = scan_pod_environment(pod, scan)
+        pods.append(
+            {
+                "name": name,
+                "reason": short_message(reason, pod_scan)
+                if isinstance(reason := scheduled.get("reason"), str)
+                else None,
+                "message": pod_scan.tail(message)
+                if isinstance(message := scheduled.get("message"), str)
+                else None,
+            }
+        )
+    return evidence
+
+
 def delete_timeout_evidence(
     target: DeleteWaitTarget,
     run: DiagnosticCommand,
@@ -453,18 +555,9 @@ def delete_timeout_evidence(
         if target.pod and name != target.pod:
             continue
         statuses = pod.get("status")
-        spec = pod.get("spec")
         statuses = statuses if isinstance(statuses, dict) else {}
-        spec = spec if isinstance(spec, dict) else {}
         # A pod's own credential-valued literals can appear in a state message or log.
-        env = {
-            entry["name"]: entry["value"]
-            for key in ("containers", "initContainers")
-            for container in object_rows(spec.get(key))
-            for entry in object_rows(container.get("env"))
-            if isinstance(entry.get("name"), str) and isinstance(entry.get("value"), str)
-        }
-        pod_scan = Scan((*scan.values, *environment_values(env)))
+        pod_scan = scan_pod_environment(pod, scan)
         grace = metadata.get("deletionGracePeriodSeconds")
         timestamp = metadata.get("deletionTimestamp")
         row: dict[str, Any] = {
@@ -686,10 +779,19 @@ def write_failure(
     )
     if isinstance(error, StartupContainerExited):
         details["reason"] = error.reason
+    if isinstance(error, CellCpuUnschedulable):
+        details.update(reason=error.reason, cpu_preflight=error.capacity)
     if isinstance(error, HealthWaitTimeout) and run is not None:
         details["health_timeout"] = health_timeout_evidence(error, run, scan)
     if isinstance(error, CommandFailure) and error.delete_wait is not None and run is not None:
         details["delete_timeout"] = delete_timeout_evidence(error.delete_wait, run, scan)
+    if (
+        stage == "overlay.services-ready"
+        and isinstance(error, CommandFailure)
+        and error.ready_wait_namespace is not None
+        and run is not None
+    ):
+        details["pending_scheduling"] = pending_scheduling(error.ready_wait_namespace, run, scan)
     write_json(path, {"stage": stage, **details})
     return scan
 
