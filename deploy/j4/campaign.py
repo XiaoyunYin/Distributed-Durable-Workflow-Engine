@@ -348,6 +348,20 @@ def check_stub_reopen(witness: dict) -> None:
         raise ValueError("J4 stub replacement did not reopen the nonempty journal")
 
 
+def send_journal_probe(connection: http.client.HTTPConnection, call: CallIdentity) -> None:
+    body = json.dumps(case_input("C0")).encode()
+    # Match the fixture's exact wire headers, including HTTPConnection's Host.
+    connection.putrequest("POST", STUB_PATH, skip_accept_encoding=True)
+    for name, value in {
+        **call.headers(),
+        "Content-Type": "application/json",
+        "Content-Length": str(len(body)),
+        "Connection": "close",
+    }.items():
+        connection.putheader(name, value)
+    connection.endheaders(body)
+
+
 def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
     destination.mkdir()
     try:
@@ -380,20 +394,15 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
             def post():
                 conn = http.client.HTTPConnection("127.0.0.1", t.ports["stub"], timeout=2)
                 try:
-                    headers = {
-                        **call.headers(),
-                        "Content-Type": "application/json",
-                        "Connection": "close",
-                    }
-                    conn.request(
-                        "POST", STUB_PATH, body=json.dumps(case_input("C0")), headers=headers
-                    )
+                    send_journal_probe(conn, call)
                     response = conn.getresponse()
                     return response.status, json.loads(response.read())
                 finally:
                     conn.close()
 
             first, payload = post()
+            if first != 200 or payload.get("provider_call_id") != call.call_id:
+                raise ValueError("J4 initial journal probe did not receive its fixture response")
             before = wait_for(
                 lambda: len(read_jsonl(journal)) == 3 and journal.read_bytes(),
                 time.monotonic_ns() + 2 * SECOND,
@@ -419,12 +428,7 @@ def verify_stub_reopen(host: Host, overlay: Overlay, destination: Path) -> None:
                 "J4 reopened persisted stub journal",
             )
             rows = read_jsonl(journal)
-            if (
-                first != 200
-                or payload["provider_call_id"] != call.call_id
-                or second != 400
-                or not after.startswith(before)
-            ):
+            if second != 400 or not after.startswith(before):
                 raise ValueError("J4 stub replacement did not reopen the nonempty journal")
             witness = {"old_pod": uid, "new_pod": replacement, "before": rows[:3], "after": rows}
             check_stub_reopen(witness)

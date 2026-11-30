@@ -223,6 +223,37 @@ class Scan:
         return value
 
 
+@dataclass(frozen=True)
+class DeleteWaitTarget:
+    namespace: str
+    pod: str | None
+
+
+def delete_wait_target(
+    args: list[str],
+    error: subprocess.CalledProcessError | subprocess.TimeoutExpired | OSError,
+) -> DeleteWaitTarget | None:
+    if isinstance(error, subprocess.CalledProcessError):
+        stderr = error.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        if "timed out waiting for the condition" not in stderr:
+            return None
+    elif not isinstance(error, subprocess.TimeoutExpired):
+        return None
+    if args[:2] == ["kubectl", "-n"] and args[3:5] == ["delete", "pod"] and len(args) > 6:
+        target = DeleteWaitTarget(args[2], args[5])
+        flags = args[6:]
+    elif args[:3] == ["kubectl", "delete", "ns"] and len(args) > 4:
+        target = DeleteWaitTarget(args[3], None)
+        flags = args[4:]
+    else:
+        return None
+    if ("--wait" in flags or "--wait=true" in flags) and "--wait=false" not in flags:
+        return target
+    return None
+
+
 class CommandFailure(RuntimeError):
     def __init__(
         self,
@@ -236,6 +267,7 @@ class CommandFailure(RuntimeError):
         env_values = tuple(environment_values(os.environ if env is None else env))
         argv_scan = Scan(env_values)
         self.scan = Scan([*private, *env_values, *stdin_values(data)])
+        self.delete_wait = delete_wait_target(args, error)
         self.details = {
             "argv": [
                 arg if arg == REDACTED or arg.endswith("=" + REDACTED) else argv_scan.text(arg)
@@ -244,7 +276,7 @@ class CommandFailure(RuntimeError):
             "exit_code": error.returncode
             if isinstance(error, subprocess.CalledProcessError)
             else None,
-            "timeout": isinstance(error, subprocess.TimeoutExpired),
+            "timeout": isinstance(error, subprocess.TimeoutExpired) or self.delete_wait is not None,
             "stderr_tail": self.scan.tail(getattr(error, "stderr", None)),
             "stdout_tail": self.scan.tail(getattr(error, "stdout", None)),
             "error_type": type(error).__name__,
@@ -316,6 +348,158 @@ def diagnostic_command(run: DiagnosticCommand, args: list[str], timeout: float) 
 
 def short_message(value: str | bytes | None, scan: Scan) -> str:
     return scan.tail(value).encode()[-HEALTH_MESSAGE_BYTES:].decode("utf-8", errors="ignore")
+
+
+def pod_log(
+    kube: list[str],
+    pod: str,
+    container: str,
+    previous: bool,
+    run: DiagnosticCommand,
+    scan: Scan,
+) -> dict[str, Any]:
+    result = diagnostic_command(
+        run,
+        [*kube, "logs", pod, "-c", container, "--tail=100", *(["--previous"] if previous else [])],
+        5,
+    )
+    return {
+        "exit_code": result["exit_code"],
+        "error_type": result["error_type"],
+        "stdout_tail": scan.tail(result["stdout"]),
+        "stderr_tail": scan.tail(result["stderr"]),
+    }
+
+
+def container_state(value: object, scan: Scan) -> dict[str, dict[str, str | int]]:
+    evidence: dict[str, dict[str, str | int]] = {}
+    if not isinstance(value, dict):
+        return evidence
+    for kind in ("waiting", "running", "terminated"):
+        state = value.get(kind)
+        if not isinstance(state, dict):
+            continue
+        fields: dict[str, str | int] = {}
+        for key in ("reason", "message", "startedAt", "finishedAt", "containerID"):
+            if isinstance(text := state.get(key), str):
+                fields[key] = short_message(text, scan)
+        for key in ("exitCode", "signal"):
+            if type(number := state.get(key)) is int and -(2**31) <= number < 2**31:
+                fields[key] = number
+        evidence[kind] = fields
+    return evidence
+
+
+def object_rows(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def delete_timeout_evidence(
+    target: DeleteWaitTarget,
+    run: DiagnosticCommand,
+    scan: Scan,
+) -> dict[str, Any]:
+    kube = ["kubectl", "-n", target.namespace]
+    until = time.monotonic() + 30
+
+    def bounded_run(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        available = until - time.monotonic()
+        if available <= 0:
+            raise TimeoutError
+        return run(args, min(timeout, available))
+
+    resource = ["pod", target.pod] if target.pod else ["pods"]
+    result = diagnostic_command(
+        bounded_run,
+        [*kube, "get", *resource, "-o", "json", "--ignore-not-found=true"],
+        3,
+    )
+    pods: list[dict[str, Any]] = []
+    evidence: dict[str, Any] = {
+        "namespace": target.namespace,
+        "pod": target.pod,
+        "pods": pods,
+        "truncated": False,
+        "lookup": {
+            "exit_code": result["exit_code"],
+            "error_type": result["error_type"],
+            "stderr_tail": scan.tail(result["stderr"]),
+        },
+    }
+    raw = result["stdout"]
+    if result["exit_code"] != 0 or not raw:
+        return evidence
+    if len(raw.encode()) > 256 * 1024:
+        evidence["truncated"] = True
+        return evidence
+    try:
+        document = json.loads(raw)
+        items = [document] if target.pod else document["items"]
+        if not isinstance(items, list):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError):
+        evidence["lookup"]["error_type"] = "InvalidDiagnosticResult"
+        return evidence
+
+    evidence["truncated"] = len(items) > 16
+    for pod in items[:16]:
+        if not isinstance(pod, dict) or not isinstance(metadata := pod.get("metadata"), dict):
+            continue
+        name = metadata.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name):
+            continue
+        if target.pod and name != target.pod:
+            continue
+        statuses = pod.get("status")
+        spec = pod.get("spec")
+        statuses = statuses if isinstance(statuses, dict) else {}
+        spec = spec if isinstance(spec, dict) else {}
+        # A pod's own credential-valued literals can appear in a state message or log.
+        env = {
+            entry["name"]: entry["value"]
+            for key in ("containers", "initContainers")
+            for container in object_rows(spec.get(key))
+            for entry in object_rows(container.get("env"))
+            if isinstance(entry.get("name"), str) and isinstance(entry.get("value"), str)
+        }
+        pod_scan = Scan((*scan.values, *environment_values(env)))
+        grace = metadata.get("deletionGracePeriodSeconds")
+        timestamp = metadata.get("deletionTimestamp")
+        row: dict[str, Any] = {
+            "name": name,
+            "deletionTimestamp": short_message(timestamp, pod_scan)
+            if isinstance(timestamp, str)
+            else None,
+            "deletionGracePeriodSeconds": grace
+            if type(grace) is int and 0 <= grace < 2**63
+            else None,
+            "containers": [],
+        }
+        for status_key in ("containerStatuses", "initContainerStatuses"):
+            entries = object_rows(statuses.get(status_key))
+            evidence["truncated"] |= len(entries) > 8
+            for entry in entries[:8]:
+                container = entry.get("name")
+                if not isinstance(container, str) or not re.fullmatch(
+                    r"[a-z0-9][a-z0-9-]{0,62}", container
+                ):
+                    continue
+                count = entry.get("restartCount")
+                row["containers"].append(
+                    {
+                        "name": container,
+                        "state": container_state(entry.get("state"), pod_scan),
+                        "lastState": container_state(entry.get("lastState"), pod_scan),
+                        "current": pod_log(kube, name, container, False, bounded_run, pod_scan),
+                        "previous": pod_log(kube, name, container, True, bounded_run, pod_scan)
+                        if type(count) is int and count > 0
+                        else None,
+                    }
+                )
+        pods.append(row)
+    return evidence
 
 
 def exception_evidence(kind: str, message: str, scan: Scan) -> dict[str, str]:
@@ -416,25 +600,7 @@ def health_timeout_evidence(
     for previous in (False, True):
         if previous and restart_count == 0:
             break
-        result = diagnostic_command(
-            run,
-            [
-                *kube,
-                "logs",
-                role,
-                "-c",
-                role,
-                "--tail=100",
-                *(["--previous"] if previous else []),
-            ],
-            5,
-        )
-        logs["previous" if previous else "current"] = {
-            "exit_code": result["exit_code"],
-            "error_type": result["error_type"],
-            "stdout_tail": scan.tail(result["stdout"]),
-            "stderr_tail": scan.tail(result["stderr"]),
-        }
+        logs["previous" if previous else "current"] = pod_log(kube, role, role, previous, run, scan)
     self_check: UnavailableSelfCheck | dict[str, Any]
     if role == "runtime":
         unavailable: UnavailableSelfCheck = {
@@ -522,6 +688,8 @@ def write_failure(
         details["reason"] = error.reason
     if isinstance(error, HealthWaitTimeout) and run is not None:
         details["health_timeout"] = health_timeout_evidence(error, run, scan)
+    if isinstance(error, CommandFailure) and error.delete_wait is not None and run is not None:
+        details["delete_timeout"] = delete_timeout_evidence(error.delete_wait, run, scan)
     write_json(path, {"stage": stage, **details})
     return scan
 
