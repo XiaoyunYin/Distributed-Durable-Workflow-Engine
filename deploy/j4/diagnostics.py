@@ -32,6 +32,10 @@ HEALTH_ROLES = {
 }
 MAX_HEALTH_ATTEMPTS = 1001  # The 25-second wait polls no faster than every 25 ms.
 MAX_FORWARD_RESTARTS = 20
+MAX_STARTUP_ATTEMPTS = 32
+SERVICE_LOG_LINES = 40
+SERVICE_LOG_BYTES = 8 * 1024
+StartupService = Literal["kafka", "postgres"]
 DiagnosticCommand = Callable[[list[str], float], subprocess.CompletedProcess[str]]
 SELF_CHECK = """\
 import http.client
@@ -209,10 +213,15 @@ class Scan:
             for line in value.splitlines(keepends=True)
         )
 
-    def tail(self, value: str | bytes | None) -> str:
+    def tail(
+        self, value: str | bytes | None, *, limit: int = TAIL_BYTES, lines: int | None = None
+    ) -> str:
         if isinstance(value, bytes):
             value = value.decode("utf-8", errors="replace")
-        return self.text(value or "").encode()[-TAIL_BYTES:].decode("utf-8", errors="ignore")
+        safe = self.text(value or "")
+        if lines is not None:
+            safe = "".join(safe.splitlines(keepends=True)[-lines:])
+        return safe.encode()[-limit:].decode("utf-8", errors="ignore")
 
     def json(self, value: Any) -> Any:
         if isinstance(value, str):
@@ -345,6 +354,26 @@ class HealthWaitTimeout(TimeoutError):
         super().__init__(f"J4 {role} health")
 
 
+class StartupAttempt(TypedDict):
+    duration_ms: int
+    outcome: Literal["failed", "timeout"]
+
+
+class ServiceStartupTimeout(TimeoutError):
+    def __init__(
+        self,
+        namespace: str,
+        services: tuple[StartupService, ...],
+        attempts: list[StartupAttempt],
+        command: CommandFailure | None,
+    ) -> None:
+        self.namespace = namespace
+        self.services = services
+        self.attempts = attempts
+        self.command = command
+        super().__init__(f"J4 {' and '.join(services)} startup")
+
+
 def diagnostic_command(run: DiagnosticCommand, args: list[str], timeout: float) -> dict[str, Any]:
     try:
         result = run(args, timeout)
@@ -374,16 +403,27 @@ def pod_log(
     previous: bool,
     run: DiagnosticCommand,
     scan: Scan,
+    *,
+    lines: int = 100,
+    limit: int = TAIL_BYTES,
 ) -> dict[str, Any]:
     result = diagnostic_command(
         run,
-        [*kube, "logs", pod, "-c", container, "--tail=100", *(["--previous"] if previous else [])],
+        [
+            *kube,
+            "logs",
+            pod,
+            "-c",
+            container,
+            f"--tail={lines}",
+            *(["--previous"] if previous else []),
+        ],
         5,
     )
     return {
         "exit_code": result["exit_code"],
         "error_type": result["error_type"],
-        "stdout_tail": scan.tail(result["stdout"]),
+        "stdout_tail": scan.tail(result["stdout"], limit=limit, lines=lines),
         "stderr_tail": scan.tail(result["stderr"]),
     }
 
@@ -425,6 +465,28 @@ def scan_pod_environment(pod: dict[str, Any], scan: Scan) -> Scan:
         if isinstance(entry.get("name"), str) and isinstance(entry.get("value"), str)
     }
     return Scan((*scan.values, *environment_values(env)))
+
+
+def service_startup_evidence(
+    error: ServiceStartupTimeout, run: DiagnosticCommand, scan: Scan
+) -> dict[str, Any]:
+    kube = ["kubectl", "-n", error.namespace]
+    logs = {}
+    for role in error.services:
+        pod_scan = scan
+        result = diagnostic_command(run, [*kube, "get", "pod", role, "-o", "json"], 3)
+        raw = result["stdout"]
+        if result["exit_code"] == 0 and isinstance(raw, str) and len(raw) <= 256 * 1024:
+            try:
+                pod = json.loads(raw)
+                if isinstance(pod, dict):
+                    pod_scan = scan_pod_environment(pod, scan)
+            except (ValueError, RecursionError):
+                pass
+        logs[role] = pod_log(
+            kube, role, role, False, run, pod_scan, lines=SERVICE_LOG_LINES, limit=SERVICE_LOG_BYTES
+        )
+    return {"attempts": error.attempts, "logs": logs}
 
 
 def pending_scheduling(namespace: str, run: DiagnosticCommand, scan: Scan) -> dict[str, Any]:
@@ -762,11 +824,14 @@ def write_failure(
     path = output / "stage-failure.json"
     if path.exists():
         return None
+    startup = error if isinstance(error, ServiceStartupTimeout) else None
+    if startup is not None and startup.command is not None:
+        error = startup.command
     if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
         error = CommandFailure(error.cmd, error)
     scan = error.scan if isinstance(error, CommandFailure) else Scan(environment_values(os.environ))
     details: dict[str, Any] = (
-        error.details
+        dict(error.details)
         if isinstance(error, CommandFailure)
         else {
             "argv": [],
@@ -783,6 +848,10 @@ def write_failure(
         details.update(reason=error.reason, cpu_preflight=error.capacity)
     if isinstance(error, HealthWaitTimeout) and run is not None:
         details["health_timeout"] = health_timeout_evidence(error, run, scan)
+    if startup is not None:
+        details["timeout"] = True
+        if run is not None:
+            details["service_startup"] = service_startup_evidence(startup, run, scan)
     if isinstance(error, CommandFailure) and error.delete_wait is not None and run is not None:
         details["delete_timeout"] = delete_timeout_evidence(error.delete_wait, run, scan)
     if (

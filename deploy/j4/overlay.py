@@ -443,6 +443,12 @@ def container(
             "requests": {"cpu": f"{CPU_REQUESTS[name]}m", "memory": memory},
         },
     }
+    if name == "kafka":
+        result["readinessProbe"] = {
+            "tcpSocket": {"port": 9092},
+            "periodSeconds": 1,
+            "timeoutSeconds": 1,
+        }
     if command:
         result["command"] = list(command)
     if args:
