@@ -798,7 +798,10 @@ func (e *Engine) recoverActivity(ctx context.Context, wf state.Workflow, node st
 			_, err := e.Store.TimeoutAttempt(ctx, state.TimeoutInput{Lease: ref, WorkflowID: wf.WorkflowID,
 				NodeID: node.NodeID, Iteration: node.Iteration, AttemptNumber: attempt.AttemptNumber,
 				ExpectedRevision: wf.Revision, ActorID: actorID, DispatchLease: e.AttemptLease})
-			return err == nil, err
+			if err != nil {
+				return false, err
+			}
+			return true, e.boundary("attempt_redispatched")
 		}
 		if err := e.executeAttempt(ctx, wf, node, definitionNode, graph, attempt, ref, workerID, actorID); err != nil {
 			return false, err
