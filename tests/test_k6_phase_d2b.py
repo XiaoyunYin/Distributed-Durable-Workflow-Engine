@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import dur053_k3 as k3  # noqa: E402
 import dur053_k6_d2b_smoke as smoke  # noqa: E402
 import dur053_k6_hook as hook  # noqa: E402
 from dur053_k6_d2b_join import exchanges  # noqa: E402
@@ -27,6 +29,34 @@ CHAOS_IMAGES = {
     "ghcr.io/chaos-mesh/controller:v2@sha256:" + "1" * 64,
     "ghcr.io/chaos-mesh/daemon:v2@sha256:" + "2" * 64,
 }
+
+
+@pytest.mark.parametrize(
+    ("registered_secret", "expected"),
+    [
+        ("fixture-token", "DOWNLOAD_HTTP_503 get.helm.sh"),
+        ("get.helm.sh", "CREDENTIAL_SCAN_FAILED"),
+    ],
+)
+def test_locked_download_failure_retains_a_safe_reason(
+    tmp_path, monkeypatch, registered_secret, expected
+):
+    def fail(url, *, timeout):
+        raise urllib.error.HTTPError(url, 503, "fixture-token", None, None)
+
+    monkeypatch.setattr(k3.urllib.request, "urlopen", fail)
+    monkeypatch.setattr(k3.time, "sleep", lambda _delay: None)
+    evidence = smoke.D2bEvidence(tmp_path)
+    evidence.secret(registered_secret)
+    step = "a-locked-chaos-backend"
+    url = "https://user:fixture-password@get.helm.sh/asset?token=fixture-token"
+    with pytest.raises(smoke.SmokeFailure), evidence.step(step):
+        k3.download(url, "0" * 64)
+
+    report = json.loads((tmp_path / "smoke.json").read_text(encoding="utf-8"))
+    assert report["reason"] == expected
+    assert report["outcomes"] == [{"step": step, "status": "FAIL", "reason": expected}]
+    evidence.scan()
 
 
 def chaos_fixture():
