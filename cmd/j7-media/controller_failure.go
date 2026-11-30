@@ -20,17 +20,18 @@ const controllerFailureFile = "controller-failure.json"
 var markerFailureAuthority = regexp.MustCompile(`^j7-[0-9]{1,20}-1-(q1|r[123])-source-db$`)
 
 type controllerFailure struct {
-	Schema     string            `json:"schema"`
-	Phase      string            `json:"phase"`
-	Action     string            `json:"action"`
-	Sequence   int               `json:"sequence"`
-	Authority  string            `json:"authority"`
-	Class      string            `json:"error_class"`
-	HTTPStatus int               `json:"http_status,omitempty"`
-	EngineCode string            `json:"engine_error_code,omitempty"`
-	Check      string            `json:"check,omitempty"`
-	SinkShape  *sinkFailureShape `json:"sink_shape,omitempty"`
-	Reason     string            `json:"reason,omitempty"`
+	Schema        string                   `json:"schema"`
+	Phase         string                   `json:"phase"`
+	Action        string                   `json:"action"`
+	Sequence      int                      `json:"sequence"`
+	Authority     string                   `json:"authority"`
+	Class         string                   `json:"error_class"`
+	HTTPStatus    int                      `json:"http_status,omitempty"`
+	EngineCode    string                   `json:"engine_error_code,omitempty"`
+	Check         string                   `json:"check,omitempty"`
+	SinkShape     *sinkFailureShape        `json:"sink_shape,omitempty"`
+	Reason        string                   `json:"reason,omitempty"`
+	RestoreTarget *restoreTargetDiagnostic `json:"restore_target,omitempty"`
 	*WriterFreezeDiagnostics
 }
 
@@ -39,7 +40,11 @@ func retainControllerFailure(dir string, step drillStep, cause error) error {
 	var marker *j7markers.Failure
 	var sink *sinkCheckFailure
 	var freeze *sourceWriterFreezeTimeout
+	var restore *restoreTargetFailure
 	switch {
+	case step == stepRestore && errors.As(cause, &restore):
+		f.Action, f.Class, f.Reason = "await-replay", "restore", restore.reason
+		f.RestoreTarget = &restore.target
 	case step == stepMarkers && errors.As(cause, &freeze):
 		f.Action, f.Sequence = sourceWriterFreezeAction, sourceWriterFreezeMarker
 		f.Class, f.Reason = "timeout", sourceWriterFreezeReason
@@ -74,7 +79,7 @@ func retainControllerFailure(dir string, step drillStep, cause error) error {
 
 func validateControllerFailure(f controllerFailure) error {
 	if f.Schema != "j7.controller-failure.v1" ||
-		!slices.Contains([]string{"dial", "tls", "http_status", "decode", "timeout", "context_cancelled", "ledger", "validation"}, f.Class) {
+		!slices.Contains([]string{"dial", "tls", "http_status", "decode", "timeout", "context_cancelled", "ledger", "validation", "restore"}, f.Class) {
 		return errors.New("invalid J7 controller failure receipt")
 	}
 	switch {
@@ -87,6 +92,12 @@ func validateControllerFailure(f controllerFailure) error {
 			f.Class != "timeout" || f.Reason != sourceWriterFreezeReason || f.HTTPStatus != 0 {
 			return errors.New("invalid J7 source writer freeze receipt")
 		}
+	case f.Action == "await-replay":
+		if f.Phase != string(stepRestore) || f.Sequence != 0 || f.Authority != "controller" ||
+			f.Class != "restore" || f.HTTPStatus != 0 || f.RestoreTarget == nil || !f.RestoreTarget.valid() ||
+			!slices.Contains([]string{restoreTargetExited, restoreTargetReplayFailed, restoreTargetNotReady}, f.Reason) {
+			return errors.New("invalid J7 restore target receipt")
+		}
 	case slices.Contains(drillSequence, drillStep(f.Phase)) && f.Action == "run":
 		if f.Authority != "controller" || f.Sequence != 0 || f.HTTPStatus != 0 {
 			return errors.New("invalid J7 controller step identity")
@@ -98,8 +109,11 @@ func validateControllerFailure(f controllerFailure) error {
 		if f.Action != sourceWriterFreezeAction || f.WriterFreezeDiagnostics == nil || !f.WriterFreezeDiagnostics.valid() {
 			return errors.New("invalid J7 source writer freeze diagnostics")
 		}
-	} else if f.Reason != "" || f.WriterFreezeDiagnostics != nil {
+	} else if (f.Action != "await-replay" && f.Reason != "") || f.WriterFreezeDiagnostics != nil {
 		return errors.New("invalid J7 controller failure reason or diagnostics")
+	}
+	if f.Action != "await-replay" && (f.Class == "restore" || f.RestoreTarget != nil) {
+		return errors.New("restore target diagnostics require a J7 replay failure")
 	}
 	hasStatus := f.HTTPStatus >= 100 && f.HTTPStatus <= 599
 	if (f.HTTPStatus != 0 && !hasStatus) || (f.Class == "http_status" && !hasStatus) ||
