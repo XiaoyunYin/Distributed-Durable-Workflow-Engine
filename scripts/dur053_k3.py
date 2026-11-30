@@ -78,32 +78,46 @@ def save(path: Path, value: Any) -> None:
 
 
 def download(url: str, sha256: str) -> bytes:
-    for delay in (2, 5, None):
+    attempts: list[tuple[str, int | None]] = [(url, 2), (url, 5), (url, None)]
+    kind_asset = re.fullmatch(
+        r"https://kind\.sigs\.k8s\.io/dl/([A-Za-z0-9][A-Za-z0-9._+-]*/"
+        r"[A-Za-z0-9][A-Za-z0-9._+-]*)",
+        url,
+    )
+    if kind_asset:
+        # Allow one extra request after exhausting the primary's retries.
+        release_url = f"https://github.com/kubernetes-sigs/kind/releases/download/{kind_asset[1]}"
+        attempts.append((release_url, None))
+
+    for source, delay in attempts:
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
+            with urllib.request.urlopen(source, timeout=60) as response:
                 data = response.read()
         except urllib.error.HTTPError as error:
             status = error.code
             with suppress(OSError):
                 error.close()
             reason = f"DOWNLOAD_HTTP_{status}"
-            if status not in {429, 500, 502, 503, 504}:
+            if status != 429 and status < 500:
                 break
         except (urllib.error.URLError, TimeoutError):
             reason = "DOWNLOAD_URLERROR"
         else:
             require(hashlib.sha256(data).hexdigest() == sha256, "download-checksum")
+            if source != url:
+                print("DOWNLOAD_FALLBACK github.com", file=sys.stderr)
             return data
         if delay is not None:
             time.sleep(delay)
 
     host = ""
     with suppress(ValueError):
-        host = urlsplit(url).hostname or ""
+        host = urlsplit(source).hostname or ""
     if not re.fullmatch(r"[a-z0-9.:-]+", host):
         host = "unknown-host"
     # K6 retains SmokeFailure reasons only after its existing credential scan.
-    raise SmokeFailure(f"{reason} {host}")
+    primary = " (primary kind.sigs.k8s.io)" if source != url else ""
+    raise SmokeFailure(f"{reason} {host}{primary}")
 
 
 def elapsed_live_seconds(scenario: str, cluster_started: bool, cleanup_seconds: int) -> int:

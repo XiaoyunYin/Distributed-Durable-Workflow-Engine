@@ -30,25 +30,29 @@ def fixture() -> tuple[list[dict], dict]:
 
 class K3DownloadTests(unittest.TestCase):
     url = "https://user:fixture-password@get.helm.sh:443/private/asset?token=fixture-token"
+    kind_url = driver.LOCK["tools"]["kind"]["url"]
+    kind_release = (
+        "https://github.com/kubernetes-sigs/kind/releases/download/v0.27.0/kind-linux-amd64"
+    )
     asset = b"locked asset"
     checksum = hashlib.sha256(asset).hexdigest()
 
-    def http_error(self, status: int) -> urllib.error.HTTPError:
-        return urllib.error.HTTPError(self.url, status, "fixture error", None, io.BytesIO())
+    def http_error(self, status: int, url: str | None = None) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(url or self.url, status, "fixture error", None, io.BytesIO())
 
     def test_transient_http_error_then_success(self) -> None:
-        for status in (429, 500, 502, 503, 504):
+        for status in (429, 500, 501, 502, 503, 504, 618):
             with (
                 self.subTest(status=status),
                 patch.object(
                     driver.urllib.request,
                     "urlopen",
-                    side_effect=[self.http_error(status), io.BytesIO(self.asset)],
+                    side_effect=[self.http_error(status, self.kind_url), io.BytesIO(self.asset)],
                 ) as request,
                 patch.object(driver.time, "sleep") as sleep,
             ):
-                self.assertEqual(driver.download(self.url, self.checksum), self.asset)
-                self.assertEqual(request.call_args_list, [call(self.url, timeout=60)] * 2)
+                self.assertEqual(driver.download(self.kind_url, self.checksum), self.asset)
+                self.assertEqual(request.call_args_list, [call(self.kind_url, timeout=60)] * 2)
                 sleep.assert_called_once_with(2)
 
     def test_exhausted_http_retries_report_only_status_and_host(self) -> None:
@@ -66,18 +70,82 @@ class K3DownloadTests(unittest.TestCase):
         self.assertEqual(sleep.call_args_list, [call(2), call(5)])
 
     def test_nontransient_http_error_fails_immediately(self) -> None:
-        for status in (401, 403, 404, 501):
+        for status in (401, 403, 404):
             with (
                 self.subTest(status=status),
                 patch.object(
-                    driver.urllib.request, "urlopen", side_effect=self.http_error(status)
+                    driver.urllib.request,
+                    "urlopen",
+                    side_effect=self.http_error(status, self.kind_url),
                 ) as request,
                 patch.object(driver.time, "sleep") as sleep,
-                self.assertRaisesRegex(SmokeFailure, rf"^DOWNLOAD_HTTP_{status} get\.helm\.sh$"),
+                self.assertRaisesRegex(
+                    SmokeFailure, rf"^DOWNLOAD_HTTP_{status} kind\.sigs\.k8s\.io$"
+                ),
             ):
-                driver.download(self.url, self.checksum)
-            request.assert_called_once_with(self.url, timeout=60)
+                driver.download(self.kind_url, self.checksum)
+            request.assert_called_once_with(self.kind_url, timeout=60)
             sleep.assert_not_called()
+
+    def test_kind_fallback_after_primary_retries(self) -> None:
+        with (
+            patch.object(
+                driver.urllib.request,
+                "urlopen",
+                side_effect=[*self.kind_primary_failures(), io.BytesIO(self.asset)],
+            ) as request,
+            patch.object(driver.time, "sleep") as sleep,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+        ):
+            self.assertEqual(driver.download(self.kind_url, self.checksum), self.asset)
+        self.assertEqual(request.call_args_list, self.kind_fallback_calls())
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+        self.assertEqual(stderr.getvalue(), "DOWNLOAD_FALLBACK github.com\n")
+
+    def test_kind_fallback_checksum_mismatch_fails_immediately(self) -> None:
+        with (
+            patch.object(
+                driver.urllib.request,
+                "urlopen",
+                side_effect=[*self.kind_primary_failures(), io.BytesIO(b"corrupt")],
+            ) as request,
+            patch.object(driver.time, "sleep") as sleep,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+            self.assertRaisesRegex(ValueError, "^K3 guard: download-checksum$"),
+        ):
+            driver.download(self.kind_url, self.checksum)
+        self.assertEqual(request.call_args_list, self.kind_fallback_calls())
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_kind_fallback_failure_reports_last_reason_and_both_hosts(self) -> None:
+        for error, reason in (
+            (self.http_error(503), "DOWNLOAD_HTTP_503"),
+            (urllib.error.URLError(self.url), "DOWNLOAD_URLERROR"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                patch.object(
+                    driver.urllib.request,
+                    "urlopen",
+                    side_effect=[*self.kind_primary_failures(), error],
+                ) as request,
+                patch.object(driver.time, "sleep") as sleep,
+                self.assertRaises(SmokeFailure) as failure,
+            ):
+                driver.download(self.kind_url, self.checksum)
+            self.assertEqual(
+                str(failure.exception), f"{reason} github.com (primary kind.sigs.k8s.io)"
+            )
+            self.assertIsNone(failure.exception.__context__)
+            self.assertEqual(request.call_args_list, self.kind_fallback_calls())
+            self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+
+    def kind_primary_failures(self) -> list[urllib.error.HTTPError]:
+        return [self.http_error(618, self.kind_url) for _ in range(3)]
+
+    def kind_fallback_calls(self) -> list:
+        return [call(self.kind_url, timeout=60)] * 3 + [call(self.kind_release, timeout=60)]
 
     def test_url_error_and_timeout_share_bounded_retries(self) -> None:
         with (
