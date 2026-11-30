@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -223,6 +225,53 @@ func observeSourceKafka(ctx context.Context, d localDocker, c kafkaConfig, sha s
 	return r, err
 }
 
+func checkKafkaDockerOutput(out []byte, runErr error, want, message string) error {
+	if runErr == nil {
+		if strings.TrimSpace(string(out)) == want {
+			return nil
+		}
+		return fmt.Errorf("%s: %s", message, kafkaDockerDiagnostic("stdout", out, false))
+	}
+
+	var tool *observedToolFailure
+	var exit *exec.ExitError
+	var stderr []byte
+	stream, truncated := "stderr", false
+	if errors.As(runErr, &tool) {
+		stderr = tool.stderr.data
+		if tool.stderr.truncated {
+			stream, truncated = "stderr tail", true
+		}
+	} else if errors.As(runErr, &exit) {
+		stderr = exit.Stderr
+	}
+	err := fmt.Errorf("%s: %s", message, kafkaDockerDiagnostic(stream, stderr, truncated))
+	var status interface{ ExitCode() int }
+	if errors.As(runErr, &status) {
+		err = fmt.Errorf("%w (%w)", err, stageExit(status.ExitCode()))
+	}
+	if tool != nil {
+		// Keep the tool and exit status for the stage receipt without either
+		// raw output stream or the unscanned command error.
+		return &observedToolFailure{argv: tool.argv, stderr: stageTail{data: []byte(err.Error())}, err: err}
+	}
+	return err
+}
+
+func kafkaDockerDiagnostic(stream string, raw []byte, truncated bool) string {
+	if len(raw) == 0 {
+		return stream + " had 0 lines"
+	}
+	raw = bytes.TrimSuffix(raw, []byte("\n"))
+	line, _, _ := bytes.Cut(raw, []byte("\n"))
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	first := "[unsafe line withheld]"
+	if !truncated && len(line) <= 256 && diagnosticLineSafe(string(line)) {
+		first = string(line)
+	}
+	return fmt.Sprintf("%s had %d lines, first: %s", stream, bytes.Count(raw, []byte("\n"))+1, first)
+}
+
 func (d localDocker) retireKafka(ctx context.Context, c kafkaConfig, old sourceKafkaReceipt,
 	h restoreledger.Header, now restoreledger.Clock, r *freshKafkaReceipt) error {
 	bound, status, err := d.bindKafka(ctx, c.SourceID, old.Binding.Image, c.Source, brokerLabels(h, sourceKafkaRole))
@@ -238,24 +287,24 @@ func (d localDocker) retireKafka(ctx context.Context, c kafkaConfig, old sourceK
 		return errors.New("fresh Kafka volume must be absent before retirement")
 	}
 	if runningSource(status) {
-		out, err := d.command(ctx, "container", "stop", "--time=10", c.SourceID)
-		if err != nil || strings.TrimSpace(string(out)) != c.SourceID {
-			return errors.New("could not stop sealed source Kafka")
+		out, err := d.command(ctx, "container", "stop", "--timeout=10", c.SourceID)
+		if err := checkKafkaDockerOutput(out, err, c.SourceID, "could not stop sealed source Kafka"); err != nil {
+			return err
 		}
 	} else if status.Status != "exited" || status.Pid != 0 {
 		return errors.New("unexpected sealed source Kafka status")
 	}
 	out, err := d.command(ctx, "container", "rm", c.SourceID)
-	if err != nil || strings.TrimSpace(string(out)) != c.SourceID {
-		return errors.New("could not retire sealed source Kafka container")
+	if err := checkKafkaDockerOutput(out, err, c.SourceID, "could not retire sealed source Kafka container"); err != nil {
+		return err
 	}
 	refs, err := d.refs(ctx, c.Source.Volume)
 	if err != nil || len(refs) != 0 {
 		return errors.New("source Kafka volume still has container references")
 	}
 	out, err = d.command(ctx, "volume", "rm", c.Source.Volume)
-	if err != nil || strings.TrimSpace(string(out)) != c.Source.Volume {
-		return errors.New("could not remove the sealed source Kafka data volume")
+	if err := checkKafkaDockerOutput(out, err, c.Source.Volume, "could not remove the sealed source Kafka data volume"); err != nil {
+		return err
 	}
 	names, err = d.volumes(ctx)
 	if err != nil || slices.Contains(names, c.Source.Volume) || slices.Contains(names, c.Target.Volume) {

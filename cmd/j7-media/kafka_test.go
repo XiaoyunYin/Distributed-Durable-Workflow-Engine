@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -244,6 +246,145 @@ func TestKafkaOffsetEvidenceRequiresEveryBrokerResponse(t *testing.T) {
 		t.Run(bad, func(t *testing.T) {
 			if _, err := readKafkaOffsets(t.Context(), offsetTestBroker{t, bad}, kafka.FirstOffset); err == nil {
 				t.Fatal("unproved offset was treated as zero")
+			}
+		})
+	}
+}
+
+func TestRetireKafkaExactDockerOutput(t *testing.T) {
+	const deprecation = "Flag --time has been deprecated, use --timeout instead"
+	const unsafe = "password=sample"
+	const extra = "second line must not be printed"
+	const safeStderr = "daemon refused operation"
+	id := strings.Repeat("a", 64)
+	cfg := kafkaConfig{
+		SourceID: id,
+		Source:   kafkaPlacement{Volume: "j7-old-kafka", Alias: "j7-source-kafka", Port: 29092},
+		Target:   kafkaPlacement{Volume: "j7-new-kafka"},
+	}
+	header := restoreledger.Header{Campaign: "test", Drill: "q1", RunID: 1, RunAttempt: 1}
+	labels := brokerLabels(header, sourceKafkaRole)
+	volume := sourceVolume{Name: cfg.Source.Volume, Driver: "local", Scope: "local", Mountpoint: "/kafka", CreatedAt: "created", Labels: labels}
+	var container kafkaContainer
+	container.ID, container.Image = id, "sha256:"+id
+	container.State = containerState{Status: "running", Running: true, Pid: 1, StartedAt: "started"}
+	container.Config.Labels = labels
+	container.Config.Env = []string{"KAFKA_LOG_DIRS=" + kafkaData, "KAFKA_METADATA_LOG_DIR=" + kafkaData,
+		"KAFKA_HEAP_OPTS=-Xms512m -Xmx512m", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false",
+		"KAFKA_ADVERTISED_LISTENERS=INTERNAL://" + cfg.Source.runtimeEndpoint() + ",HOST://" + cfg.Source.hostEndpoint()}
+	container.HostConfig.NetworkMode = "kind"
+	container.HostConfig.Memory, container.HostConfig.NanoCpus = 1536<<20, 1_000_000_000
+	container.HostConfig.RestartPolicy.Name = "no"
+	container.HostConfig.PortBindings = map[string][]struct{ HostIP, HostPort string }{
+		fmt.Sprintf("%d/tcp", kafkaHostPort): {{HostIP: "127.0.0.1", HostPort: "29092"}},
+	}
+	container.NetworkSettings.Networks = map[string]struct{ Aliases []string }{"kind": {Aliases: []string{cfg.Source.Alias}}}
+	container.Mounts = []dockerMount{{Name: volume.Name, Source: volume.Mountpoint, Destination: kafkaData, Driver: "local", Type: "volume", RW: true}}
+	containerJSON, err := json.Marshal([]kafkaContainer{container})
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeJSON, err := json.Marshal([]sourceVolume{volume})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := sourceKafkaReceipt{Binding: kafkaBinding{ID: id, Image: container.Image, StartedAt: container.State.StartedAt, Volume: volume}}
+
+	const stop, rm, volumeRM = "container stop", "container rm", "volume rm"
+	prefix := map[string]string{
+		stop:     "could not stop sealed source Kafka",
+		rm:       "could not retire sealed source Kafka container",
+		volumeRM: "could not remove the sealed source Kafka data volume",
+	}
+	for _, tc := range []struct {
+		name, failAt, stdout, stderr, diagnostic string
+		truncated                                bool
+	}{
+		{name: "exactIDsPass"},
+		{name: "deprecation", failAt: stop, stdout: deprecation + "\r\n" + id + "\r\n", diagnostic: "stdout had 2 lines, first: " + deprecation},
+		{name: "unsafeFirst", failAt: stop, stdout: unsafe + "\n" + id + "\n", diagnostic: "stdout had 2 lines, first: [unsafe line withheld]"},
+		{name: "longFirst", failAt: stop, stdout: strings.Repeat("plain message ", 25) + "\n" + id, diagnostic: "stdout had 2 lines, first: [unsafe line withheld]"},
+		{name: "containerRemoveMismatch", failAt: rm, stdout: "unexpected output\n" + extra, diagnostic: "stdout had 2 lines, first: unexpected output"},
+		{name: "volumeRemoveMismatch", failAt: volumeRM, stdout: "unexpected output\n" + extra, diagnostic: "stdout had 2 lines, first: unexpected output"},
+		{name: "stopExit", failAt: stop, stdout: id, stderr: safeStderr + "\n" + extra, diagnostic: "stderr had 2 lines, first: " + safeStderr},
+		{name: "containerRemoveExit", failAt: rm, stdout: id, stderr: unsafe + "\n" + extra, diagnostic: "stderr had 2 lines, first: [unsafe line withheld]"},
+		{name: "volumeRemoveExitTail", failAt: volumeRM, stdout: volume.Name, stderr: safeStderr + "\n" + extra, diagnostic: "stderr tail had 2 lines, first: [unsafe line withheld]", truncated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			removed := false
+			var actions []string
+			d := localDocker{run: func(_ context.Context, program string, args ...string) ([]byte, error) {
+				if program != "docker" || len(args) < 3 || args[0] != "--host=unix:///var/run/docker.sock" {
+					t.Fatalf("unexpected runner command %q %q", program, args)
+				}
+				action := strings.Join(args[1:3], " ")
+				switch action {
+				case "container inspect":
+					return containerJSON, nil
+				case "volume inspect":
+					return volumeJSON, nil
+				case "container ls":
+					if slices.Contains(args, "id="+id) {
+						// Stop just before the network probe so the test is offline.
+						return []byte(id), nil
+					}
+					if !removed {
+						return []byte(id), nil
+					}
+					return nil, nil
+				case "volume ls":
+					return nil, nil
+				case stop, rm, volumeRM:
+					actions = append(actions, action)
+					want := id
+					switch action {
+					case stop:
+						if !slices.Equal(args[3:], []string{"--timeout=10", id}) {
+							t.Fatalf("stop argv = %q", args)
+						}
+					case rm:
+						removed = true
+					case volumeRM:
+						want = volume.Name
+					}
+					if action == tc.failAt {
+						if tc.stderr != "" {
+							return []byte(tc.stdout), &observedToolFailure{
+								argv: append([]string{program}, args...), err: stageExit(7),
+								stdout: stageTail{data: []byte(tc.stdout)},
+								stderr: stageTail{data: []byte(tc.stderr), truncated: tc.truncated},
+							}
+						}
+						return []byte(tc.stdout), nil
+					}
+					return []byte(want + "\n"), nil
+				default:
+					t.Fatalf("unexpected runner command %q %q", program, args)
+					return nil, nil
+				}
+			}}
+			receipt := freshKafkaReceipt{}
+			err := d.retireKafka(t.Context(), cfg, old, header, func() (int64, error) { return 123, nil }, &receipt)
+			if tc.failAt == "" {
+				if err == nil || err.Error() != "retired Kafka container still exists" || receipt.OldVolumeAbsentNS != 123 ||
+					!slices.Equal(actions, []string{stop, rm, volumeRM}) {
+					t.Fatalf("exact stdout did not pass retirement checks: %v, actions %q", err, actions)
+				}
+				return
+			}
+
+			wantError := prefix[tc.failAt] + ": " + tc.diagnostic
+			if tc.stderr != "" {
+				wantError += " (stage exited with status 7)"
+				var tool *observedToolFailure
+				var status interface{ ExitCode() int }
+				if !errors.As(err, &tool) || len(tool.stdout.data) != 0 || string(tool.stderr.data) != wantError ||
+					!errors.As(err, &status) || status.ExitCode() != 7 {
+					t.Fatalf("tool failure did not preserve only the safe diagnostic and exit status: %v", err)
+				}
+			}
+			if err == nil || err.Error() != wantError || len(actions) == 0 || actions[len(actions)-1] != tc.failAt {
+				t.Fatalf("retirement error = %v, want %q, actions %q", err, wantError, actions)
 			}
 		})
 	}
