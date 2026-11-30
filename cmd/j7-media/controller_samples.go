@@ -71,7 +71,10 @@ func (s *controllerSampler) start(ctx context.Context, stopDrill context.CancelC
 					s.lock.Lock()
 					s.firstErr = err
 					s.lock.Unlock()
-					stopDrill(fmt.Errorf("J7_CAPACITY: %w", err))
+					if !errors.Is(err, errMissingCgroup) {
+						err = fmt.Errorf("J7_CAPACITY: %w", err)
+					}
+					stopDrill(err)
 					return
 				}
 			}

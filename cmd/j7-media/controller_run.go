@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -311,14 +312,24 @@ func (d *liveDrill) lose(ctx context.Context) error {
 	if err := d.sampler.take(ctx, "outage"); err != nil {
 		return err
 	}
-	d.sourceAPIRetiring.Store(true)
-	if _, err := d.h.kubectl(ctx, "-n", d.apps.ns, "delete", "pod/source-api", "--grace-period=1", "--wait=true", "--timeout=6s"); err != nil {
-		return errors.New("source request listener was not retired before restoring the target")
+	if err := d.retireSourceAPI(ctx); err != nil {
+		return err
 	}
 	return writeControllerJSON(d.media.config("restore"), restoreConfig{
 		FaultConfig: d.media.config("fault"), LossSHA: sha, Cohorts: d.p.cfg("cohorts.json"), SourceProof: d.p.raw("source-proof.json"),
 		SinkDSNFile: d.db.sinkExportPath, SinkKey: d.work.work.SinkKey, Database: engineDatabase, Evidence: d.p.restore})
 }
+func (d *liveDrill) retireSourceAPI(ctx context.Context) error {
+	d.sourceAPIRetiring.Store(true)
+	if _, err := d.h.kubectl(ctx, "-n", d.apps.ns, "delete", "pod/source-api", "--grace-period=1", "--wait=true", "--timeout=6s"); err != nil {
+		if cause := ctx.Err(); cause != nil {
+			err = cause
+		}
+		return fmt.Errorf("source request listener was not retired before restoring the target: %w", err)
+	}
+	return nil
+}
+
 func (d *liveDrill) restore(ctx context.Context) error {
 	d.targetBackupStaging.Store(true)
 	if _, err := d.mediaCall(ctx, "restore"); err != nil {

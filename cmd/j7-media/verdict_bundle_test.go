@@ -357,6 +357,11 @@ func TestJ7CompleteDrillAndProjectedReplay(t *testing.T) {
 	if err != nil || len(projected.Missing) != 0 {
 		t.Fatalf("evidence projection: missing %v: %v", projected.Missing, err)
 	}
+	resourceEvidence, err := evidenceFile(publicDir, "resource-samples.json")
+	if err != nil || !bytes.Equal(resourceEvidence, f.files["resource-samples.json"]) ||
+		!bytes.Contains(resourceEvidence, []byte(`"ended_during_sample":["source-engine-db"]`)) {
+		t.Fatalf("projection discarded ended-during-sample evidence: %v", err)
+	}
 	pubSHA := f.index(publicDir, projected)
 	if err := run(publicDir, pubSHA, true, &replay); err != nil || !bytes.Equal(live.Bytes(), replay.Bytes()) {
 		t.Fatalf("projected replay: %v\nlive=%s\nreplay=%s", err, &live, &replay)
