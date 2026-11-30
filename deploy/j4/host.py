@@ -19,6 +19,7 @@ from tempfile import TemporaryFile
 
 from deploy.j4.diagnostics import (
     HEALTH_ROLES,
+    MAX_FORWARD_RESTARTS,
     CommandFailure,
     HealthProbe,
     HealthWaitTimeout,
@@ -389,6 +390,7 @@ class Host:
         stdin=None,
         *,
         stderr_path: Path | None = None,
+        deadline_ns: int | None = None,
     ):
         stream = stack.enter_context(output.open("wb"))
         with stderr_path.open("w+b") if stderr_path else TemporaryFile(dir=self.scratch) as stderr:
@@ -410,7 +412,11 @@ class Host:
 
                 result = wait_for(
                     check_ready,
-                    min(self.deadline_ns, time.monotonic_ns() + int(timeout * 1e9)),
+                    min(
+                        self.deadline_ns,
+                        self.deadline_ns if deadline_ns is None else deadline_ns,
+                        time.monotonic_ns() + int(timeout * 1e9),
+                    ),
                     "J4 subprocess readiness",
                 )
             except (OSError, subprocess.CalledProcessError) as error:
@@ -527,6 +533,7 @@ class Topology:
         self.ports = {}
         self.manifests = []
         self.forwards = {}
+        self.forward_logs: dict[str, list[Path]] = {}
         for role in ROLES:
             path = self.raw / role
             path.mkdir()
@@ -564,35 +571,38 @@ class Topology:
     def exec(self, role, *args, **options):
         return self.kube("exec", "-i", role, "--", *args, **options)
 
-    def forward_log(self, role: str) -> Path:
-        return self.host.scratch / f"{self.overlay.cell}-forward-{role}.log"
-
-    def forward(self, role):
+    def forward(self, role, *, deadline_ns: int | None = None):
         if role in self.forwards:
             stop_process(self.forwards.pop(role))
-        path = self.forward_log(role)
+        logs = self.forward_logs.setdefault(role, [])
+        path = self.host.scratch / f"{self.overlay.cell}-forward-{role}-{len(logs)}.log"
+        logs.append(path)
         pod = "runtime" if role == "private" else role
 
         def selected_port():
             return re.search(r"Forwarding from 127\.0\.0\.1:(\d+)", path.read_text())
 
-        proc, match = self.host.start(
-            [
-                "kubectl",
-                "-n",
-                self.overlay.namespace,
-                "port-forward",
-                "--address=127.0.0.1",
-                f"pod/{pod}",
-                f":{MODES[role]}",
-            ],
-            path,
-            self.stack,
-            selected_port,
-            8,
-            stderr_path=path.with_suffix(".stderr.log"),
-        )
-        (self.out / f"forward-{role}.log").write_text(match[0] + "\n", encoding="utf-8")
+        with ExitStack() as attempt:
+            proc, match = self.host.start(
+                [
+                    "kubectl",
+                    "-n",
+                    self.overlay.namespace,
+                    "port-forward",
+                    "--address=127.0.0.1",
+                    f"pod/{pod}",
+                    f":{MODES[role]}",
+                ],
+                path,
+                attempt,
+                selected_port,
+                8,
+                stderr_path=path.with_suffix(".stderr.log"),
+                deadline_ns=deadline_ns,
+            )
+            self.stack.enter_context(attempt.pop_all())
+        with (self.out / f"forward-{role}.log").open("a", encoding="utf-8") as log:
+            log.write(match[0] + "\n")
         self.forwards[role] = proc
         self.ports[role] = int(match[1])
         return self.ports[role]
@@ -618,17 +628,13 @@ class Topology:
         deadline = min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000)
         next_status_poll = 0
         evidence = HealthProbe()
+        needs_forward = False
 
-        def probe():
+        def check_startup_exit() -> None:
             nonlocal next_status_poll
-            remaining = (deadline - time.monotonic_ns()) / 1e9
-            if remaining <= 0:
-                return None
-            if report := self.health(role, timeout=min(1, remaining), probe=evidence):
-                return report
             now = time.monotonic_ns()
             if not next_status_poll <= now < deadline:
-                return None
+                return
             next_status_poll = now + 1_000_000_000
             try:
                 status = self.object(
@@ -638,7 +644,7 @@ class Topology:
                 ).get("status", {})
             except CommandFailure:
                 # A status read is advisory while the application health check is pending.
-                return None
+                return
             for container in status.get("containerStatuses", []):
                 if container.get("name") != role:
                     continue
@@ -648,13 +654,39 @@ class Topology:
                     and ("terminated" in state or "terminated" in container.get("lastState", {}))
                 ):
                     raise StartupContainerExited(role)
+
+        def probe():
+            nonlocal needs_forward
+            proc = self.forwards.get(role)
+            if proc is not None and proc.poll() is not None:
+                needs_forward = True
+            if needs_forward:
+                check_startup_exit()
+                if (
+                    evidence.forward_restarts >= MAX_FORWARD_RESTARTS
+                    or time.monotonic_ns() >= deadline
+                ):
+                    return None
+                evidence.forward_restarts += 1
+                try:
+                    self.forward(role, deadline_ns=deadline)
+                except CommandFailure:
+                    # The failed attempt's streams are retained alongside the other forwards.
+                    return None
+                needs_forward = False
+            remaining = (deadline - time.monotonic_ns()) / 1e9
+            if remaining <= 0:
+                return None
+            if report := self.health(role, timeout=min(1, remaining), probe=evidence):
+                return report
+            check_startup_exit()
             return None
 
         try:
             return wait_for(probe, deadline, f"J4 {role} health")
         except TimeoutError:
             raise HealthWaitTimeout(
-                role, self.overlay.namespace, self.forward_log(role), evidence
+                role, self.overlay.namespace, tuple(self.forward_logs.get(role, ())), evidence
             ) from None
 
     def setup_infra(self):
