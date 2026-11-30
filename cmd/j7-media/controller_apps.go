@@ -152,7 +152,7 @@ type effectSinkConfig struct {
 	ReceiptSigningSeed                     []byte
 }
 
-func (a *liveApps) startSink(ctx context.Context, target bool) error {
+func (a *liveApps) startSink(ctx context.Context, target bool, retiring func(string)) error {
 	aliases, err := a.ownedAliases(ctx, target)
 	if err != nil {
 		return err
@@ -166,7 +166,13 @@ func (a *liveApps) startSink(ctx context.Context, target bool) error {
 		dep = d.target
 		a.sinkForward.stop()
 		a.sinkForward = nil
-		_, err := a.h.kubectl(ctx, "-n", a.ns, "delete", "pod/j7-sink", "secret/j7-sink-config", "--wait=true", "--timeout=20s")
+		raw, err := a.h.kubectl(ctx, "-n", a.ns, "get", "pod", "j7-sink", "-o", "jsonpath={.metadata.uid}")
+		uid := strings.TrimSpace(string(raw))
+		if err != nil || uid == "" || strings.ContainsAny(uid, " \r\n\t") {
+			return errors.New("could not identify the retiring source sink pod")
+		}
+		retiring(uid)
+		_, err = a.h.kubectl(ctx, "-n", a.ns, "delete", "pod/j7-sink", "secret/j7-sink-config", "--wait=true", "--timeout=20s")
 		if err != nil {
 			return err
 		}

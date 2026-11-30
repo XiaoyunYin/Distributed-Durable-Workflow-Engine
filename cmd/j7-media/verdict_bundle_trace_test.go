@@ -247,11 +247,14 @@ func (f *drillFixture) resourcesFixture(end int64) {
 		Schema: "j7.resource-samples.v1", CPUs: 4, InstalledKiB: 12 << 20, StartupFreeKiB: 8 << 20,
 		EngineLimit: 100, SinkLimit: 16, RoleLimits: j7RoleLimits,
 	}, collect: func(context.Context) (resourceSample, error) {
-		sessions := 12
-		if at == f.ns(76) {
-			sessions = 0
+		r := resourceSample{FreeKiB: 8 << 20, AvailableKiB: 3 << 20, EngineSessions: 12, SinkSessions: 2}
+		if at == f.ns(75) {
+			r.EndedDuringSample = []string{sourceRole}
 		}
-		return resourceSample{FreeKiB: 8 << 20, AvailableKiB: 3 << 20, EngineSessions: sessions, SinkSessions: 2}, nil
+		if at == f.ns(76) {
+			r.EngineSessions = 0
+		}
+		return r, nil
 	}}
 	phases := map[int64]string{0: "start", 10: "backup", 76: "outage", 86: "replay"}
 	for sec := int64(0); sec < 148; sec++ {

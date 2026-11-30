@@ -96,22 +96,6 @@ func (s *controllerSampler) finish(ctx context.Context, start, end int64) (resou
 	return s.window, checkResources(s.window, start, end)
 }
 
-func hostResourceSample(ctx context.Context, h fixtureHost, cgroups []string, engineSessions, sinkSessions int) (resourceSample, error) {
-	r := resourceSample{EngineSessions: engineSessions, SinkSessions: sinkSessions}
-	cap, err := h.hostCapacity(ctx, true)
-	if err != nil {
-		return r, err
-	}
-	r.FreeKiB = min(cap.Filesystems["workspace"], cap.Filesystems["docker"])
-	r.AvailableKiB, r.SwapKiB = cap.AvailableKiB, cap.SwapKiB
-	for _, path := range cgroups {
-		if err := addCgroupStats(path, &r); err != nil {
-			return r, err
-		}
-	}
-	return r, nil
-}
-
 func addCgroupStats(dir string, r *resourceSample) error {
 	read := func(name string) (string, error) {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
@@ -216,14 +200,18 @@ func parseFlatCounters(s string) (map[string]int64, error) {
 	return values, nil
 }
 
-func findControllerCgroups(root string, ids map[string]string) ([]string, error) {
+func findControllerCgroups(root string, ids map[string]sampledResource) (map[string]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	var out []string
-	found := map[string]bool{}
+	paths := make(map[string]string, len(ids))
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				// A scope can vanish between reading its parent and
+				// entering it. Its ID will be reconciled below the walk.
+				return nil
+			}
 			return err
 		}
 		if !d.IsDir() {
@@ -231,20 +219,13 @@ func findControllerCgroups(root string, ids map[string]string) ([]string, error)
 		}
 		for id := range ids {
 			if d.Name() == id || d.Name() == "docker-"+id+".scope" || d.Name() == "cri-containerd-"+id+".scope" {
-				if found[id] {
+				if paths[id] != "" {
 					return errors.New("container appeared in multiple cgroups")
 				}
-				found[id] = true
-				out = append(out, path)
+				paths[id] = path
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(found) != len(ids) {
-		return nil, errors.New("missing owned container cgroup accounting")
-	}
-	return out, nil
+	return paths, err
 }

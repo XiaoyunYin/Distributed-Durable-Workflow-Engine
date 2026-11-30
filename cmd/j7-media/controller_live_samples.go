@@ -20,6 +20,7 @@ type sampledContainer struct {
 type sampledPod struct {
 	Metadata struct {
 		Name   string
+		UID    string
 		Labels map[string]string
 	}
 	Spec struct {
@@ -44,17 +45,17 @@ type sampledPod struct {
 
 func (d *liveDrill) sample(ctx context.Context) (resourceSample, error) {
 	var r resourceSample
-	roles := map[string]string{}
-	if err := d.sampleContainers(ctx, roles, &r); err != nil {
+	active := map[string]sampledResource{}
+	if err := d.sampleContainers(ctx, active, &r); err != nil {
 		return r, err
 	}
-	if err := d.samplePods(ctx, roles, &r); err != nil {
+	if err := d.samplePods(ctx, active, &r); err != nil {
 		return r, err
 	}
-	cgroups, err := findControllerCgroups("/sys/fs/cgroup", roles)
-	if err != nil {
+	if err := d.sampleCgroups(ctx, "/sys/fs/cgroup", active, &r); err != nil {
 		return r, err
 	}
+	var err error
 	phase := d.depPhase.Load()
 	if phase > 0 {
 		r.SinkSessions, err = countPGSessions(ctx, d.db.sinkAdmin.local(d.db.sink, sinkDatabase, d.db.ca, true), d.h.plan.Work.SinkConnections)
@@ -66,8 +67,8 @@ func (d *liveDrill) sample(ctx context.Context) (resourceSample, error) {
 	case 1:
 		r.EngineSessions, err = countPGSessions(ctx, d.db.sourceAdmin.local(d.db.source, engineDatabase, d.db.ca, true), d.h.plan.Work.EngineConnections)
 	case 3:
-		for id, role := range roles {
-			if role != targetRole {
+		for id, resource := range active {
+			if resource.role != targetRole {
 				continue
 			}
 			raw, queryErr := d.h.docker(ctx, "container", "exec", "--user=postgres", id, "psql", "-X", "-qAt", "--host="+targetSocket,
@@ -85,10 +86,13 @@ func (d *liveDrill) sample(ctx context.Context) (resourceSample, error) {
 	if err != nil {
 		return r, err
 	}
-	stats, err := hostResourceSample(ctx, d.h, cgroups, r.EngineSessions, r.SinkSessions)
-	stats.OOM += r.OOM
-	stats.UnexpectedKills = r.UnexpectedKills
-	return stats, err
+	capacity, err := d.h.hostCapacity(ctx, true)
+	if err != nil {
+		return r, err
+	}
+	r.FreeKiB = min(capacity.Filesystems["workspace"], capacity.Filesystems["docker"])
+	r.AvailableKiB, r.SwapKiB = capacity.AvailableKiB, capacity.SwapKiB
+	return r, nil
 }
 
 const restoreObserverSessionSQL = "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()"
@@ -109,7 +113,7 @@ func countPGSessions(ctx context.Context, dsn string, want int) (int, error) {
 	}
 	return count, nil
 }
-func (d *liveDrill) sampleContainers(ctx context.Context, active map[string]string, r *resourceSample) error {
+func (d *liveDrill) sampleContainers(ctx context.Context, active map[string]sampledResource, r *resourceSample) error {
 	ids, err := d.h.ownedResources(ctx, "container", d.id)
 	if err != nil {
 		return err
@@ -160,19 +164,16 @@ func (d *liveDrill) sampleContainers(ctx context.Context, active map[string]stri
 		if c.State.OOMKilled {
 			r.OOM++
 		}
-		if c.RestartCount != 0 || (c.State.Status == "exited" && !(role == "target-backup-stage" && c.State.ExitCode == 0) &&
-			!(role == sourceRole && d.depPhase.Load() >= 2 && c.State.ExitCode == 137) &&
-			!(role == targetRole && d.depPhase.Load() == 4 && c.State.ExitCode == 0) &&
-			!(role == sourceKafkaRole && d.depPhase.Load() >= 3 && (c.State.ExitCode == 0 || c.State.ExitCode == 143))) {
+		if c.RestartCount != 0 || (c.State.Status == "exited" && !d.expectedDockerExit(c.ID, role, c.State.ExitCode)) {
 			r.UnexpectedKills++
 		}
 		if c.State.Running {
-			active[c.ID] = role
+			active[c.ID] = sampledResource{role: role}
 		}
 	}
 	return nil
 }
-func (d *liveDrill) samplePods(ctx context.Context, active map[string]string, r *resourceSample) error {
+func (d *liveDrill) samplePods(ctx context.Context, active map[string]sampledResource, r *resourceSample) error {
 	raw, err := d.h.kubectl(ctx, "get", "pods", "-A", "--field-selector=metadata.namespace="+kubeNamespace(d.id), "-o", "json")
 	if err != nil {
 		return err
@@ -183,6 +184,7 @@ func (d *liveDrill) samplePods(ctx context.Context, active map[string]string, r 
 	}
 	for _, pod := range list.Items {
 		role := pod.Metadata.Labels["j7-role"]
+		resource := sampledResource{role: role, podName: pod.Metadata.Name, podUID: pod.Metadata.UID}
 		quota := d.h.plan.Work.Roles[role]
 		switch role {
 		case "client":
@@ -207,15 +209,15 @@ func (d *liveDrill) samplePods(ctx context.Context, active map[string]string, r 
 				r.UnexpectedKills++
 			}
 			if status.State.Terminated != nil && status.State.Terminated.ExitCode != 0 &&
-				!(d.freezing.Load() && strings.HasPrefix(pod.Metadata.Name, "source-")) {
+				!(role != "sink" && d.podRetirementArmed(resource)) {
 				r.UnexpectedKills++
 			}
 			if status.State.Running != nil {
 				id, ok := strings.CutPrefix(status.ContainerID, "containerd://")
-				if !ok || !dockerID.MatchString(id) {
-					return errors.New("running fixture pod lacks a containerd identity")
+				if !ok || !dockerID.MatchString(id) || resource.podName == "" || resource.podUID == "" {
+					return errors.New("running fixture pod lacks a pod or containerd identity")
 				}
-				active[id] = role
+				active[id] = resource
 			}
 		}
 	}

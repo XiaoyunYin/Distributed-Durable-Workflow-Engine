@@ -19,30 +19,35 @@ import (
 )
 
 type liveDrill struct {
-	h                    fixtureHost
-	p                    drillPaths
-	id, boot, revision   string
-	now                  restoreledger.Clock
-	ledger               *restoreledger.Writer
-	work                 fixtureWorkload
-	db                   drillDatabases
-	apps                 liveApps
-	effect               liveEffect
-	sampler              controllerSampler
-	stamp                orphanClock
-	depPhase             atomic.Int32
-	freezing             atomic.Bool
-	media                stageFiles
-	backup               backupReceipt
-	loss                 outageReceipt
-	restored             restoreReceipt
-	fresh                freshKafkaReceipt
-	ownerSource          j7fences.SourceOwner
-	workerSource         j7fences.SourceClaim
-	f1, e1               fixtureClaim
-	cohorts              cohortsAtCut
-	effectDone           chan effectCommit
-	quietStart, quietEnd quietObservation
+	h                      fixtureHost
+	p                      drillPaths
+	id, boot, revision     string
+	now                    restoreledger.Clock
+	ledger                 *restoreledger.Writer
+	work                   fixtureWorkload
+	db                     drillDatabases
+	apps                   liveApps
+	effect                 liveEffect
+	sampler                controllerSampler
+	stamp                  orphanClock
+	depPhase               atomic.Int32
+	freezing               atomic.Bool
+	sourceKillRequestedNS  atomic.Int64
+	sourceAPIRetiring      atomic.Bool
+	targetBackupStaging    atomic.Bool
+	retiringIsolatedTarget atomic.Pointer[string]
+	retiringSinkPod        atomic.Pointer[string]
+	media                  stageFiles
+	backup                 backupReceipt
+	loss                   outageReceipt
+	restored               restoreReceipt
+	fresh                  freshKafkaReceipt
+	ownerSource            j7fences.SourceOwner
+	workerSource           j7fences.SourceClaim
+	f1, e1                 fixtureClaim
+	cohorts                cohortsAtCut
+	effectDone             chan effectCommit
+	quietStart, quietEnd   quietObservation
 }
 
 func (h fixtureHost) runDrill(ctx context.Context, drill, evidence, tool, revision, candidate string) error {
@@ -203,7 +208,7 @@ func (d *liveDrill) provision(ctx context.Context) error {
 	if err := d.apps.init(ctx); err != nil {
 		return err
 	}
-	if err := d.apps.startSink(ctx, false); err != nil {
+	if err := d.apps.startSink(ctx, false, nil); err != nil {
 		return err
 	}
 	e, err := openLiveEffect(ctx, ca, d.p.raw("effect-ingress.jsonl"))
@@ -295,7 +300,8 @@ func (d *liveDrill) lose(ctx context.Context) error {
 	d.apps.stopForwards()
 	// The source application clients remain frozen if this stage fails.
 	d.depPhase.Store(2)
-	if _, err := d.mediaCall(ctx, "source-loss"); err != nil {
+	killCtx := context.WithValue(ctx, sourceKillRequestContextKey{}, &d.sourceKillRequestedNS)
+	if _, err := d.mediaCall(killCtx, "source-loss"); err != nil {
 		return err
 	}
 	sha, err := readFaultJSON(d.p.raw("source-loss.json"), &d.loss)
@@ -305,6 +311,7 @@ func (d *liveDrill) lose(ctx context.Context) error {
 	if err := d.sampler.take(ctx, "outage"); err != nil {
 		return err
 	}
+	d.sourceAPIRetiring.Store(true)
 	if _, err := d.h.kubectl(ctx, "-n", d.apps.ns, "delete", "pod/source-api", "--grace-period=1", "--wait=true", "--timeout=6s"); err != nil {
 		return errors.New("source request listener was not retired before restoring the target")
 	}
@@ -313,6 +320,7 @@ func (d *liveDrill) lose(ctx context.Context) error {
 		SinkDSNFile: d.db.sinkExportPath, SinkKey: d.work.work.SinkKey, Database: engineDatabase, Evidence: d.p.restore})
 }
 func (d *liveDrill) restore(ctx context.Context) error {
+	d.targetBackupStaging.Store(true)
 	if _, err := d.mediaCall(ctx, "restore"); err != nil {
 		return err
 	}
@@ -352,7 +360,8 @@ func (d *liveDrill) openTarget(ctx context.Context) error {
 		return err
 	}
 	d.depPhase.Store(4)
-	id, err := d.h.restartVerifiedTarget(ctx, d.id, d.p.cfg(targetSecurityDir), d.db.target, d.restored, w.Images[d.db.target.Image])
+	id, err := d.h.restartVerifiedTarget(ctx, d.id, d.p.cfg(targetSecurityDir), d.db.target, d.restored, w.Images[d.db.target.Image],
+		func(id string) { d.retiringIsolatedTarget.Store(&id) })
 	if err != nil {
 		return err
 	}
@@ -372,7 +381,7 @@ func (d *liveDrill) openTarget(ctx context.Context) error {
 }
 
 func (d *liveDrill) rebind(ctx context.Context) error {
-	if err := d.apps.startSink(ctx, true); err != nil {
+	if err := d.apps.startSink(ctx, true, func(uid string) { d.retiringSinkPod.Store(&uid) }); err != nil {
 		return err
 	}
 	if _, err := d.mediaCall(ctx, "orphan-rebind"); err != nil {

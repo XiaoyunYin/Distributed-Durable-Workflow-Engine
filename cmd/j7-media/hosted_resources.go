@@ -24,20 +24,21 @@ type quota struct {
 }
 
 type resourceSample struct {
-	AtNS            int64  `json:"monotonic_ns"`
-	Phase           string `json:"phase,omitempty"`
-	FreeKiB         int64  `json:"free_kib"`
-	AvailableKiB    int64  `json:"available_memory_kib"`
-	SwapKiB         int64  `json:"swap_used_kib"`
-	EngineSessions  int    `json:"engine_sessions"`
-	SinkSessions    int    `json:"sink_sessions"`
-	UnexpectedKills int    `json:"unexpected_terminations"`
-	OOM             int    `json:"oom_events"`
-	CPUThrottledNS  int64  `json:"cpu_throttled_ns"`
-	CPUUsageNS      int64  `json:"cpu_usage_ns"`
-	WorkingSetBytes int64  `json:"working_set_bytes"`
-	IOReadBytes     int64  `json:"io_read_bytes"`
-	IOWrittenBytes  int64  `json:"io_written_bytes"`
+	AtNS              int64    `json:"monotonic_ns"`
+	Phase             string   `json:"phase,omitempty"`
+	FreeKiB           int64    `json:"free_kib"`
+	AvailableKiB      int64    `json:"available_memory_kib"`
+	SwapKiB           int64    `json:"swap_used_kib"`
+	EngineSessions    int      `json:"engine_sessions"`
+	SinkSessions      int      `json:"sink_sessions"`
+	UnexpectedKills   int      `json:"unexpected_terminations"`
+	OOM               int      `json:"oom_events"`
+	CPUThrottledNS    int64    `json:"cpu_throttled_ns"`
+	CPUUsageNS        int64    `json:"cpu_usage_ns"`
+	WorkingSetBytes   int64    `json:"working_set_bytes"`
+	IOReadBytes       int64    `json:"io_read_bytes"`
+	IOWrittenBytes    int64    `json:"io_written_bytes"`
+	EndedDuringSample []string `json:"ended_during_sample,omitempty"`
 }
 
 var j7RoleLimits = map[string]quota{
@@ -90,6 +91,13 @@ func checkResourceSample(r resourceWindow, s resourceSample) error {
 		4*s.SinkSessions > 3*r.SinkLimit || s.UnexpectedKills != 0 || s.OOM != 0 ||
 		min(s.CPUThrottledNS, s.CPUUsageNS, s.WorkingSetBytes, s.IOReadBytes, s.IOWrittenBytes) < 0 {
 		return errors.New("J7_CAPACITY: pressure, unexpected termination or less than 25 percent connection reserve")
+	}
+	for i, role := range s.EndedDuringSample {
+		if !slices.Contains([]string{sourceRole, sourceKafkaRole, targetRole, "target-backup-stage",
+			"api", "sink", "scheduler", "relay", "worker-control", "worker-1", "worker-2"}, role) ||
+			(i > 0 && s.EndedDuringSample[i-1] > role) {
+			return errors.New("J7_CAPACITY: invalid ended-container accounting")
+		}
 	}
 	if n := len(r.Samples); n > 0 {
 		last := r.Samples[n-1]

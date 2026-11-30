@@ -40,7 +40,7 @@ func (h fixtureHost) reopenTargetCommand(drill, config string, d controllerDepen
 }
 
 func (h fixtureHost) restartVerifiedTarget(ctx context.Context, drill, config string, d controllerDependency,
-	r restoreReceipt, admittedImage string) (string, error) {
+	r restoreReceipt, admittedImage string, retiring func(string)) (string, error) {
 	args, err := h.reopenTargetCommand(drill, config, d, r)
 	if err != nil {
 		return "", err
@@ -65,6 +65,7 @@ func (h fixtureHost) restartVerifiedTarget(ctx context.Context, drill, config st
 	if err != nil || !slices.Equal(refs, []string{r.TargetID}) {
 		return "", errors.New("isolated container is not the only holder of the recovered volume")
 	}
+	retiring(r.TargetID)
 	for _, action := range [][]string{{"container", "stop", "--timeout=15", r.TargetID}, {"container", "rm", r.TargetID}} {
 		out, err := h.docker(ctx, action...)
 		if err != nil || strings.TrimSpace(string(out)) != r.TargetID {
