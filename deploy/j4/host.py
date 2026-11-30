@@ -18,7 +18,10 @@ from pathlib import Path
 from tempfile import TemporaryFile
 
 from deploy.j4.diagnostics import (
+    HEALTH_ROLES,
     CommandFailure,
+    HealthProbe,
+    HealthWaitTimeout,
     StartupContainerExited,
     capture_state,
     write_failure,
@@ -43,7 +46,10 @@ GRAPH = {
         {"id": "pure.echo", "kind": "activity"},
     ],
 }
-MODES = {"runtime": 8080, "worker": 8081, "stub": 8082, "private": 8083, "postgres": 5432}
+MODES = {role: port for role, (port, _) in HEALTH_ROLES.items()} | {
+    "private": 8083,
+    "postgres": 5432,
+}
 ROLES = ("runtime", "worker", "stub", "wrong-pod", "outside", "dns-decoy")
 MIGRATIONS = sorted((ROOT / "migrations").glob("*.up.sql"))
 B2_MIGRATION = ROOT / "migrations/j4_b2/000025_j4_provider_resilience.up.sql"
@@ -93,7 +99,14 @@ def wait_for(probe, until_ns: int, label: str, interval: float = 0.025):
     raise TimeoutError(label)
 
 
-def request(port: int, path: str, body: dict | None = None, timeout: float = 1) -> tuple[int, dict]:
+def request(
+    port: int,
+    path: str,
+    body: dict | None = None,
+    timeout: float = 1,
+    *,
+    on_status: Callable[[int], None] | None = None,
+) -> tuple[int, dict]:
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         connection.request(
@@ -103,6 +116,8 @@ def request(port: int, path: str, body: dict | None = None, timeout: float = 1) 
             headers={"Content-Type": "application/json", "Connection": "close"},
         )
         response = connection.getresponse()
+        if on_status is not None:
+            on_status(response.status)
         raw = response.read(65537)
         if len(raw) > 65536:
             raise ValueError("unexpected J4 HTTP response length")
@@ -133,10 +148,6 @@ class Host:
             self.namespace = namespace
 
     def retain_failure(self, output: Path, error: Exception) -> None:
-        scan = write_failure(output, self.stage, error)
-        if scan is None or not self.started:
-            return
-
         def diagnostic(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 args,
@@ -150,6 +161,9 @@ class Host:
                 check=False,
             )
 
+        scan = write_failure(output, self.stage, error, run=diagnostic)
+        if scan is None or not self.started:
+            return
         try:
             capture_state(
                 output,
@@ -365,9 +379,19 @@ class Host:
                 raise ValueError("J4 job-owned kind resources survived teardown")
             self.started = False
 
-    def start(self, args, output: Path, stack: ExitStack, ready, timeout, stdin=None):
+    def start(
+        self,
+        args,
+        output: Path,
+        stack: ExitStack,
+        ready,
+        timeout,
+        stdin=None,
+        *,
+        stderr_path: Path | None = None,
+    ):
         stream = stack.enter_context(output.open("wb"))
-        with TemporaryFile(dir=self.scratch) as stderr:
+        with stderr_path.open("w+b") if stderr_path else TemporaryFile(dir=self.scratch) as stderr:
             try:
                 proc = subprocess.Popen(
                     args,
@@ -540,10 +564,13 @@ class Topology:
     def exec(self, role, *args, **options):
         return self.kube("exec", "-i", role, "--", *args, **options)
 
+    def forward_log(self, role: str) -> Path:
+        return self.host.scratch / f"{self.overlay.cell}-forward-{role}.log"
+
     def forward(self, role):
         if role in self.forwards:
             stop_process(self.forwards.pop(role))
-        path = self.host.scratch / f"{self.overlay.cell}-forward-{role}.log"
+        path = self.forward_log(role)
         pod = "runtime" if role == "private" else role
 
         def selected_port():
@@ -563,28 +590,41 @@ class Topology:
             self.stack,
             selected_port,
             8,
+            stderr_path=path.with_suffix(".stderr.log"),
         )
         (self.out / f"forward-{role}.log").write_text(match[0] + "\n", encoding="utf-8")
         self.forwards[role] = proc
         self.ports[role] = int(match[1])
         return self.ports[role]
 
-    def health(self, role):
+    def health(self, role, *, timeout: float = 0.2, probe: HealthProbe | None = None):
+        _, path = HEALTH_ROLES[role]
+        if probe is not None:
+            probe.attempts += 1
         try:
             status, body = request(
-                self.ports[role], "/readyz" if role == "stub" else "/healthz", timeout=0.2
+                self.ports[role],
+                path,
+                timeout=timeout,
+                on_status=probe.status if probe is not None else None,
             )
             return body if status == 200 else None
-        except (OSError, http.client.HTTPException, ValueError):
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if probe is not None:
+                probe.last_exception = (type(error).__name__, str(error))
             return None
 
     def http_ready(self, role):
         deadline = min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000)
         next_status_poll = 0
+        evidence = HealthProbe()
 
         def probe():
             nonlocal next_status_poll
-            if report := self.health(role):
+            remaining = (deadline - time.monotonic_ns()) / 1e9
+            if remaining <= 0:
+                return None
+            if report := self.health(role, timeout=min(1, remaining), probe=evidence):
                 return report
             now = time.monotonic_ns()
             if not next_status_poll <= now < deadline:
@@ -610,7 +650,12 @@ class Topology:
                     raise StartupContainerExited(role)
             return None
 
-        return wait_for(probe, deadline, f"J4 {role} health")
+        try:
+            return wait_for(probe, deadline, f"J4 {role} health")
+        except TimeoutError:
+            raise HealthWaitTimeout(
+                role, self.overlay.namespace, self.forward_log(role), evidence
+            ) from None
 
     def setup_infra(self):
         self.host.mark("overlay.namespace", self.overlay.namespace)
