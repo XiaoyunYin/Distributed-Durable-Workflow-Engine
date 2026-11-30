@@ -29,3 +29,6 @@ experiments/portfolio/k8s-recovery/k3-pilot-v[23]/**/payload/*.tar.xz binary
 # K4 immutable lifecycle evidence uses the same B.4 representation.
 experiments/portfolio/k8s-recovery/k4-v1/** -text
 experiments/portfolio/k8s-recovery/k4-v1/**/payload/*.tar.xz binary
+
+# J7 projected evidence is indexed by the original artifact bytes.
+experiments/portfolio/postgres-restore/j7-*/** -text

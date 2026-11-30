@@ -1,0 +1,9 @@
+{
+  "healthy_sibling": true,
+  "codes": [
+    "PRE_CUT_MARKER_MISSING",
+    "POST_CUT_MARKER_PRESENT",
+    "WAL_ARCHIVE_GAP",
+    "CONSUMER_GENERATION_MISMATCH"
+  ]
+}

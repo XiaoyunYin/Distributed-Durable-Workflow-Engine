@@ -1,0 +1,15 @@
+{
+  "schema": "j7.campaign.v1",
+  "mode": "qualification",
+  "revision": "9f4dd639fcfb78db672b4a5ea80a0e4c91ab4834",
+  "status": "passed",
+  "reason": "complete",
+  "cleanup_verified": true,
+  "drills": [
+    {
+      "drill": "q1",
+      "status": "passed",
+      "minutes": 5
+    }
+  ]
+}
