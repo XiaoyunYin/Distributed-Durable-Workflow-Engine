@@ -251,11 +251,12 @@ func (d drillInputs) checkOrphan() error {
 	if err := d.checkOrphanWitness(orphanRebindPhase, rebind, record.RebindSHA); err != nil {
 		return err
 	}
-	if len(rebind.DB.Attempts) != 1 || rebind.DB.SystemID != d.restore.State.SystemID ||
-		rebind.DB.Timeline != d.restore.State.Timeline || rebind.DB.Address == source.DB.Address ||
-		rebind.DB.Grant != source.DB.Grant || rebind.DB.StartedNS < d.restore.CompletedNS ||
-		rebind.CompletedNS > d.endpoint.OpenNS || source.CompletedNS > d.cut.StartedNS {
+	if rebind.ReopenedTarget == nil || !rebind.ReopenedTarget.valid(record.RestoreSHA, d.binding.Run.Container, d.restore.TargetID) ||
+		len(rebind.DB.Attempts) != 1 || rebind.CompletedNS > d.endpoint.OpenNS || source.CompletedNS > d.cut.StartedNS {
 		return errors.New("unproved E1 grant switchover and held first attempt")
+	}
+	if err := checkOrphanRebindIdentity(rebind.DB, source.DB, d.restore, rebind.ReopenedTarget.KindAddress); err != nil {
+		return err
 	}
 	key, err := hex.DecodeString(d.work.SinkKey)
 	if err != nil {

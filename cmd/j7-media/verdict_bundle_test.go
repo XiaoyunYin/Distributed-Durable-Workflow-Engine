@@ -121,6 +121,7 @@ func buildDrillFixture(t *testing.T) *drillFixture {
 func buildDrillFixtureWithOrphanContract(t *testing.T, contract *orphanContractFixture) *drillFixture {
 	t.Helper()
 	orphan := makeOrphanFixture()
+	orphan.prior.Address = orphan.rebound.Address // Docker can reuse the source IP.
 	media := fixtureForFault(t, 15)
 	f := &drillFixture{t: t, files: map[string][]byte{}, clock: orphan.clock}
 	f.ledger.f = f
@@ -245,6 +246,12 @@ func buildDrillFixtureWithOrphanContract(t *testing.T, contract *orphanContractF
 	}
 	restoreSHA := f.put("restore.json", r)
 	orphanRebind.RestoreSHA = restoreSHA
+	orphanRebind.RebindStatus = "passed"
+	target := orphanTargetBinding{ContainerID: strings.Repeat("4", 64), KindAddress: orphanRebind.DB.Address, RestoreSHA: restoreSHA}
+	orphanRebind.ReopenedTarget = &target
+	if contract != nil {
+		f.put("orphan-target.json", target)
+	}
 	orphanRecord.RebindSHA = f.put("reader-rebind.json", orphanRebind)
 	orphanRecord.RestoreSHA = restoreSHA
 	f.put("orphan.json", orphanRecord)

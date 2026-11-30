@@ -31,7 +31,7 @@ func (c orphanContractFixture) bindOrphanConfig(f *drillFixture, e *orphanFixtur
 	f.orphanConfigSHA = f.put("orphan-config.json", orphanConfig{
 		Clock: f.clock, Restore: c.path("restore-config.json"), Cohorts: c.path("cohorts.json"),
 		Ledger: c.path("ack.jsonl"), SourceDSN: c.path("source-dsn"), TargetDSN: c.path("target-dsn"),
-		SinkDSN: c.path("sink-dsn"), SinkClient: "10.1.1.7",
+		TargetBinding: c.path("orphan-target.json"), SinkDSN: c.path("sink-dsn"), SinkClient: "10.1.1.7",
 		RelayPeer: e.rows[0].RelayPeer, SinkPeer: e.rows[0].SinkPeer,
 		Ingress: c.path("effect-ingress.jsonl"), Namespace: namespace, Evidence: c.path("orphan"),
 	})
@@ -65,7 +65,7 @@ func (c orphanContractFixture) writeInputs(f *drillFixture) {
 			f.t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"orphan-config.json", "restore-config.json", "fault-config.json", "cohorts.json",
+	for _, name := range []string{"orphan-config.json", "orphan-target.json", "restore-config.json", "fault-config.json", "cohorts.json",
 		"source-proof.json", "source-binding.json", "backup.json", "marker-plan.json", "cut.json", "source-loss.json"} {
 		f.write(c.dir, name, f.files[name])
 	}

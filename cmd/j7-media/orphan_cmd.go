@@ -13,7 +13,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"durable-agent-execution-engine/internal/effects/k6sink"
@@ -30,19 +32,36 @@ const (
 )
 
 type orphanConfig struct {
-	Clock      orphanClock `json:"clock"`
-	Restore    string      `json:"restore_config"`
-	Cohorts    string      `json:"pre_cut_cohorts"`
-	Ledger     string      `json:"ack_ledger"`
-	SourceDSN  string      `json:"source_observer_dsn_file"`
-	TargetDSN  string      `json:"target_observer_dsn_file"`
-	SinkDSN    string      `json:"sink_export_dsn_file"`
-	SinkClient string      `json:"sink_grant_reader_client_address"`
-	RelayPeer  string      `json:"effect_relay_peer"`
-	SinkPeer   string      `json:"effect_sink_peer"`
-	Ingress    string      `json:"effect_ingress_journal"`
-	Namespace  string      `json:"namespace"`
-	Evidence   string      `json:"new_evidence_directory"`
+	Clock         orphanClock `json:"clock"`
+	Restore       string      `json:"restore_config"`
+	Cohorts       string      `json:"pre_cut_cohorts"`
+	Ledger        string      `json:"ack_ledger"`
+	SourceDSN     string      `json:"source_observer_dsn_file"`
+	TargetDSN     string      `json:"target_observer_dsn_file"`
+	TargetBinding string      `json:"reopened_target_binding_file"`
+	SinkDSN       string      `json:"sink_export_dsn_file"`
+	SinkClient    string      `json:"sink_grant_reader_client_address"`
+	RelayPeer     string      `json:"effect_relay_peer"`
+	SinkPeer      string      `json:"effect_sink_peer"`
+	Ingress       string      `json:"effect_ingress_journal"`
+	Namespace     string      `json:"namespace"`
+	Evidence      string      `json:"new_evidence_directory"`
+}
+
+// Written after the controller reopens the recovered volume and inspects
+// the owned container on the kind network. The original E1 configuration
+// binds the path before the cut without requiring the target to exist yet.
+type orphanTargetBinding struct {
+	ContainerID string `json:"container_id"`
+	KindAddress string `json:"kind_address"`
+	RestoreSHA  string `json:"restore_sha256"`
+}
+
+func (b orphanTargetBinding) valid(restoreSHA, sourceID, isolatedID string) bool {
+	ip, err := netip.ParseAddr(b.KindAddress)
+	return err == nil && ip.Is4() && ip.IsGlobalUnicast() && ip.String() == b.KindAddress &&
+		dockerID.MatchString(b.ContainerID) && b.ContainerID != sourceID && b.ContainerID != isolatedID &&
+		restoreledger.IsSHA256(restoreSHA) && b.RestoreSHA == restoreSHA
 }
 
 type orphanInputs struct {
@@ -63,7 +82,7 @@ func loadOrphanInputs(path, boot string, now restoreledger.Clock) (orphanInputs,
 		return o, err
 	}
 	c := o.cfg
-	paths := []string{path, c.Cohorts, c.Ledger, c.Restore, c.SourceDSN, c.TargetDSN, c.SinkDSN, c.Ingress, c.Evidence}
+	paths := []string{path, c.Cohorts, c.Ledger, c.Restore, c.SourceDSN, c.TargetDSN, c.TargetBinding, c.SinkDSN, c.Ingress, c.Evidence}
 	seen := map[string]bool{}
 	for _, p := range paths {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || seen[p] || (p != c.Evidence && within(c.Evidence, p)) {
@@ -116,6 +135,9 @@ func orphanLedgerWitness(h restoreledger.Header, phase string, sample orphanObse
 	case orphanSourcePhase:
 		w.Kind, w.Authority = restoreledger.StateProbe, h.Source
 	case orphanRebindPhase:
+		if sample.RebindStatus != "passed" || sample.ReopenedTarget == nil || sample.DB.Address != sample.ReopenedTarget.KindAddress {
+			return restoreledger.Witness{}, errors.New("E1 rebind witness requires a passing target-bound observation")
+		}
 		w.Kind, w.Authority, w.Former = restoreledger.AuthorityChange, h.Target, h.Source
 	default:
 		return restoreledger.Witness{}, errors.New("unknown E1 witness phase")
@@ -129,6 +151,7 @@ type reboundInputs struct {
 	restoreSHA string
 	source     orphanObservation
 	sourceSHA  string
+	target     orphanTargetBinding
 	before     k6sink.Snapshot
 }
 
@@ -184,6 +207,12 @@ func (o orphanInputs) loadRebound(sha string) (reboundInputs, error) {
 		w.StartedNS != s.DB.StartedNS || w.CompletedNS != s.CompletedNS || w.LSN != s.DB.FlushLSN {
 		return i, errors.New("E1 source hold digest is missing from the durable pre-cut ledger")
 	}
+	if _, err := readFaultJSON(o.cfg.TargetBinding, &i.target); err != nil {
+		return i, err
+	}
+	if !i.target.valid(i.restoreSHA, in.binding.Run.Container, i.restored.TargetID) {
+		return i, errors.New("E1 reopened target binding differs from the sealed restore")
+	}
 	return i, errors.Join(s.DB.checkGrant(o.cfg.Clock, o.hold, o.cfg.Namespace, "GRANTED"),
 		s.DB.checkHeld(o.hold, true), s.DB.checkReader(o.cfg.SinkClient, o.cfg.Clock.StartUTC))
 }
@@ -228,22 +257,75 @@ func (o orphanInputs) captureSource(ctx context.Context) (orphanObservation, err
 	return r, errors.Join(err, verifySourceSink(sink, o.hold))
 }
 
+const orphanRebindError = "E1 sink reader has not moved to the verified target with the original approval"
+const orphanGrantChanged = "grant-changed fields: "
+
+func checkOrphanRebindIdentity(db, old orphanDB, restored restoreReceipt, targetAddress string) error {
+	var reason string
+	switch {
+	case targetAddress == "" || db.Address != targetAddress:
+		reason = "address-not-target"
+	case db.SystemID != restored.State.SystemID:
+		reason = "system-id"
+	case db.Timeline != restored.State.Timeline:
+		reason = "timeline"
+	case db.Database != old.Database:
+		reason = "database"
+	case db.StartedNS < restored.CompletedNS:
+		reason = "sampled-before-restore"
+	case db.Grant != old.Grant:
+		reason = orphanGrantChanged + strings.Join(orphanGrantChangedFields(old.Grant, db.Grant), ", ")
+	default:
+		return nil
+	}
+	return fmt.Errorf("%s: %s", orphanRebindError, reason)
+}
+
+func orphanGrantChangedFields(old, current orphanGrant) []string {
+	a, b := reflect.ValueOf(old), reflect.ValueOf(current)
+	var changed []string
+	for i := range a.NumField() {
+		if !a.Field(i).Equal(b.Field(i)) {
+			changed = append(changed, a.Type().Field(i).Name)
+		}
+	}
+	return changed
+}
+
+// The diagnostic contains only Go field names. In particular, TokenSHA
+// identifies the changed digest field without printing its value.
+func orphanGrantDiagnostic(line string) bool {
+	fields, ok := strings.CutPrefix(line, orphanRebindError+": "+orphanGrantChanged)
+	if !ok {
+		return false
+	}
+	typ := reflect.TypeFor[orphanGrant]()
+	names := strings.Split(fields, ", ")
+	if len(names) > typ.NumField() {
+		return false
+	}
+	for _, name := range names {
+		if _, ok := typ.FieldByName(name); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (o orphanInputs) checkRebind(db orphanDB, i reboundInputs) error {
-	old := i.source.DB
-	if db.Address == old.Address || db.SystemID != i.restored.State.SystemID ||
-		db.Timeline != i.restored.State.Timeline || db.Database != old.Database ||
-		db.StartedNS < i.restored.CompletedNS || db.Grant != old.Grant {
-		return errors.New("E1 sink reader has not moved to the verified target with the original approval")
+	if err := checkOrphanRebindIdentity(db, i.source.DB, i.restored, i.target.KindAddress); err != nil {
+		return err
 	}
 	return errors.Join(db.checkGrant(o.cfg.Clock, o.hold, o.cfg.Namespace, "GRANTED"),
 		db.checkHeld(o.hold, false), db.checkReader(o.cfg.SinkClient, o.cfg.Clock.wall(i.restored.CompletedNS)))
 }
 
-func (o orphanInputs) captureRebind(ctx context.Context, i reboundInputs) (orphanObservation, error) {
+func (o orphanInputs) captureRebind(i reboundInputs, sample func() (orphanDB, error)) (orphanObservation, error) {
 	r := orphanObservation{Schema: "j7.e1-reader-rebind.v1", Authority: o.header.Target,
-		ConfigSHA: o.sha, BootID: o.boot, SourceSHA: i.sourceSHA, RestoreSHA: i.restoreSHA}
+		ConfigSHA: o.sha, BootID: o.boot, SourceSHA: i.sourceSHA, RestoreSHA: i.restoreSHA,
+		ReopenedTarget: &i.target, RebindStatus: "failed"}
 	var err error
-	r.DB, err = o.sample(ctx, o.cfg.TargetDSN)
+	r.DB, err = sample()
 	if err != nil {
 		return r, err
 	}
@@ -251,7 +333,18 @@ func (o orphanInputs) captureRebind(ctx context.Context, i reboundInputs) (orpha
 	if r.CompletedNS-i.loss.T0NS > int64(300*time.Second) {
 		err = errors.New("E1 sink reader rebind missed the endpoint gate")
 	}
-	return r, errors.Join(err, o.checkRebind(r.DB, i))
+	if err := errors.Join(err, o.checkRebind(r.DB, i)); err != nil {
+		return r, err
+	}
+	r.RebindStatus = "passed"
+	return r, nil
+}
+
+func (o orphanInputs) writeRebind(i reboundInputs, sample func() (orphanDB, error)) (string, error) {
+	_, digest, err := faultReceipt(filepath.Join(o.cfg.Evidence, orphanRebindFile), func() (orphanObservation, error) {
+		return o.captureRebind(i, sample)
+	})
+	return digest, err
 }
 
 func (o orphanInputs) loadRebind(i reboundInputs) (orphanObservation, string, error) {
@@ -262,6 +355,7 @@ func (o orphanInputs) loadRebind(i reboundInputs) (orphanObservation, string, er
 	}
 	if r.Schema != "j7.e1-reader-rebind.v1" || r.Authority != o.header.Target || r.ConfigSHA != o.sha ||
 		r.BootID != o.boot || r.SourceSHA != i.sourceSHA || r.RestoreSHA != i.restoreSHA ||
+		r.RebindStatus != "passed" || r.ReopenedTarget == nil || *r.ReopenedTarget != i.target ||
 		r.CompletedNS < r.DB.EndedNS || r.CompletedNS-i.loss.T0NS > int64(300*time.Second) {
 		return r, sha, errors.New("E1 reader-rebind receipt is incomplete or bound to another restore")
 	}
@@ -441,8 +535,8 @@ func runOrphanStage(ctx context.Context, args []string, out, diagnostics io.Writ
 		}
 		defer cancel()
 		if args[0] == "orphan-rebind" {
-			_, digest, err = faultReceipt(filepath.Join(o.cfg.Evidence, orphanRebindFile), func() (orphanObservation, error) {
-				return o.captureRebind(bounded, i)
+			digest, err = o.writeRebind(i, func() (orphanDB, error) {
+				return o.sample(bounded, o.cfg.TargetDSN)
 			})
 		} else {
 			_, digest, err = faultReceipt(filepath.Join(o.cfg.Evidence, "reconciliation.json"), func() (orphanVerdict, error) {

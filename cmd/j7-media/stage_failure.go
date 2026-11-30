@@ -125,6 +125,9 @@ func stageDiagnosticLineSafe(line string, kubectl bool, argv []string) bool {
 			}
 		}
 	}
+	if strings.HasPrefix(line, orphanRebindError+": "+orphanGrantChanged) {
+		return orphanGrantDiagnostic(line) && !echoesStageArgument(line, argv)
+	}
 	return diagnosticLineSafe(line) && !echoesStageArgument(line, argv)
 }
 

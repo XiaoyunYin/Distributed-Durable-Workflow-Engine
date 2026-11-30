@@ -258,7 +258,8 @@ func (d *liveDrill) captureCohorts(ctx context.Context, store *state.Store) erro
 	}
 	if err := writeControllerJSON(d.media.config("orphan"), orphanConfig{Clock: d.stamp, Restore: d.media.config("restore"),
 		Cohorts: d.p.cfg("cohorts.json"), Ledger: d.p.raw("ack.jsonl"), SourceDSN: d.db.sourceOrphanPath, TargetDSN: d.db.targetOrphanPath,
-		SinkDSN: d.db.sinkExportPath, SinkClient: client, RelayPeer: relayURI, SinkPeer: sinkURI, Ingress: d.effect.journal,
+		TargetBinding: d.media.config("orphan-target"), SinkDSN: d.db.sinkExportPath, SinkClient: client,
+		RelayPeer: relayURI, SinkPeer: sinkURI, Ingress: d.effect.journal,
 		Namespace: d.apps.ns, Evidence: d.p.orphan}); err != nil {
 		return err
 	}

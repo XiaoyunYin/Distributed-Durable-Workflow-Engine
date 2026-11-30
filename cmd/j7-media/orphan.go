@@ -14,15 +14,17 @@ import (
 )
 
 type orphanObservation struct {
-	Schema      string   `json:"schema"`
-	BootID      string   `json:"boot_id"`
-	ConfigSHA   string   `json:"config_sha256"`
-	Authority   string   `json:"authority"`
-	RestoreSHA  string   `json:"restore_sha256,omitempty"`
-	SourceSHA   string   `json:"source_observation_sha256,omitempty"`
-	SinkSHA     string   `json:"sink_snapshot_sha256,omitempty"`
-	DB          orphanDB `json:"engine"`
-	CompletedNS int64    `json:"completed_ns,omitempty"`
+	Schema         string               `json:"schema"`
+	BootID         string               `json:"boot_id"`
+	ConfigSHA      string               `json:"config_sha256"`
+	Authority      string               `json:"authority"`
+	RestoreSHA     string               `json:"restore_sha256,omitempty"`
+	SourceSHA      string               `json:"source_observation_sha256,omitempty"`
+	SinkSHA        string               `json:"sink_snapshot_sha256,omitempty"`
+	ReopenedTarget *orphanTargetBinding `json:"reopened_target,omitempty"`
+	RebindStatus   string               `json:"rebind_status,omitempty"`
+	DB             orphanDB             `json:"engine"`
+	CompletedNS    int64                `json:"completed_ns,omitempty"`
 }
 
 type orphanVerdict struct {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,29 +234,54 @@ func TestOrphanReaderRequiresTargetTLSAndUnchangedApproval(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		mutate func(*orphanFixture)
+		reason string
 	}{
-		{"same-grant-new-reader", nil},
-		{"source-timeline", func(f *orphanFixture) { f.rebound.Timeline = f.prior.Timeline }},
-		{"source-address", func(f *orphanFixture) { f.rebound.Address = f.prior.Address }},
-		{"unprotected-reader", func(f *orphanFixture) { f.rebound.Sessions[0].TLS = false }},
-		{"old-reader", func(f *orphanFixture) { f.rebound.Sessions[0] = f.prior.Sessions[0] }},
-		{"new-grant", func(f *orphanFixture) { f.rebound.Grant.TokenSHA = f.end.ResultSHA }},
-		{"expired-grant", func(f *orphanFixture) { f.rebound.Grant.Expires = f.cut }},
-		{"unbounded-clock", func(f *orphanFixture) { f.rebound.EndedNS += int64(time.Second) }},
+		{name: "same-grant-new-reader"},
+		{name: "reused-source-IP", mutate: func(f *orphanFixture) { f.prior.Address = f.rebound.Address }},
+		{"source-address", func(f *orphanFixture) { f.rebound.Address = f.prior.Address }, "address-not-target"},
+		{"wrong-system-id", func(f *orphanFixture) { f.rebound.SystemID++ }, "system-id"},
+		{"source-timeline", func(f *orphanFixture) { f.rebound.Timeline = f.prior.Timeline }, "timeline"},
+		{"wrong-database", func(f *orphanFixture) { f.rebound.Database = "other" }, "database"},
+		{"too-early", func(f *orphanFixture) { f.rebound.StartedNS = f.prior.StartedNS }, "sampled-before-restore"},
+		{"new-grant", func(f *orphanFixture) {
+			f.rebound.Grant.TokenSHA = f.end.ResultSHA
+			f.rebound.Grant.Expires = f.cut
+		}, "grant-changed fields: TokenSHA, Expires"},
+		{"unprotected-reader", func(f *orphanFixture) { f.rebound.Sessions[0].TLS = false }, "reader"},
+		{"old-reader", func(f *orphanFixture) { f.rebound.Sessions[0] = f.prior.Sessions[0] }, "reader"},
+		{"unbounded-clock", func(f *orphanFixture) { f.rebound.EndedNS += int64(time.Second) }, "clock"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeOrphanFixture()
+			targetAddress := f.rebound.Address
 			if tc.mutate != nil {
 				tc.mutate(&f)
 			}
 			input := orphanInputs{cfg: orphanConfig{Clock: f.clock, Namespace: "fixture", SinkClient: "10.1.1.7"}, hold: f.hold}
 			recovery := reboundInputs{restored: restoreReceipt{
 				State: targetState{SystemID: 123, Timeline: 2}, CompletedNS: f.clock.StartNS + int64(90*time.Second)},
-				source: orphanObservation{DB: f.prior}}
-			if err := input.checkRebind(f.rebound, recovery); (err == nil) != (tc.mutate == nil) {
-				t.Fatalf("reader rebind = %v", err)
+				source: orphanObservation{DB: f.prior}, target: orphanTargetBinding{KindAddress: targetAddress}}
+			err := input.checkRebind(f.rebound, recovery)
+			switch tc.reason {
+			case "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "reader", "clock":
+				if err == nil || !strings.Contains(err.Error(), tc.reason) {
+					t.Fatalf("rebind = %v, want %q", err, tc.reason)
+				}
+			default:
+				if err == nil || err.Error() != orphanRebindError+": "+tc.reason || !stageDiagnosticLineSafe(err.Error(), false, nil) {
+					t.Fatalf("rebind = %v, want the publishable reason %q", err, tc.reason)
+				}
 			}
 		})
+	}
+	for _, payload := range []string{"TokenSHA=short-secret", "TokenSHA, Expires: value", "TokenSHA, Unknown"} {
+		if stageDiagnosticLineSafe(orphanRebindError+": "+orphanGrantChanged+payload, false, nil) {
+			t.Fatalf("accepted unexpected grant-change detail %q", payload)
+		}
 	}
 }
 

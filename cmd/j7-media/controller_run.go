@@ -395,18 +395,11 @@ func (d *liveDrill) rebind(ctx context.Context) error {
 	if err := d.apps.startSink(ctx, true, func(uid string) { d.retiringSinkPod.Store(&uid) }); err != nil {
 		return err
 	}
-	if _, err := d.mediaCall(ctx, "orphan-rebind"); err != nil {
+	if err := d.bindOrphanTarget(ctx); err != nil {
 		return err
 	}
-	if err := d.copyEvidence(d.p.orphan, map[string]string{"reader-rebind.json": "reader-rebind.json"}); err != nil {
-		return err
-	}
-	var r orphanObservation
-	sha, err := readFaultJSON(d.p.raw("reader-rebind.json"), &r)
-	if err != nil {
-		return err
-	}
-	if err := recordOrphanWitness(d.ledger, orphanRebindPhase, r, sha); err != nil {
+	_, captureErr := d.mediaCall(ctx, "orphan-rebind")
+	if err := retainOrphanRebind(d.ledger, d.p.orphan, d.p.evidence, captureErr); err != nil {
 		return err
 	}
 	live, err := observeReopenedEndpoint(ctx, d.now, liveEndpointProbes(d.db.source.HostPort,
@@ -420,6 +413,39 @@ func (d *liveDrill) rebind(ctx context.Context) error {
 	d.media.OpenNS = live.OpenNS
 	return nil
 }
+func (d *liveDrill) bindOrphanTarget(ctx context.Context) error {
+	id := d.db.ids[targetRole]
+	ip, err := d.h.inspectDependencyIP(ctx, id)
+	if err != nil {
+		return err
+	}
+	binding := orphanTargetBinding{ContainerID: id, KindAddress: ip, RestoreSHA: d.media.Restore}
+	if !binding.valid(d.media.Restore, d.db.ids[sourceRole], d.restored.TargetID) {
+		return errors.New("could not bind the reopened E1 target to its kind network address")
+	}
+	return writeControllerJSON(d.media.config("orphan-target"), binding)
+}
+
+func retainOrphanRebind(ledger endpointJournal, privateDir, evidenceDir string, captureErr error) error {
+	raw, copyErr := evidenceFile(privateDir, orphanRebindFile)
+	if captureErr != nil && errors.Is(copyErr, os.ErrNotExist) {
+		return captureErr // The stage failed before collecting a sample.
+	}
+	path := filepath.Join(evidenceDir, orphanRebindFile)
+	if copyErr == nil {
+		copyErr = writeEvidenceBytes(path, raw)
+	}
+	if err := errors.Join(captureErr, copyErr); err != nil {
+		return err
+	}
+	var observation orphanObservation
+	sha, err := readFaultJSON(path, &observation)
+	if err != nil {
+		return err
+	}
+	return recordOrphanWitness(ledger, orphanRebindPhase, observation, sha)
+}
+
 func (d *liveDrill) quiet(ctx context.Context, phase string, q *quietObservation) error {
 	if phase == "start" {
 		c := quietConfig{EngineDSN: d.db.targetObserverPath, SinkDSN: d.db.sinkExportPath, Namespace: d.apps.ns, Ledger: d.p.raw("ack.jsonl"),
