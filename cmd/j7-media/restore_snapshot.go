@@ -89,6 +89,11 @@ type observedTarget struct {
 	Trace  invariants.Trace `json:"trace"`
 }
 
+// The observer reads data_directory and counts other roles' client
+// backends after reopening. Provisioning and the restriction check share
+// this complete list of inherited predefined roles.
+const observerPredefinedRoles = "pg_read_all_settings,pg_read_all_stats"
+
 const observerSQL = `
 SELECT json_build_object(
     'server_version_num', current_setting('server_version_num')::integer,
@@ -107,7 +112,7 @@ SELECT json_build_object(
         AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname = current_user
             AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
             AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles inherited ON inherited.oid = m.roleid
-                WHERE m.member = r.oid AND (inherited.rolname <> 'pg_read_all_settings' OR m.admin_option)))
+                WHERE m.member = r.oid AND (inherited.rolname::text <> ALL(string_to_array('` + observerPredefinedRoles + `', ',')) OR m.admin_option)))
         AND NOT EXISTS (SELECT FROM pg_tables t WHERE t.schemaname IN ('engine','effects')
             AND has_table_privilege(format('%I.%I', t.schemaname, t.tablename),
                 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER'))

@@ -151,6 +151,10 @@ func observeReopenedEndpoint(ctx context.Context, now restoreledger.Clock, p end
 	return o, err
 }
 
+const endpointObserverSQL = `SELECT (SELECT system_identifier FROM pg_control_system()),
+	(SELECT timeline_id FROM pg_control_checkpoint()), NOT pg_is_in_recovery()
+	AND current_setting('transaction_read_only')='on' AND current_user='j7_observer'`
+
 func liveEndpointProbes(oldPort int, foreignDSN, observerDSN string) endpointProbes {
 	return endpointProbes{
 		oldDenied: func(ctx context.Context) error {
@@ -184,9 +188,7 @@ func liveEndpointProbes(oldPort int, foreignDSN, observerDSN string) endpointPro
 				return 0, 0, errors.New("verified TLS target observer could not connect")
 			}
 			defer conn.Close(ctx)
-			err = conn.QueryRow(ctx, `SELECT (SELECT system_identifier FROM pg_control_system()),
-				(SELECT timeline_id FROM pg_control_checkpoint()), NOT pg_is_in_recovery()
-				AND current_setting('transaction_read_only')='on' AND current_user='j7_observer'`).Scan(&system, &timeline, &ready)
+			err = conn.QueryRow(ctx, endpointObserverSQL).Scan(&system, &timeline, &ready)
 			secure, tlsOK := conn.PgConn().Conn().(*tls.Conn)
 			if err != nil || !ready || !tlsOK || !secure.ConnectionState().HandshakeComplete {
 				return 0, 0, fmt.Errorf("target observer did not prove PostgreSQL identity over TLS")

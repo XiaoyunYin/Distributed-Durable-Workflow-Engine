@@ -71,7 +71,7 @@ func (d *liveDrill) sample(ctx context.Context) (resourceSample, error) {
 				continue
 			}
 			raw, queryErr := d.h.docker(ctx, "container", "exec", "--user=postgres", id, "psql", "-X", "-qAt", "--host="+targetSocket,
-				"--username="+observerRole, "--dbname="+engineDatabase, "-c", "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()")
+				"--username="+observerRole, "--dbname="+engineDatabase, "-c", restoreObserverSessionSQL)
 			if queryErr != nil {
 				return r, errors.New("restricted restore observer did not expose connection usage")
 			}
@@ -90,6 +90,12 @@ func (d *liveDrill) sample(ctx context.Context) (resourceSample, error) {
 	stats.UnexpectedKills = r.UnexpectedKills
 	return stats, err
 }
+
+const restoreObserverSessionSQL = "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()"
+
+const fixtureSessionSQL = `SELECT current_setting('max_connections')::integer,
+		(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend')`
+
 func countPGSessions(ctx context.Context, dsn string, want int) (int, error) {
 	var maxConnections, count int
 	c, err := pgx.Connect(ctx, dsn)
@@ -97,8 +103,7 @@ func countPGSessions(ctx context.Context, dsn string, want int) (int, error) {
 		return 0, errors.New("active PostgreSQL session inventory is unavailable")
 	}
 	defer c.Close(ctx)
-	err = c.QueryRow(ctx, `SELECT current_setting('max_connections')::integer,
-		(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend')`).Scan(&maxConnections, &count)
+	err = c.QueryRow(ctx, fixtureSessionSQL).Scan(&maxConnections, &count)
 	if err != nil || maxConnections != want {
 		return 0, errors.New("effective PostgreSQL connection ceiling differs from the sealed limits")
 	}

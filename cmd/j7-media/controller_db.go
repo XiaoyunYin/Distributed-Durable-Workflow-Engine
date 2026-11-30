@@ -294,21 +294,8 @@ func (d *drillDatabases) migrateAndSeed(ctx context.Context, h fixtureHost, sour
 			return err
 		}
 	}
-	for _, sql := range []string{
-		"GRANT USAGE ON SCHEMA engine,effects,k6_auth TO j7_source_writer,j7_target_writer",
-		"GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA engine,effects TO j7_source_writer,j7_target_writer",
-		"GRANT SELECT ON k6_auth.episode TO j7_source_writer,j7_target_writer,j7_e1_observer",
-		"GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA engine,effects TO j7_source_writer,j7_target_writer",
-		"GRANT USAGE ON SCHEMA engine,effects,k6_auth TO j7_observer,j7_e1_observer",
-		"GRANT SELECT ON ALL TABLES IN SCHEMA engine,effects TO j7_observer,j7_e1_observer",
-		"GRANT pg_read_all_stats TO j7_e1_observer,j7_observer WITH INHERIT TRUE",
-		"GRANT EXECUTE ON FUNCTION pg_control_system(),pg_control_checkpoint(),pg_ls_waldir() TO j7_observer,j7_e1_observer,j7_source_writer,j7_target_writer",
-		"ALTER ROLE j7_observer SET default_transaction_read_only=on",
-		"ALTER ROLE j7_e1_observer SET default_transaction_read_only=on",
-	} {
-		if _, err := source.Exec(ctx, sql); err != nil {
-			return fmt.Errorf("engine fixture privileges: %w", err)
-		}
+	if err := grantEngineFixturePrivileges(ctx, source); err != nil {
+		return err
 	}
 	cred, err := k6auth.Provision(ctx, source, w.work.Fixture.Namespace, clock.StartUTC.Add(grantWindow),
 		10*time.Millisecond, d.sourceAdmin.role, sourceWriterRole, targetWriterRole, observerRole, orphanObserverRole, backupRole)
@@ -331,6 +318,32 @@ func (d *drillDatabases) migrateAndSeed(ctx context.Context, h fixtureHost, sour
 		VALUES($1,'{}'::jsonb)`, w.effect.Resource)
 	return err
 }
+func grantEngineFixturePrivileges(ctx context.Context, source *pgx.Conn) error {
+	for _, sql := range []string{
+		"GRANT USAGE ON SCHEMA engine,effects,k6_auth TO j7_source_writer,j7_target_writer",
+		"GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA engine,effects TO j7_source_writer,j7_target_writer",
+		"GRANT SELECT ON k6_auth.episode TO j7_source_writer,j7_target_writer,j7_e1_observer",
+		"GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA engine,effects TO j7_source_writer,j7_target_writer",
+		"GRANT USAGE ON SCHEMA engine,effects TO j7_observer",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA engine,effects TO j7_observer",
+		"GRANT " + observerPredefinedRoles + " TO " + observerRole + " WITH INHERIT TRUE",
+		"GRANT USAGE ON SCHEMA engine,k6_auth TO j7_e1_observer",
+		"GRANT SELECT ON engine.workflow_executions,engine.node_instances,engine.approval_action_intents," +
+			"engine.activity_attempts,engine.transition_history,engine.reconciliation_items TO j7_e1_observer",
+		// E1 must see the grant-reader connection's client address and backend start.
+		"GRANT pg_read_all_stats TO " + orphanObserverRole + " WITH INHERIT TRUE",
+		"GRANT EXECUTE ON FUNCTION pg_control_system(),pg_control_checkpoint() TO j7_observer,j7_e1_observer,j7_source_writer,j7_target_writer",
+		"GRANT EXECUTE ON FUNCTION pg_ls_waldir() TO j7_observer,j7_source_writer,j7_target_writer",
+		"ALTER ROLE j7_observer SET default_transaction_read_only=on",
+		"ALTER ROLE j7_e1_observer SET default_transaction_read_only=on",
+	} {
+		if _, err := source.Exec(ctx, sql); err != nil {
+			return fmt.Errorf("engine fixture privileges: %w", err)
+		}
+	}
+	return nil
+}
+
 func (d *drillDatabases) startBroker(ctx context.Context, h fixtureHost, drill string) error {
 	var entropy [16]byte
 	if _, err := rand.Read(entropy[:]); err != nil {
