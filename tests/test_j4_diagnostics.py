@@ -478,6 +478,127 @@ def test_loopback_self_check_rejects_extra_fields():
     }
 
 
+@pytest.mark.parametrize("target", ("pod", "namespace", "gone"))
+def test_delete_wait_timeout_retains_terminating_state_and_logs(
+    monkeypatch,
+    tmp_path,
+    host,
+    target,
+):
+    out = tmp_path / "evidence"
+    namespace = "j4-journal"
+    secret = "pod-only-credential"
+    pod = {
+        "metadata": {
+            "name": "stub",
+            "deletionTimestamp": "2026-11-30T03:50:33Z",
+            "deletionGracePeriodSeconds": 30,
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "stub",
+                    "env": [{"name": "API_KEY", "value": secret}],
+                }
+            ]
+        },
+        "status": {
+            "containerStatuses": [
+                {
+                    "name": "stub",
+                    "restartCount": 1,
+                    "state": {
+                        "terminated": {"exitCode": 137, "reason": "Error", "message": secret}
+                    },
+                    "lastState": {"running": {"startedAt": "2026-11-30T03:50:03Z"}},
+                }
+            ]
+        },
+    }
+    commands = []
+
+    def run(args, *, timeout, **_):
+        commands.append(args)
+        if args[1:3] == ["delete", "ns"]:
+            raise subprocess.TimeoutExpired(args, timeout, output=b"namespace deleted")
+        if args[3:5] == ["delete", "pod"]:
+            return subprocess.CompletedProcess(
+                args,
+                1,
+                'pod "stub" deleted\n',
+                "error: timed out waiting for the condition on pods/stub\n",
+            )
+        assert args[:3] == ["kubectl", "-n", namespace]
+        assert 0 < timeout <= 5
+        if args[3] == "get":
+            assert "--ignore-not-found=true" in args
+            stdout = (
+                json.dumps({"items": [pod]})
+                if target == "namespace"
+                else ""
+                if target == "gone"
+                else json.dumps(pod)
+            )
+        else:
+            assert args[3:8] == ["logs", "stub", "-c", "stub", "--tail=100"]
+            stdout = f"{'x' * 5000} last log line {secret}\n"
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    stage = "cell.namespace-reset" if target == "namespace" else "bootstrap.journal-stub-delete"
+    host.mark(stage, namespace)
+    with pytest.raises(CommandFailure), host.failure_guard(out):
+        if target == "namespace":
+            host.remove_namespace(namespace)
+        else:
+            host.kube("delete", "pod", "stub", "--wait=true", "--timeout=30s", ns=namespace)
+    seal(out)
+    verify_index(out)
+    raw = (out / "stage-failure.json").read_bytes()
+    assert secret.encode() not in raw
+    report = json.loads(raw)
+    assert report["stage"] == stage and report["timeout"] is True
+    diagnostic = report["delete_timeout"]
+    assert diagnostic["namespace"] == namespace
+    assert diagnostic["pod"] == (None if target == "namespace" else "stub")
+    assert diagnostic["lookup"] == {"exit_code": 0, "error_type": None, "stderr_tail": ""}
+    if target == "gone":
+        assert diagnostic["pods"] == [] and len(commands) == 2
+    else:
+        (retained,) = diagnostic["pods"]
+        assert retained["deletionTimestamp"] == "2026-11-30T03:50:33Z"
+        assert retained["deletionGracePeriodSeconds"] == 30
+        (container,) = retained["containers"]
+        assert container["state"]["terminated"] == {
+            "exitCode": 137,
+            "reason": "Error",
+            "message": REDACTED,
+        }
+        assert container["lastState"]["running"]["startedAt"] == "2026-11-30T03:50:03Z"
+        for key in ("current", "previous"):
+            tail = container[key]["stdout_tail"]
+            assert tail.endswith(f"last log line {REDACTED}\n") and len(tail.encode()) == 4096
+        assert len(commands) == 4
+
+
+def test_delete_error_without_a_wait_timeout_does_not_collect_pod_diagnostics(
+    monkeypatch,
+    tmp_path,
+    host,
+):
+    out = tmp_path / "evidence"
+
+    def run(args, **_):
+        assert args[3:5] == ["delete", "pod"]
+        return subprocess.CompletedProcess(args, 1, "", "error: forbidden")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(CommandFailure), host.failure_guard(out):
+        host.kube("delete", "pod", "stub", "--wait=true", ns=NS)
+    failure = json.loads((out / "stage-failure.json").read_bytes())
+    assert failure["timeout"] is False and "delete_timeout" not in failure
+
+
 @pytest.mark.parametrize(
     ("role", "port", "path", "restarts", "check_reply", "expected_check"),
     (
@@ -721,9 +842,13 @@ def test_journal_posts_use_the_rebound_port_for_both_pods(monkeypatch, tmp_path,
         ports.append(port)
         first = len(ports) == 1
         payload = {}
+        headers = {}
 
-        def post(method, path, *, body, headers):
-            assert method == "POST"
+        def begin(method, path, *, skip_accept_encoding):
+            assert method == "POST" and path == campaign.STUB_PATH and skip_accept_encoding
+
+        def post(body):
+            assert int(headers["Content-Length"]) == len(body)
             payload["provider_call_id"] = headers["X-J4-Call"]
             journal = host.raw / overlay.cell / "stub/stub.jsonl"
             with journal.open("a", encoding="utf-8") as stream:
@@ -731,7 +856,9 @@ def test_journal_posts_use_the_rebound_port_for_both_pods(monkeypatch, tmp_path,
                 stream.write((json.dumps({"branch": branch}) + "\n") * 3)
 
         return SimpleNamespace(
-            request=post,
+            putrequest=begin,
+            putheader=headers.__setitem__,
+            endheaders=post,
             getresponse=lambda: SimpleNamespace(
                 status=200 if first else 400,
                 read=lambda: json.dumps(payload).encode(),
