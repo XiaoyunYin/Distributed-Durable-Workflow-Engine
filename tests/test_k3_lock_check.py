@@ -216,5 +216,152 @@ class TokenRetryTests(unittest.TestCase):
         self.assertEqual(caught.exception.attempts, lock_check.MAX_ATTEMPTS)
 
 
+class _ScriptedOpener:
+    """Fake registry opener: replays outcomes and records each request URL."""
+
+    def __init__(self, *outcomes: object):
+        self.outcomes = list(outcomes)
+        self.urls: list[str] = []
+
+    def __call__(self, request: object, timeout: int = 0) -> object:
+        self.urls.append(request.full_url)  # type: ignore[attr-defined]
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+class ManifestHeadRetryTests(unittest.TestCase):
+    challenge = 'Bearer realm="https://auth.example.test/token",service="reg",scope="pull"'
+    digest = "sha256:" + "a" * 64
+
+    def _ok(self) -> Mock:
+        return Mock(status=200, headers={"Docker-Content-Digest": self.digest})
+
+    def _client(
+        self, *outcomes: object
+    ) -> tuple[lock_check.RegistryClient, _ScriptedOpener, list[float]]:
+        opener = _ScriptedOpener(*outcomes)
+        sleeps: list[float] = []
+        return lock_check.RegistryClient(opener=opener, sleep=sleeps.append), opener, sleeps
+
+    def test_head_timeout_then_success_passes(self) -> None:
+        client, opener, sleeps = self._client(
+            TimeoutError("The read operation timed out"), self._ok()
+        )
+        status, headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Docker-Content-Digest"], self.digest)
+        self.assertEqual(len(opener.urls), 2)
+        self.assertEqual(opener.urls[0], opener.urls[1], "retry must re-request the same URL")
+        self.assertEqual(len(sleeps), 1)
+
+    def test_head_503_then_success_passes(self) -> None:
+        client, opener, sleeps = self._client(_http_error(503), self._ok())
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(opener.urls), 2)
+        self.assertEqual(len(sleeps), 1)
+
+    def test_head_connect_error_then_success_passes(self) -> None:
+        client, _opener, sleeps = self._client(URLError("reset"), self._ok())
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(sleeps), 1)
+
+    def test_head_404_is_returned_without_retry(self) -> None:
+        client, opener, sleeps = self._client(_http_error(404))
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 404)
+        self.assertEqual(len(opener.urls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_head_repeated_timeout_names_image_and_attempts(self) -> None:
+        client, opener, _sleeps = self._client(
+            *[TimeoutError("The read operation timed out")] * lock_check.MAX_ATTEMPTS
+        )
+        with self.assertRaisesRegex(
+            lock_check.FetchError,
+            rf"reg\.example\.test/x after {lock_check.MAX_ATTEMPTS} attempt\(s\)",
+        ) as caught:
+            client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(caught.exception.attempts, lock_check.MAX_ATTEMPTS)
+        self.assertEqual(len(opener.urls), lock_check.MAX_ATTEMPTS)
+
+    def test_resent_head_after_token_timeout_then_success_passes(self) -> None:
+        token_response = Mock(read=Mock(return_value=b'{"token": "tok"}'))
+        client, opener, sleeps = self._client(
+            _unauthorized(self.challenge, self.digest),
+            token_response,
+            TimeoutError("The read operation timed out"),
+            self._ok(),
+        )
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(opener.urls), 4)
+        self.assertEqual(
+            sum(url.startswith("https://auth.example.test/") for url in opener.urls), 1
+        )
+        self.assertEqual(len(sleeps), 1)
+        self.assertEqual(client.tokens[("reg.example.test", "x")], "tok")
+
+    def test_unauthorized_without_challenge_is_returned(self) -> None:
+        client, opener, sleeps = self._client(_http_error(401))
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 401)
+        self.assertEqual(len(opener.urls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_main_writes_fail_report_when_head_times_out_every_time(self) -> None:
+        image = "reg.example.test/x:v1@" + self.digest
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            lock_path = tmp / "lock.json"
+            lock_path.write_text(
+                json.dumps({"images": {"x": image}, "node": "kindest/node:v1@sha256:" + "b" * 64})
+            )
+            output = tmp / "nested" / "report.json"
+            argv = ["dur053_lock_check.py", "--lock", str(lock_path), "--output", str(output)]
+            opener = _ScriptedOpener(*[TimeoutError("The read operation timed out")] * 3)
+            real_client = lock_check.RegistryClient
+
+            def client_factory() -> lock_check.RegistryClient:
+                return real_client(opener=opener, sleep=lambda _s: None)
+
+            with (
+                mock.patch.object(lock_check, "RegistryClient", client_factory),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(sys, "stderr", io.StringIO()) as stderr,
+            ):
+                self.assertEqual(lock_check.main(), 1)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            printed = json.loads(stderr.getvalue())
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn("reg.example.test/x", report["error"])
+        self.assertEqual(report["attempts"], lock_check.MAX_ATTEMPTS)
+        self.assertEqual(report, printed, "report must carry the fields main prints")
+
+    def test_main_writes_fail_report_for_unexpected_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            lock_path = tmp / "lock.json"
+            lock_path.write_text(json.dumps({"images": {}, "node": "n"}))
+            output = tmp / "nested" / "report.json"
+            argv = ["dur053_lock_check.py", "--lock", str(lock_path), "--output", str(output)]
+
+            def boom(_lock: object, _client: object) -> list[object]:
+                raise KeyError("unexpected")
+
+            with (
+                mock.patch.object(lock_check, "verify", boom),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(sys, "stderr", io.StringIO()),
+            ):
+                self.assertEqual(lock_check.main(), 1)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn("unexpected", report["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
