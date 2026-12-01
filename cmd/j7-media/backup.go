@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -117,7 +118,12 @@ var fixtureName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 type runTool func(context.Context, string, ...string) ([]byte, error)
 
 func execTool(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	if ctx.Value(stageContextKey{}) == nil {
+		return exec.CommandContext(ctx, name, args...).Output()
+	}
+	var out bytes.Buffer
+	err := stageExec(ctx, &out, append([]string{name}, args...))
+	return out.Bytes(), err
 }
 
 func (in prepareInput) validatePaths() error {

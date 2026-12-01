@@ -24,20 +24,27 @@ type quota struct {
 }
 
 type resourceSample struct {
-	AtNS            int64  `json:"monotonic_ns"`
-	Phase           string `json:"phase,omitempty"`
-	FreeKiB         int64  `json:"free_kib"`
-	AvailableKiB    int64  `json:"available_memory_kib"`
-	SwapKiB         int64  `json:"swap_used_kib"`
-	EngineSessions  int    `json:"engine_sessions"`
-	SinkSessions    int    `json:"sink_sessions"`
-	UnexpectedKills int    `json:"unexpected_terminations"`
-	OOM             int    `json:"oom_events"`
-	CPUThrottledNS  int64  `json:"cpu_throttled_ns"`
-	CPUUsageNS      int64  `json:"cpu_usage_ns"`
-	WorkingSetBytes int64  `json:"working_set_bytes"`
-	IOReadBytes     int64  `json:"io_read_bytes"`
-	IOWrittenBytes  int64  `json:"io_written_bytes"`
+	AtNS              int64    `json:"monotonic_ns"`
+	Phase             string   `json:"phase,omitempty"`
+	FreeKiB           int64    `json:"free_kib"`
+	AvailableKiB      int64    `json:"available_memory_kib"`
+	SwapKiB           int64    `json:"swap_used_kib"`
+	EngineSessions    int      `json:"engine_sessions"`
+	SinkSessions      int      `json:"sink_sessions"`
+	UnexpectedKills   int      `json:"unexpected_terminations"`
+	OOM               int      `json:"oom_events"`
+	CPUThrottledNS    int64    `json:"cpu_throttled_ns"`
+	CPUUsageNS        int64    `json:"cpu_usage_ns"`
+	WorkingSetBytes   int64    `json:"working_set_bytes"`
+	IOReadBytes       int64    `json:"io_read_bytes"`
+	IOWrittenBytes    int64    `json:"io_written_bytes"`
+	EndedDuringSample []string `json:"ended_during_sample,omitempty"`
+}
+
+var j7RoleLimits = map[string]quota{
+	"engine-db": {1000, 1 << 30}, "sink-db": {500, 512 << 20}, "kafka": {1000, 1536 << 20},
+	"api": {500, 256 << 20}, "scheduler": {500, 256 << 20}, "relay": {500, 256 << 20},
+	"worker-1": {500, 512 << 20}, "worker-2": {500, 512 << 20}, "sink": {500, 512 << 20},
 }
 
 func checkResources(r resourceWindow, drillStart, final int64) error {
@@ -46,11 +53,7 @@ func checkResources(r resourceWindow, drillStart, final int64) error {
 		r.SinkLimit > 16 || len(r.Samples) < 2 {
 		return errors.New("J7_CAPACITY: runner resources or connection ceilings could not be proved")
 	}
-	want := map[string]quota{
-		"engine-db": {1000, 1 << 30}, "sink-db": {500, 512 << 20}, "kafka": {1000, 1536 << 20},
-		"api": {500, 256 << 20}, "scheduler": {500, 256 << 20}, "relay": {500, 256 << 20},
-		"worker-1": {500, 512 << 20}, "worker-2": {500, 512 << 20}, "sink": {500, 512 << 20},
-	}
+	want := j7RoleLimits
 	for role, q := range want {
 		if r.RoleLimits[role] != q {
 			return fmt.Errorf("J7_CAPACITY: effective limits differ for %s", role)
@@ -65,13 +68,10 @@ func checkResources(r resourceWindow, drillStart, final int64) error {
 		return errors.New("J7_CAPACITY: sampling does not bracket the complete drill")
 	}
 	for i, s := range r.Samples {
-		if s.AtNS <= 0 || (i > 0 && (s.AtNS < r.Samples[i-1].AtNS ||
-			s.AtNS-r.Samples[i-1].AtNS > int64(5*time.Second))) ||
-			s.FreeKiB < 4<<20 || s.AvailableKiB < 2<<20 || s.SwapKiB < 0 || s.SwapKiB > first.SwapKiB ||
-			s.EngineSessions < 0 || 4*s.EngineSessions > 3*r.EngineLimit || s.SinkSessions < 0 ||
-			4*s.SinkSessions > 3*r.SinkLimit || s.UnexpectedKills != 0 || s.OOM != 0 ||
-			min(s.CPUThrottledNS, s.CPUUsageNS, s.WorkingSetBytes, s.IOReadBytes, s.IOWrittenBytes) < 0 {
-			return errors.New("J7_CAPACITY: sample gap, pressure, unexpected termination or less than 25 percent connection reserve")
+		prefix := r
+		prefix.Samples = r.Samples[:i]
+		if err := checkResourceSample(prefix, s); err != nil {
+			return err
 		}
 		if s.Phase != "" {
 			seen = append(seen, s.Phase)
@@ -80,6 +80,29 @@ func checkResources(r resourceWindow, drillStart, final int64) error {
 	for _, phase := range []string{"backup", "outage", "replay", "export"} {
 		if !slices.Contains(seen, phase) {
 			return fmt.Errorf("J7_CAPACITY: resource observation missing at %s", phase)
+		}
+	}
+	return nil
+}
+
+func checkResourceSample(r resourceWindow, s resourceSample) error {
+	if s.AtNS <= 0 || s.FreeKiB < 4<<20 || s.AvailableKiB < 2<<20 || s.SwapKiB < 0 ||
+		s.EngineSessions < 0 || 4*s.EngineSessions > 3*r.EngineLimit || s.SinkSessions < 0 ||
+		4*s.SinkSessions > 3*r.SinkLimit || s.UnexpectedKills != 0 || s.OOM != 0 ||
+		min(s.CPUThrottledNS, s.CPUUsageNS, s.WorkingSetBytes, s.IOReadBytes, s.IOWrittenBytes) < 0 {
+		return errors.New("J7_CAPACITY: pressure, unexpected termination or less than 25 percent connection reserve")
+	}
+	for i, role := range s.EndedDuringSample {
+		if !slices.Contains([]string{sourceRole, sourceKafkaRole, targetRole, "target-backup-stage",
+			"api", "sink", "scheduler", "relay", "worker-control", "worker-1", "worker-2"}, role) ||
+			(i > 0 && s.EndedDuringSample[i-1] > role) {
+			return errors.New("J7_CAPACITY: invalid ended-container accounting")
+		}
+	}
+	if n := len(r.Samples); n > 0 {
+		last := r.Samples[n-1]
+		if s.AtNS < last.AtNS || s.AtNS-last.AtNS > int64(5*time.Second) || s.SwapKiB > r.Samples[0].SwapKiB {
+			return errors.New("J7_CAPACITY: sample gap or swap growth")
 		}
 	}
 	return nil

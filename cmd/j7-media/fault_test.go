@@ -70,7 +70,9 @@ func fixtureForFault(t *testing.T, count int) *faultFixture {
 				SubmissionKey: marker.SubmissionKey, RequestSHA256: marker.RequestSHA256, ScheduledNS: at},
 			Outcome: &restoreledger.Outcome{Disposition: restoreledger.Acknowledged, SentNS: at,
 				CompletedNS: at + 10, PayloadHash: "sub-v1:" + testDigest},
-			OutcomeSync: at + 15,
+			SendRecordedNS: at - int64(500*time.Millisecond),
+			SendSynced:     at - int64(350*time.Millisecond),
+			OutcomeSync:    at + 15,
 		})
 	}
 	f.clock.Store(f.report.Exchanges[count-1].OutcomeSync + 10)
@@ -323,7 +325,13 @@ func TestSourceLoss(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fixtureForFault(t, 15)
 			d := makeDryDocker(f)
-			docker := localDocker{run: d.run}
+			var killRequested atomic.Int64
+			docker := localDocker{run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if len(args) >= 3 && args[1] == "container" && args[2] == "kill" && killRequested.Load() == 0 {
+					t.Error("Docker kill preceded the kill-request witness")
+				}
+				return d.run(ctx, name, args...)
+			}}
 			binding, err := docker.bind(t.Context(), f.source, d.cfg, f.report.Header, f.backup.Source, testDigest)
 			if err != nil {
 				t.Fatal(err)
@@ -360,8 +368,12 @@ func TestSourceLoss(t *testing.T) {
 				}
 				return nil, testExit(sqlStatus)
 			}
-			r, err := loseSource(t.Context(), f.source, docker, d.cfg, f.backup, testDigest,
+			ctx := context.WithValue(t.Context(), sourceKillRequestContextKey{}, &killRequested)
+			r, err := loseSource(ctx, f.source, docker, d.cfg, f.backup, testDigest,
 				binding, testDigest, cut, testDigest, f.plan, f.report, testOrigin, "e1")
+			if stamp := killRequested.Load(); stamp != r.KillNS || (stamp != 0) != tc.kills {
+				t.Fatalf("sampler kill-request witness %d disagrees with outage %d", stamp, r.KillNS)
+			}
 			if tc.fail == "" {
 				if err != nil || r.T0NS != max(r.Exit.ObservedNS, r.SQLDown.NoResponseNS) ||
 					r.T0NS <= r.KillNS || r.VolumeAbsent <= r.T0NS || r.ArchiveSealNS <= r.VolumeAbsent ||

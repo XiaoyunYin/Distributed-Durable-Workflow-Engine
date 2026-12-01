@@ -33,11 +33,24 @@ type orphanGrant struct {
 	UncertaintyUS                                                                                  int64
 }
 
+func (g orphanGrant) equal(other orphanGrant) bool {
+	return g.Intent == other.Intent && g.Subject == other.Subject && g.Decision == other.Decision &&
+		g.Status == other.Status && g.Resource == other.Resource && g.Key == other.Key &&
+		g.Canonical == other.Canonical && g.Scope == other.Scope && g.TokenSHA == other.TokenSHA &&
+		g.ExpectedRevision == other.ExpectedRevision && g.UncertaintyUS == other.UncertaintyUS &&
+		g.DecidedAt.Equal(other.DecidedAt) && g.Expires.Equal(other.Expires) &&
+		g.WindowEnd.Equal(other.WindowEnd) && g.IntentEnd.Equal(other.IntentEnd)
+}
+
 type readerSession struct {
 	PID       int       `json:"pid"`
 	Client    string    `json:"client_address"`
 	StartedAt time.Time `json:"backend_start"`
 	TLS       bool      `json:"tls"`
+}
+
+func (s readerSession) equal(other readerSession) bool {
+	return s.PID == other.PID && s.Client == other.Client && s.StartedAt.Equal(other.StartedAt) && s.TLS == other.TLS
 }
 
 type orphanDB struct {
@@ -63,6 +76,35 @@ type orphanDB struct {
 	Accepted   json.RawMessage   `json:"accepted_result"`
 	ResultSHA  string            `json:"accepted_result_sha256,omitempty"`
 	Unresolved int               `json:"unresolved_reconciliation"`
+}
+
+// Decode saved evidence strictly. PostgreSQL adds grant_arguments and
+// columns from the attempt/history rows, so its decoder uses the wire type.
+type orphanDBWire orphanDB
+
+func (d *orphanDB) UnmarshalJSON(raw []byte) error {
+	if err := evidenceJSON(raw, (*orphanDBWire)(d)); err != nil {
+		return err
+	}
+	d.normalizeTimes()
+	return nil
+}
+
+func (d *orphanDB) normalizeTimes() {
+	d.DBTime = d.DBTime.UTC()
+	d.Grant.DecidedAt = d.Grant.DecidedAt.UTC()
+	d.Grant.Expires = d.Grant.Expires.UTC()
+	d.Grant.WindowEnd = d.Grant.WindowEnd.UTC()
+	d.Grant.IntentEnd = d.Grant.IntentEnd.UTC()
+	for i := range d.Sessions {
+		d.Sessions[i].StartedAt = d.Sessions[i].StartedAt.UTC()
+	}
+	for i := range d.Attempts {
+		d.Attempts[i].Deadline = d.Attempts[i].Deadline.UTC()
+	}
+	for i := range d.History {
+		d.History[i].CreatedAt = d.History[i].CreatedAt.UTC()
+	}
 }
 
 type orphanAttempt struct {
@@ -164,19 +206,29 @@ func readOrphanDB(ctx context.Context, dsnPath, namespace, workflow string, iter
 	if err != nil {
 		return db, err
 	}
+	db, err = decodeOrphanDB(raw)
+	if err != nil {
+		return db, err
+	}
+	db.StartedNS, db.EndedNS = started, ended
+	return db, nil
+}
+
+func decodeOrphanDB(raw []byte) (orphanDB, error) {
 	var observed struct {
-		orphanDB
+		orphanDBWire
 		Arguments json.RawMessage `json:"grant_arguments"`
 	}
 	if err := json.Unmarshal(raw, &observed); err != nil {
-		return db, errors.New("decode independent E1 observation")
+		return orphanDB{}, errors.New("decode independent E1 observation")
 	}
-	db = observed.orphanDB
+	db := orphanDB(observed.orphanDBWire)
+	db.normalizeTimes()
+	var err error
 	db.Grant.Canonical, err = state.CanonicalPayloadHash(observed.Arguments)
 	if err != nil {
 		return db, errors.New("hash E1 authorization arguments")
 	}
-	db.StartedNS, db.EndedNS = started, ended
 	return db, nil
 }
 

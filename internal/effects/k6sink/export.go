@@ -60,6 +60,12 @@ type RequestBinding struct {
 	BodyHash  string `json:"body_hash"`
 }
 
+// MatchesCall joins the stored request binding to a call. The binding
+// includes the operation, while a call's BodyHash covers only the wire body.
+func (b RequestBinding) MatchesCall(call Call) bool {
+	return b.RequestID == call.RequestID && b.BodyHash == requestBindingHash(call.Operation, call.BodyHash)
+}
+
 type RelationDigest struct {
 	Relation string `json:"relation"`
 	Count    int    `json:"count"`

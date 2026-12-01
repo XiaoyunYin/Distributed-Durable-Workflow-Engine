@@ -49,6 +49,9 @@ func verify(plan Plan, originNS int64, report restoreledger.Report, count int) (
 		scheduled := originNS + marker.OffsetNS
 		if x.Operation != markerOperation(marker, plan.Fixture, report.Header.Source, scheduled) ||
 			!x.Acked() || !withinWindow(x.Outcome.SentNS, scheduled) ||
+			x.SendRecordedNS <= 0 || x.SendRecordedNS < scheduled-int64(sendPrearmMax) ||
+			x.SendSynced < x.SendRecordedNS || x.Outcome.SentNS < x.SendSynced ||
+			(i > 0 && x.SendRecordedNS < exchanges[i-1].OutcomeSync) ||
 			x.Outcome.CompletedNS-x.Outcome.SentNS > int64(responseLimit) ||
 			x.OutcomeSync-x.Outcome.CompletedNS > int64(ackSyncLimit) ||
 			!validPayloadHash(x.Outcome.PayloadHash) {
@@ -69,7 +72,7 @@ func verify(plan Plan, originNS int64, report restoreledger.Report, count int) (
 		if w.RequestID != before.Operation.RequestID || w.Authority != report.Header.Source ||
 			!cutWithin(w.Witness, before.OutcomeSync, after.Operation.ScheduledNS) ||
 			w.RecordedNS > before.OutcomeSync+int64(archiveCutLimit) ||
-			w.RecordedNS >= after.Outcome.SentNS {
+			w.RecordedNS > after.SendRecordedNS || w.RecordedNS >= after.Outcome.SentNS {
 			return 0, errors.New("archive cut does not precede the post-cut marker")
 		}
 	}
