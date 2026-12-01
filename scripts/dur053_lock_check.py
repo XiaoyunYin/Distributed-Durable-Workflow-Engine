@@ -10,8 +10,10 @@ import json
 import re
 import sys
 import tarfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlparse
 from urllib.request import Request, urlopen
@@ -26,6 +28,41 @@ ACCEPT = ", ".join(
 )
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 ROOT = Path(__file__).resolve().parents[1]
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = 1.0
+# 618 is the status the release-asset CDN returns for an expired signed redirect.
+TRANSIENT_STATUSES = frozenset({429, 618})
+
+
+class FetchError(RuntimeError):
+    """A fetch that failed after retries; records how many attempts were made."""
+
+    def __init__(self, message: str, attempts: int):
+        super().__init__(message)
+        self.attempts = attempts
+
+
+def is_transient(error: BaseException) -> bool:
+    """Return whether a fetch error is worth re-requesting the original URL."""
+    if isinstance(error, HTTPError):
+        return error.code in TRANSIENT_STATUSES or error.code >= 500
+    return isinstance(error, (URLError, TimeoutError))
+
+
+def fetch_with_retry(
+    fetch: Callable[[], bytes],
+    sleep: Callable[[float], object] = time.sleep,
+    attempts: int = MAX_ATTEMPTS,
+) -> tuple[bytes, int]:
+    """Run `fetch` (which re-requests the original URL), retrying transient errors only."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return fetch(), attempt
+        except (HTTPError, URLError, TimeoutError) as error:
+            if not is_transient(error) or attempt == attempts:
+                raise FetchError(str(error), attempt) from error
+            sleep(BACKOFF_SECONDS * 2 ** (attempt - 1))
+    raise AssertionError("unreachable: attempts must be positive")  # pragma: no cover
 
 
 def manifest_parts(reference: str) -> tuple[str, str, str]:
@@ -53,14 +90,19 @@ def manifest_parts(reference: str) -> tuple[str, str, str]:
 class RegistryClient:
     """Minimal anonymous Docker Registry v2 client with injectable HTTP opener."""
 
-    def __init__(self, opener: Callable[..., object] = urlopen):
+    def __init__(
+        self,
+        opener: Callable[..., object] = urlopen,
+        sleep: Callable[[float], object] = time.sleep,
+    ):
         self.opener = opener
+        self.sleep = sleep
         self.tokens: dict[tuple[str, str], str] = {}
 
     def _open(self, request: Request) -> object:
         return self.opener(request, timeout=20)  # type: ignore[call-arg]
 
-    def _token(self, host: str, challenge: str) -> str:
+    def _token(self, host: str, challenge: str, repository: str = "") -> str:
         match = re.match(r"Bearer\s+(.+)", challenge, re.IGNORECASE)
         if not match:
             raise ValueError(f"unsupported registry authentication challenge from {host}")
@@ -73,8 +115,20 @@ class RegistryClient:
             if values.get(key):
                 query[key] = values[key]
         token_url = realm.split("?", 1)[0] + "?" + urlencode(query)
-        response = self._open(Request(token_url, headers={"Accept": "application/json"}))
-        data = json.loads(response.read())  # type: ignore[attr-defined]
+
+        def fetch() -> bytes:
+            response = self._open(Request(token_url, headers={"Accept": "application/json"}))
+            return response.read()  # type: ignore[attr-defined,no-any-return]
+
+        try:
+            body, _ = fetch_with_retry(fetch, self.sleep)
+        except FetchError as error:
+            raise FetchError(
+                f"registry token request failed for {host}/{repository} "
+                f"after {error.attempts} attempt(s): {error}",
+                error.attempts,
+            ) from error
+        data = json.loads(body)
         token = data.get("token") or data.get("access_token")
         if not isinstance(token, str) or not token:
             raise ValueError(f"registry returned no anonymous pull token for {host}")
@@ -91,7 +145,7 @@ class RegistryClient:
             response = self._open(Request(url, method="HEAD", headers=headers))
         except HTTPError as error:
             if error.code == 401 and "www-authenticate" in error.headers:
-                token = self._token(registry, error.headers["www-authenticate"])
+                token = self._token(registry, error.headers["www-authenticate"], repository)
                 self.tokens[token_key] = token
                 headers["Authorization"] = f"Bearer {token}"
                 try:
@@ -140,22 +194,52 @@ def verify(lock: dict[str, object], client: RegistryClient) -> list[dict[str, ob
     return results
 
 
-def verify_archives(lock: dict, opener=urlopen) -> list[dict]:
-    """Verify executable/chart bytes and their declared tar members before use."""
+def verify_archives(
+    lock: dict[str, Any],
+    opener: Callable[..., Any] = urlopen,
+    sleep: Callable[[float], object] = time.sleep,
+) -> list[dict[str, Any]]:
+    """Verify executable/chart bytes and their declared tar members before use.
+
+    Each archive is fetched with a bounded retry of transient errors only; every
+    attempt re-requests the original URL, so a fresh signed redirect is issued.
+    A fetch failure becomes a failing row naming the archive instead of aborting.
+    """
     results = []
     for name, item in {**lock["tools"], **lock.get("artifacts", {})}.items():
-        with opener(item["url"], timeout=60) as response:
-            data = response.read()
-        ok = hashlib.sha256(data).hexdigest() == item["sha256"]
         member = item["member"]
-        if ok and member:
+        row: dict[str, Any] = dict(name=name, url=item["url"], sha256=item["sha256"], member=member)
+
+        def fetch(url: str = item["url"]) -> bytes:
+            with opener(url, timeout=60) as response:
+                return response.read()  # type: ignore[no-any-return]
+
+        try:
+            data, row["attempts"] = fetch_with_retry(fetch, sleep)
+        except FetchError as error:
+            row.update(ok=False, attempts=error.attempts, error=f"fetch failed: {error}")
+            results.append(row)
+            continue
+        ok = hashlib.sha256(data).hexdigest() == item["sha256"]
+        if not ok:
+            row["error"] = "sha256 mismatch"
+        elif member:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                 matches = [m for m in archive.getmembers() if m.name == member and m.isfile()]
                 ok = len(matches) == 1
-        results.append(
-            dict(name=name, url=item["url"], sha256=item["sha256"], member=member, ok=ok)
-        )
+            if not ok:
+                row["error"] = "tar member missing or ambiguous"
+        row["ok"] = ok
+        results.append(row)
     return results
+
+
+def write_report(output: Path | None, report: Mapping[str, object]) -> str:
+    rendered = json.dumps(report, indent=2) + "\n"
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(rendered, encoding="utf-8", newline="\n")
+    return rendered
 
 
 def main() -> int:
@@ -167,17 +251,17 @@ def main() -> int:
         lock = json.loads(args.lock.read_text(encoding="utf-8"))
         results = verify(lock, RegistryClient()) + verify_archives(lock)
     except (OSError, json.JSONDecodeError, ValueError, RuntimeError, tarfile.TarError) as error:
-        print(json.dumps({"status": "FAIL", "error": str(error)}, indent=2), file=sys.stderr)
+        failure: dict[str, object] = {"status": "FAIL", "error": str(error)}
+        if isinstance(error, FetchError):
+            failure["attempts"] = error.attempts
+        write_report(args.output, failure)
+        print(json.dumps(failure, indent=2), file=sys.stderr)
         return 1
     report = {
         "status": "PASS" if all(row["ok"] for row in results) else "FAIL",
         "results": results,
     }
-    rendered = json.dumps(report, indent=2) + "\n"
-    print(rendered, end="")
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered, encoding="utf-8", newline="\n")
+    print(write_report(args.output, report), end="")
     return 0 if report["status"] == "PASS" else 1
 
 
