@@ -16751,6 +16751,22 @@
       "requires_database": false
     },
     {
+      "id": "k6f2-kafka-leadership-wait",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_f2_smoke.py",
+      "old": "self.await_engine_leaders()",
+      "new": "pass",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_f2.py::test_kafka_restart_waits_for_leaders_then_reads_verdict_once"
+      ],
+      "expected": "F2_KAFKA_VERDICT_READ_BEFORE_LEADERSHIP",
+      "requires_database": false
+    },
+    {
       "id": "k6f2-b-derived-coverage",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_f2_inputs.py",
