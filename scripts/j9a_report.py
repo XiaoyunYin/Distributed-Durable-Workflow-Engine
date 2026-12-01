@@ -33,6 +33,7 @@ PLANNED_PAIRS = tuple(ORDERS)
 STEP_VERDICTS = {"pass", "failed_gate", "overload_unconfirmed"}
 EVIDENCE = "evidence"
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?Z")
+ARTIFACT = re.compile(r"j9a-(pair|bridge)-([1-9][0-9]*)-([0-3])")
 
 
 class ReportError(ValueError):
@@ -295,18 +296,41 @@ def invalid_reason(packet: Packet) -> dict[str, Any]:
     return reason
 
 
-def packet_job(packet: Packet) -> int | None:
-    """Job number from job.json or the runner string of a retained arm identity."""
+def stopped_identity(packet: Packet) -> tuple[str, int]:
+    """Identify an unsealed packet from evidence or its retained artifact name."""
+    names = {
+        match.groups()
+        for name in (packet.path.stem, packet.path.parent.name)
+        if (match := ARTIFACT.fullmatch(name))
+    }
+    require(len(names) <= 1, f"{packet.label}: conflicting artifact names")
+    named_kind, _, named_number = next(iter(names), (None, None, None))
+    job = None
+    kind = None
     if packet.has(f"{EVIDENCE}/job.json"):
-        job = packet.json(f"{EVIDENCE}/job.json").get("job")
-        if isinstance(job, int):
-            return job
-    for name in sorted(packet.infos):
-        if re.fullmatch(rf"{EVIDENCE}/seed-identity-\d+\.json", name):
-            match = re.search(r"/hosted/(\d+)$", str(packet.json(name).get("runner", "")))
-            if match:
-                return int(match.group(1))
-    return None
+        meta = packet.json(f"{EVIDENCE}/job.json")
+        job, kind = meta.get("job"), meta.get("kind")
+    if job is None:
+        for name in sorted(packet.infos):
+            if re.fullmatch(rf"{EVIDENCE}/seed-identity-\d+\.json", name):
+                runner = re.search(r"/hosted/(\d+)$", str(packet.json(name).get("runner", "")))
+                if runner:
+                    job, kind = int(runner[1]), "pair"
+                    break
+    if named_number is not None:
+        number = int(named_number)
+        require(
+            job in (None, number) and kind in (None, named_kind),
+            f"{packet.label}: packet identity differs from its artifact name",
+        )
+        job, kind = number, named_kind
+    if kind is None:
+        kind = "bridge" if job == 0 else "pair"
+    if type(job) is not int or not (  # bool is not a job number
+        (kind == "pair" and job in PLANNED_PAIRS) or (kind == "bridge" and job == 0)
+    ):
+        raise ReportError(f"{packet.label}: no registered pair or bridge identity")
+    return str(kind), job
 
 
 def report_packet(path: Path, campaign: str) -> dict[str, Any]:
@@ -326,12 +350,22 @@ def build_packet(packet: Packet, campaign: str) -> dict[str, Any]:
         "bytes": packet.path.stat().st_size,
     }
     if not packet.has("verdict.json"):
+        kind, job = stopped_identity(packet)
+        detail = invalid_reason(packet)
+        stop = detail.get("stop", {})
+        status = detail.get("status", {})
+        early = (
+            stop.get("stage") in {"preflight", "bootstrap"}
+            and not stop.get("classification")
+            and status.get("status") != "INVALID"
+        )
         report.update(
-            classification="invalid",
-            job=packet_job(packet),
+            classification="unperformed" if early else "invalid",
+            kind=kind,
+            job=job,
             valid=False,
             passing=False,
-            detail=invalid_reason(packet),
+            detail=detail,
             campaign_verified=False,
             note="No verdict.json: the harness did not seal a verdict for this packet.",
         )
@@ -434,9 +468,9 @@ def build_packet(packet: Packet, campaign: str) -> dict[str, Any]:
 
 def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
     reasons: list[str] = []
-    by_job: dict[tuple[str, int | None], dict[str, Any]] = {}
+    by_job: dict[tuple[str, int], dict[str, Any]] = {}
     for item in packets:
-        kind = "bridge" if item["classification"] == "bridge" else "pair"
+        kind = item.get("kind", "bridge" if item["classification"] == "bridge" else "pair")
         key = (kind, item["job"])
         require(key not in by_job, f"two packets for {kind} job {item['job']}")
         by_job[key] = item
@@ -445,9 +479,9 @@ def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
         found = by_job.get(("pair", job))
         if found is None:
             state, why = "unperformed", "no packet supplied"
-        elif found["classification"] == "invalid":
+        elif found["classification"] in {"invalid", "unperformed"}:
             stop = found.get("detail", {}).get("stop", {})
-            state, why = "invalid", stop.get("detail") or "no verdict.json"
+            state, why = found["classification"], stop.get("detail") or "no verdict.json"
         elif not found["valid"]:
             state, why = "invalid", "; ".join(found["problems"])
         elif found["passing"]:
@@ -463,9 +497,11 @@ def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
     elif bridge["valid"]:
         bridge_state = "valid"
     else:
-        bridge_state = "invalid"
+        bridge_state = "unperformed" if bridge["classification"] == "unperformed" else "invalid"
     if bridge_state != "valid":
-        reasons.append(f"bridge is {bridge_state}")
+        stop_detail = bridge.get("detail", {}).get("stop", {}).get("detail") if bridge else None
+        suffix = f": {stop_detail}" if stop_detail else ""
+        reasons.append(f"bridge is {bridge_state}{suffix}")
     return {
         "gain_claim": "WITHHELD" if reasons else "ELIGIBLE",
         "withheld_reasons": reasons,

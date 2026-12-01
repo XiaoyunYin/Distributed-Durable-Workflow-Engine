@@ -271,9 +271,30 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 2 | Completed. Valid pair, on/off 8.20×; see [results](j9a-q3-60f049e2/results.md). | 116 min 5 s (packet clock) | None |
 | `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 3 | Completed. Valid pair, on/off 8.91×; see [results](j9a-q3-60f049e2/results.md). | 112 min 10 s (packet clock) | None |
 | `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Bridge 0 | Completed. Valid bridge, checked 600 s drain expiry; see [results](j9a-q3-60f049e2/results.md). | 55 min 39 s (packet clock) | None |
+| `j9a-q4-7bf9b515` | `46662963702`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Qualification 0 | PASS | 67 min 53 s (hosted job clock) | None |
+| `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 1 | UNPERFORMED. Bootstrap stopped on `bash exited 1`; see [results](j9a-q4-7bf9b515/results.md). | 1 min 58 s (hosted job clock) | Both arms |
+| `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 2 | INVALID. `runner-io-fault` at `workflow-on` with 21.08% I/O PSI and 16.35% interval iowait; see [results](j9a-q4-7bf9b515/results.md). | 14 min 31 s (hosted job clock) | On workflow verdict and both off episodes |
+| `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 3 | Completed. Valid pair, on/off 8.73×; see [results](j9a-q4-7bf9b515/results.md). | 126 min 23 s (hosted job clock) | None |
+| `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Bridge 0 | UNPERFORMED. Bootstrap stopped on `bash exited 1`; see [results](j9a-q4-7bf9b515/results.md). | 1 min 55 s (hosted job clock) | Legacy off arm |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
+
+### 2026-12-01 q5 hosted budget amendment
+
+Claude approved this amendment in `REVIEW.md`, Round 937. Public
+GitHub-hosted runner minutes cost $0. The cumulative cap for initial and
+repair campaigns rises from 900 to 1,524 runner minutes. This admits
+exactly one further full campaign, q5, with one qualification, three
+pairs and one J2 bridge at the per-job forecasts and hard caps registered
+in [Hosted budget and publication](#hosted-budget-and-publication).
+
+The q1, q3 and q4 ledger charges total 623 min 37 s. The q5 forecast is
+820 minutes. Adding the 900-minute q5 hard reservation gives a cumulative
+hard reservation of 1,523 min 37 s, within the 1,524-minute cap.
+
+Conditional tuning remains subject to separate review. This amendment
+authorizes q5 only. Any campaign after q5 requires a new reviewed amendment.
 
 ## R480 runner I/O amendment for the next campaign
 
@@ -356,3 +377,19 @@ the registered send, drain and checker rules still apply. The 15 s health
 monitor tolerates two consecutive `OSError`s and fails closed on the third
 with `J2_HEALTH_POLL_FAILURE_LIMIT`. A successful health poll resets the
 counter. Resource or integrity findings stop on the first observation.
+
+## R485 pre-arm setup retry
+
+Before any cluster or measured arm exists, run the pinned J2 image and
+exporter restore script for at most three attempts in the same hosted job.
+Each attempt must pass the script's download, SHA-256 and unzip checks.
+Prove the J9a ownership inventory is empty before each attempt. Wait 5 s
+before attempt 2 and 10 s before attempt 3. Bound each attempt to 480 s
+or the remaining registered setup time, whichever is shorter. Remove both
+restore archives and both layout directories after each failed attempt and
+retain every attempt's outcome and bounded command diagnostics in
+`evidence/j2-restore-attempts.json`. A failed ownership check, cleanup failure,
+expired setup budget or exhausted restore attempts stops the job with its
+remaining arms unperformed. This setup retry may never run once any cluster
+or measured arm exists. The no-measurement-retry and no-selective-repeat
+rules still apply to every measured job and arm.

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import random
+import subprocess
 import sys
 import time
 import zipfile
 from argparse import Namespace
+from base64 import b64encode
 from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
@@ -230,6 +232,121 @@ def test_stop_json_retains_all_errors_and_marks_runner_fault_invalid(
     }
 
 
+@pytest.mark.parametrize("redirect", [False, True])
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_failed_run_keeps_bounded_redacted_tails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirect: bool, timed_out: bool
+) -> None:
+    token = b"test-github-token-123456789"
+    password = b"test-database-password-123456789"
+    monkeypatch.setenv("GH_TOKEN", token.decode())
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    driver = SimpleNamespace(password=password.decode())
+    # The token starts before the 4 KiB boundary and ends inside it.
+    stdout = b"beginning" + token + b"x" * 4080 + b" out!"
+    stderr = (
+        b"start"
+        + "✦".encode() * 2000
+        + b"\xff "
+        + b64encode(token)
+        + b" "
+        + password
+        + b" "
+        + str(tmp_path).encode()
+        + b"/restore.sh err!"
+    )
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if redirect:
+            kwargs["stdout"].write(stdout)
+        if timed_out:
+            raise subprocess.TimeoutExpired(
+                args, 180, output=None if redirect else stdout, stderr=stderr
+            )
+        return subprocess.CompletedProcess(args, 1, None if redirect else stdout, stderr)
+
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", invoke)
+    with pytest.raises(j9a_hosted.CommandError) as raised:
+        j9a_hosted.run(["bash"], out=tmp_path / "out" if redirect else None, driver=driver)
+    record = raised.value.command
+    assert record["returncode"] == (None if timed_out else 1)
+    for stream, ending in (("stdout_tail", "out!"), ("stderr_tail", "err!")):
+        tail = record[stream]
+        assert isinstance(tail, str) and tail.endswith(ending)
+        assert len(tail.encode("utf-8")) <= 4096
+        assert token[-10:].decode() not in tail
+        assert b64encode(token).decode() not in tail
+        assert password.decode() not in tail and str(tmp_path) not in tail
+    assert "[REDACTED]/restore.sh err!" in str(record["stderr_tail"])
+
+
+@pytest.mark.parametrize("residual", [None, "owned_containers", "owned_nodes", "probe_error"])
+def test_bootstrap_stop_retains_command_and_proves_ownership_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, residual: str | None
+) -> None:
+    output = tmp_path / "evidence"
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: "a" * 40)
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted",
+            "--kind",
+            "bridge",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "a" * 40,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(output),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+
+    def perform(job: j9a_hosted.Job) -> None:
+        job.stage = "bootstrap"
+        job.run(["bash"])
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if args == ["bash"]:
+            return subprocess.CompletedProcess(args, 1, b"restore stdout", b"restore stderr")
+        assert args[:4] == ["docker", "ps", "-aq", "--filter"]
+        if args[4] == "label=j9a.measure=owned":
+            if residual == "probe_error":
+                return subprocess.CompletedProcess(args, 1, b"", b"daemon unavailable")
+            stdout = b"registry\n" if residual == "owned_containers" else b""
+        else:
+            assert args[4] == "label=io.x-k8s.kind.cluster=j9a-measure"
+            stdout = b"node\n" if residual == "owned_nodes" else b""
+        return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+    monkeypatch.setattr(j9a_hosted.Job, "perform", perform)
+    command = Mock(side_effect=invoke)
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", command)
+    assert j9a_hosted.main() == 1
+    assert command.call_count == 3
+    stop = j9a_hosted.read(output / "stop.json")
+    assert stop["command"]["stdout_tail"] == "restore stdout"
+    assert stop["errors"][0]["command"]["stderr_tail"] == "restore stderr"
+    commands = j9a_hosted.read(output / "command-failures.json")
+    assert commands == [row for row in stop["errors"] if "command" in row]
+    status = j9a_hosted.read(output / "status.json")
+    assert status["cleanup_verified"] is (residual is None)
+    cleanup = j9a_hosted.read(output / "profile" / "cleanup.json")
+    assert cleanup["status"] == ("FAIL" if residual else "PASS")
+    if residual == "probe_error":
+        assert cleanup["owned_containers"] is None
+        assert stop["errors"][1]["command"]["stderr_tail"] == "daemon unavailable"
+    elif residual is not None:
+        assert cleanup[residual]
+    else:
+        assert cleanup["owned_containers"] == cleanup["owned_nodes"] == []
+
+
 def candidate_pull(node: str) -> tuple[str, ...]:
     return (
         "docker",
@@ -413,9 +530,79 @@ def hosted_job(
             job=0,
             j2_source=tmp_path / "j2-source",
             campaign="j9a-test",
+            reviewed_head="a" * 40,
         )
     )
     return job, driver
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+def test_j2_restore_retries_clean_inputs_and_keeps_each_attempt(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    archives = [job.scratch / f"j2-{kind}.zip" for kind in ("images", "exporter")]
+    layouts = [job.scratch / f"j2-{kind}-layouts" for kind in ("images", "exporter")]
+    sleeps: list[float] = []
+    monkeypatch.setattr(j9a_hosted.time, "sleep", sleeps.append)
+    count = 0
+
+    def run(args: list[str], **kwargs: Any) -> str:
+        nonlocal count
+        if args[:2] == ["docker", "ps"]:
+            return ""
+        assert args[:4] == ["timeout", "--signal=KILL", "480", "bash"]
+        assert args[4] == str(job.args.j2_source / "scripts/j2_restore_images.sh")
+        assert kwargs["cwd"] == job.args.j2_source
+        assert kwargs["env"]["RUNNER_TEMP"] == str(job.scratch)
+        assert not any(path.exists() for path in [*archives, *layouts])
+        for archive, layout in zip(archives, layouts, strict=True):
+            archive.touch()
+            layout.mkdir()
+            (layout / "partial").touch()
+        count += 1
+        if count <= failures:
+            raise j9a_hosted.CommandError("bash exited 1", stderr_tail=f"download failed {count}")
+        return ""
+
+    monkeypatch.setattr(job, "run", run)
+    deadline = time.monotonic() + 1800
+    if failures == 3:
+        with pytest.raises(j9a_hosted.CommandError, match="bash exited 1"):
+            job.restore_j2_images(deadline)
+        assert count == 3 and sleeps == [5, 10]
+        assert not any(path.exists() for path in [*archives, *layouts])
+    else:
+        job.restore_j2_images(deadline)
+        assert count == 2 and sleeps == [5]
+        assert all(path.exists() for path in [*archives, *layouts])
+    attempts = j9a_hosted.read(job.out / "j2-restore-attempts.json")
+    assert [row["attempt"] for row in attempts] == list(range(1, count + 1))
+    assert [row["status"] for row in attempts] == ["FAIL"] * failures + ["PASS"] * (
+        count - failures
+    )
+    assert [row["command"]["stderr_tail"] for row in attempts[:failures]] == [
+        f"download failed {i}" for i in range(1, failures + 1)
+    ]
+
+
+@pytest.mark.parametrize("guard", ["driver", "arm", "cluster", "deadline"])
+def test_j2_restore_refuses_setup_after_the_prearm_boundary(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch, guard: str
+) -> None:
+    job, driver = hosted_job
+    job.stage = "bootstrap"
+    if guard == "driver":
+        job.driver = driver
+    if guard == "arm":
+        job.seed_rows.append({"mode": "off"})
+    run = Mock(return_value="node\n" if guard == "cluster" else "")
+    monkeypatch.setattr(job, "run", run)
+    with pytest.raises(ValueError, match="pre-arm setup|empty ownership inventory|setup deadline"):
+        job.restore_j2_images(time.monotonic() + (1 if guard == "deadline" else 1800))
+    assert run.call_count == (2 if guard == "cluster" else 0)
+    assert not (job.out / "j2-restore-attempts.json").exists()
 
 
 @pytest.mark.parametrize("mode", ["off", "on"])

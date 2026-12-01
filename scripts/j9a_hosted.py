@@ -12,6 +12,7 @@ import subprocess
 import time
 import zipfile
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from threading import Event, Lock
 from typing import Any
@@ -35,6 +36,11 @@ from j9a_workflow import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CLUSTER = "j9a-measure"
+OWNER_LABEL = "j9a.measure=owned"
+KIND_LABEL = f"io.x-k8s.kind.cluster={CLUSTER}"
+COMMAND_TAIL_BYTES = 4 << 10
+RESTORE_BACKOFF_SECONDS = (5, 10)
+RESTORE_TIMEOUT_SECONDS = 480
 SEED_URL = (
     "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/"
     "j2-load-envelope-v1-evidence/"
@@ -68,6 +74,40 @@ def never_images(manifest: Any) -> Iterator[object]:
             yield from never_images(manifest.get(field))
 
 
+def credential_patterns(driver: Any = None, env: dict[str, str] | None = None) -> set[bytes]:
+    secrets = [
+        source.get(name, "")
+        for source in (os.environ, env or {})
+        for name in ("GITHUB_TOKEN", "GH_TOKEN")
+    ]
+    secrets.extend(
+        str(getattr(driver, name, "")) for name in ("password", "monitor_password", "demand_token")
+    )
+    patterns = {value.encode() for value in secrets if len(value) >= 12}
+    return patterns | {base64.b64encode(value) for value in patterns}
+
+
+def command_tail(data: bytes, patterns: set[bytes]) -> str:
+    start = max(0, len(data) - COMMAND_TAIL_BYTES)
+    parts: list[bytes] = []
+    if patterns:
+        regex = re.compile(b"|".join(map(re.escape, sorted(patterns, key=len, reverse=True))))
+        # Read past the cut so a credential or path straddling it is redacted too.
+        for match in regex.finditer(data, max(0, start - max(map(len, patterns)))):
+            if match.end() > start:
+                parts.extend((data[start : match.start()], b"[REDACTED]"))
+                start = match.end()
+    parts.append(data[start:])
+    tail = b"".join(parts).decode("utf-8", errors="replace").encode()
+    return tail[-COMMAND_TAIL_BYTES:].decode("utf-8", errors="ignore")
+
+
+class CommandError(ValueError):
+    def __init__(self, detail: str, **command: str | int | None) -> None:
+        super().__init__(detail)
+        self.command = command
+
+
 def run(
     args: list[str],
     *,
@@ -76,25 +116,56 @@ def run(
     data: bytes | None = None,
     timeout: int = 180,
     env: dict[str, str] | None = None,
+    driver: Any = None,
+    paths: tuple[Path, ...] = (),
 ) -> str:
-    if out is None:
-        result = subprocess.run(
-            args, cwd=cwd, input=data, capture_output=True, timeout=timeout, env=env, check=False
-        )
-    else:
-        with out.open("wb") as file:
+    with ExitStack() as stack:
+        file = stack.enter_context(out.open("w+b")) if out is not None else None
+        try:
             result = subprocess.run(
                 args,
                 cwd=cwd,
                 input=data,
-                stdout=file,
+                stdout=file if file is not None else subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
                 env=env,
                 check=False,
             )
-    require(result.returncode == 0, f"{Path(args[0]).name} exited {result.returncode}")
-    return result.stdout.decode().strip() if out is None else ""
+            if result.returncode == 0:
+                return result.stdout.decode().strip() if file is None else ""
+            stdout, stderr = result.stdout or b"", result.stderr
+            returncode = result.returncode
+            outcome = f"exited {returncode}"
+        except subprocess.TimeoutExpired as error:
+            stdout, stderr = error.stdout or b"", error.stderr or b""
+            returncode = None
+            outcome = f"timed out after {timeout}s"
+        except OSError as error:
+            stdout, stderr = b"", (error.strerror or "").encode()
+            returncode = None
+            outcome = f"could not start (errno {error.errno})"
+
+        patterns = credential_patterns(driver, env)
+        patterns.update(os.fsencode(path) for path in (ROOT, cwd, *paths) if path.is_absolute())
+        patterns.update(
+            os.fsencode(value)
+            for source in (os.environ, env or {})
+            for name in ("GITHUB_WORKSPACE", "RUNNER_TEMP", "RUNNER_WORKSPACE", "HOME")
+            if (value := source.get(name)) and Path(value).is_absolute() and Path(value).name
+        )
+        if file is not None:
+            end = file.seek(0, os.SEEK_END)
+            file.seek(max(0, end - COMMAND_TAIL_BYTES - max(map(len, patterns), default=0)))
+            stdout = file.read()
+        command = command_tail(os.fsencode(Path(args[0]).name), patterns)
+        raise CommandError(
+            f"{command} {outcome}",
+            name=command,
+            returncode=returncode,
+            stdout_tail=command_tail(stdout, patterns),
+            stderr_tail=command_tail(stderr, patterns),
+        )
 
 
 def admission(args: argparse.Namespace) -> str:
@@ -127,7 +198,7 @@ def admission(args: argparse.Namespace) -> str:
 class Job:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.head = admission(args)
+        self.head = args.reviewed_head
         self.out: Path = args.output
         self.scratch: Path = args.scratch
         self.kind: str = args.kind
@@ -158,14 +229,19 @@ class Job:
         self.job_number = int(args.job or 1)
         self.error_lock = Lock()
         self.error_refs: dict[int, BaseException] = {}
-        self.errors: list[dict[str, str | int | None]] = []
+        self.errors: list[dict[str, Any]] = []
+
+    def run(self, args: list[str], **kwargs: Any) -> str:
+        return run(args, driver=self.driver, paths=(self.scratch, self.out), **kwargs)
 
     def record_observation_error(self, error: BaseException, source: str) -> None:
         current: BaseException | None = error
         with self.error_lock:
             while current is not None and id(current) not in self.error_refs:
                 self.error_refs[id(current)] = current
-                row = {"stage": self.stage, **error_record(current, source)}
+                row: dict[str, Any] = {"stage": self.stage, **error_record(current, source)}
+                if isinstance(current, CommandError):
+                    row["command"] = current.command
                 self.errors.append(row)
                 cause = current.__cause__ or (
                     None if current.__suppress_context__ else current.__context__
@@ -191,8 +267,13 @@ class Job:
             "detail": str(error)[:500],
             **classification,
         }
+        if isinstance(error, CommandError):
+            record["command"] = error.command
         with self.error_lock:
             write(self.out / "stop.json", {**record, "errors": self.errors})
+            commands = [row for row in self.errors if "command" in row]
+            if commands:
+                write(self.out / "command-failures.json", commands)
         return classification
 
     def budget(self, completed: int) -> None:
@@ -215,7 +296,7 @@ class Job:
             observed = {k: v for k, v in observed.items() if k in {"setup", "closeout"}}
         elapsed = max(0, int(time.monotonic() - self.started) + 1)
         result = json.loads(
-            run(
+            self.run(
                 [str(self.binary), "forecast", self.kind, str(elapsed), str(completed)],
                 data=json.dumps(observed).encode(),
             )
@@ -235,7 +316,7 @@ class Job:
             ("j9a-harness", self.binary),
             ("j9a-stage-histograms", self.histogram),
         ):
-            run(
+            self.run(
                 [
                     "go",
                     "build",
@@ -263,7 +344,7 @@ class Job:
         self.budget(0)
         j2 = self.args.j2_source
         self.accepted_baseline()
-        j2head = run(["git", "rev-parse", "HEAD"], cwd=j2)
+        j2head = self.run(["git", "rev-parse", "HEAD"], cwd=j2)
         tool("j2_build_sender").build(
             j2head,
             self.sender,
@@ -272,14 +353,10 @@ class Job:
             dispatch_journal="precommit-v1",
         )
         tool("j2_checker").build(self.checker)
-        env = {
-            **os.environ,
-            "RUNNER_TEMP": str(self.scratch),
-            "GH_TOKEN": os.environ["GITHUB_TOKEN"],
-        }
-        run(["bash", str(j2 / "scripts/j2_restore_images.sh")], cwd=j2, timeout=480, env=env)
+        setup_deadline = min(self.started + 30 * 60, self.finish - 15 * 60)
+        self.restore_j2_images(setup_deadline)
         kind = tool("j2_harness").kind
-        kind.CLUSTER, kind.LABEL = CLUSTER, "j9a.measure=owned"
+        kind.CLUSTER, kind.LABEL = CLUSTER, OWNER_LABEL
         (self.out / "profile").mkdir()
         (self.scratch / "driver").mkdir()
         self.driver = tool("j2_step_rehearsal").DrainHarness(
@@ -289,7 +366,7 @@ class Job:
         self.driver.env.pop("GITHUB_TOKEN", None)
         self.driver.env.pop("GH_TOKEN", None)
         self.driver.live_reservation = CAP[self.kind] * 60 + 900
-        self.driver.deadline = min(self.started + 30 * 60, self.finish - 15 * 60)
+        self.driver.deadline = setup_deadline
         self.addresses, self.exporter = tool("j2_verify_overlay").start_profile(
             self.driver, self.scratch / "j2-images-layouts", self.scratch / "j2-exporter-layouts"
         )
@@ -313,7 +390,7 @@ class Job:
         )
         if self.kind != "bridge":
             grid = self.scratch / "grid-a.zip"
-            run(
+            self.run(
                 [
                     "curl",
                     "--fail",
@@ -326,10 +403,94 @@ class Job:
                 ],
                 timeout=120,
             )
-            run([str(self.binary), "fixture", str(grid)], out=self.fixture, timeout=35)
+            self.run([str(self.binary), "fixture", str(grid)], out=self.fixture, timeout=35)
             write(self.out / "manifest.json", read(self.fixture)["ordered_manifest"])
         self.observed["setup"] = int(time.monotonic() - self.started) + 1
         self.budget(1)
+
+    def restore_j2_images(self, deadline: float) -> None:
+        require(
+            self.stage == "bootstrap"
+            and self.driver is None
+            and not self.seed_rows
+            and not self.arm_rows,
+            "J2 artifact restore is pre-arm setup only",
+        )
+        j2: Path = self.args.j2_source
+        env = {
+            **os.environ,
+            "RUNNER_TEMP": str(self.scratch),
+            "GH_TOKEN": os.environ["GITHUB_TOKEN"],
+        }
+        attempts: list[dict[str, Any]] = []
+        for attempt, backoff in enumerate((0, *RESTORE_BACKOFF_SECONDS), 1):
+            # Reserve both 10-second ownership probes and the outer watchdog margin.
+            require(
+                deadline - time.monotonic() > backoff + 25, "J2 restore setup deadline exhausted"
+            )
+            if backoff:
+                time.sleep(backoff)
+            proof = self.ownership_proof()
+            require(proof["status"] == "PASS", "J2 restore requires an empty ownership inventory")
+            seconds = min(RESTORE_TIMEOUT_SECONDS, int(deadline - time.monotonic()) - 5)
+            require(seconds > 0, "J2 restore setup deadline exhausted")
+            start = time.monotonic()
+            row: dict[str, Any] = {"attempt": attempt, "timeout_seconds": seconds}
+            attempts.append(row)
+            try:
+                # Bound the entire script process group so its children cannot write
+                # into a layout after we remove it for the next attempt.
+                self.run(
+                    [
+                        "timeout",
+                        "--signal=KILL",
+                        str(seconds),
+                        "bash",
+                        str(j2 / "scripts/j2_restore_images.sh"),
+                    ],
+                    cwd=j2,
+                    timeout=seconds + 5,
+                    env=env,
+                )
+                row["status"] = "PASS"
+                return
+            except CommandError as error:
+                row.update(status="FAIL", detail=str(error), command=error.command)
+                self.record_observation_error(error, f"bootstrap:j2-restore:{attempt}")
+                for kind in ("images", "exporter"):
+                    (self.scratch / f"j2-{kind}.zip").unlink(missing_ok=True)
+                    layout = self.scratch / f"j2-{kind}-layouts"
+                    if layout.exists():
+                        shutil.rmtree(layout)
+                if attempt > len(RESTORE_BACKOFF_SECONDS):
+                    raise
+            finally:
+                row["elapsed_seconds"] = round(time.monotonic() - start, 3)
+                write(self.out / "j2-restore-attempts.json", attempts)
+
+    def ownership_proof(self) -> dict[str, Any]:
+        inventory: dict[str, Any] = {}
+        errors = {}
+        # Docker-backed kind identifies its clusters by their node containers,
+        # including stopped nodes. This works before the pinned kind binary is installed.
+        for name, label in (("owned_containers", OWNER_LABEL), ("owned_nodes", KIND_LABEL)):
+            try:
+                inventory[name] = self.run(
+                    ["docker", "ps", "-aq", "--filter", f"label={label}"],
+                    timeout=10,
+                ).splitlines()
+            except CommandError as error:
+                self.record_observation_error(error, f"ownership-proof:{name}")
+                errors[name] = str(error)
+                inventory[name] = None
+        return {
+            **inventory,
+            "cluster_name": CLUSTER,
+            "ownership_label": OWNER_LABEL,
+            "kind_cluster_label": KIND_LABEL,
+            "status": "FAIL" if errors or any(inventory.values()) else "PASS",
+            "errors": errors,
+        }
 
     def accepted_baseline(self) -> None:
         base = SEED_URL.rsplit("/", 1)[0]
@@ -341,7 +502,7 @@ class Job:
                 f"j2-load-envelope-v1--r46167877628--a1--shared--{name}--artifact-{artifact}.zip"
             )
             local = self.scratch / filename
-            run(
+            self.run(
                 [
                     "curl",
                     "--fail",
@@ -387,7 +548,9 @@ class Job:
             "qualification index differs",
         )
         self.layout = bundle / "candidate" / "runtime"
-        verified = verify(self.binary, bundle, self.qualification["index_sha256"], retained=True)
+        verified = verify(
+            self.binary, bundle, self.qualification["index_sha256"], retained=True, job=self
+        )
         require(verified["meta"]["kind"] == "qualification", "receipt is for a different job kind")
 
     def candidate_image(self) -> str:
@@ -399,7 +562,7 @@ class Job:
         layer.mkdir()
         shutil.copyfile(self.binary, layer / "j9a-harness")
         base = "j9a-runtime-base:sealed"
-        run(
+        self.run(
             [
                 "docker",
                 "build",
@@ -419,10 +582,10 @@ class Job:
             f"FROM {base}\nCOPY --chmod=0555 j9a-harness /j9a-harness\n"
         )
         tag = "localhost:5001/dur053-runtime:j9a-candidate"
-        run(["docker", "build", "--provenance=false", "-t", tag, str(layer)], timeout=180)
-        run(["docker", "push", tag], timeout=120)
+        self.run(["docker", "build", "--provenance=false", "-t", tag, str(layer)], timeout=180)
+        self.run(["docker", "push", tag], timeout=120)
         (reference,) = json.loads(
-            run(["docker", "inspect", "--format", "{{json .RepoDigests}}", tag])
+            self.run(["docker", "inspect", "--format", "{{json .RepoDigests}}", tag])
         )
         tool("j2_oci").retain(self.layout, reference)
         return str(reference)
@@ -878,7 +1041,11 @@ class Job:
     def closeout(self) -> bool:
         driver = self.driver
         if driver is None:
-            return False
+            if self.stage != "bootstrap":
+                return False
+            proof = self.ownership_proof()
+            write(self.out / "profile" / "cleanup.json", proof)
+            return bool(proof["status"] == "PASS")
         driver.deadline = self.finish - 2 * 60
         diagnostic_errors = []
         errors = {}
@@ -900,6 +1067,10 @@ class Job:
         driver.output = driver.evidence
         try:
             cleanup = driver.cleanup()
+            if cleanup.get("no_resources_started") is True and self.stage == "bootstrap":
+                proof = self.ownership_proof()
+                cleanup.update(proof)
+                errors.update(proof["errors"])
         except Exception as error:
             self.record_observation_error(error, "closeout:cluster-cleanup")
             errors["cluster_cleanup"] = str(error)
@@ -935,10 +1106,10 @@ def freeze(job: Job, cleaned: bool) -> None:
         },
     )
     record_equalities(job.out)
-    run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
+    job.run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
     shutil.copyfile(job.scratch / "index.json", job.out / "index.json")
     digest = sha(job.out / "index.json")
-    outcome = verify(job.binary, job.out, digest)
+    outcome = verify(job.binary, job.out, digest, job=job)
     write(job.args.output.parent / "verdict.json", outcome)
     if job.kind == "qualification":
         write(
@@ -955,9 +1126,12 @@ def freeze(job: Job, cleaned: bool) -> None:
         )
 
 
-def verify(binary: Path, bundle: Path, digest: str, *, retained: bool = False) -> dict[str, Any]:
+def verify(
+    binary: Path, bundle: Path, digest: str, *, retained: bool = False, job: Job | None = None
+) -> dict[str, Any]:
+    invoke = job.run if job is not None else run
     result: dict[str, Any] = json.loads(
-        run([str(binary), "replay", str(bundle), digest], timeout=180)
+        invoke([str(binary), "replay", str(bundle), digest], timeout=180)
     )
     for row in result["workflow_drain"]:
         require(
@@ -973,18 +1147,7 @@ def verify(binary: Path, bundle: Path, digest: str, *, retained: bool = False) -
 
 
 def redact(job: Job) -> bool:
-    secrets = [os.environ.get("GITHUB_TOKEN", "")]
-    if job.driver is not None:
-        secrets.extend(
-            str(getattr(job.driver, name, ""))
-            for name in (
-                "password",
-                "monitor_password",
-                "demand_token",
-            )
-        )
-    patterns = {value.encode() for value in secrets if len(value) >= 12}
-    patterns.update(base64.b64encode(value) for value in tuple(patterns))
+    patterns = credential_patterns(job.driver)
     if not patterns:
         return False
     overlap = max(map(len, patterns))
@@ -1031,6 +1194,7 @@ def main() -> int:
     job = Job(args)
     failure = None
     try:
+        job.head = admission(args)
         job.perform()
     except Exception as error:
         failure = error

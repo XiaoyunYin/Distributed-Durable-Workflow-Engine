@@ -254,6 +254,54 @@ def test_packet_without_a_verdict_is_invalid_with_its_stop_reason(tmp_path: Path
     assert "arms" not in report  # nothing is recomputed for an unsealed packet
 
 
+def bootstrap_stop(path: Path, modes: list[str]) -> Path:
+    return write_zip(
+        path,
+        {
+            "evidence/status.json": {
+                "status": "STOPPED",
+                "stage": "bootstrap",
+                "unperformed": modes,
+            },
+            "evidence/stop.json": {"detail": "bash exited 1", "stage": "bootstrap"},
+        },
+    )
+
+
+def test_bootstrap_stops_use_artifact_folder_or_filename(tmp_path: Path) -> None:
+    pair = bootstrap_stop(tmp_path / "j9a-pair-123-1" / "j9a.zip", ["off", "on"])
+    bridge = bootstrap_stop(tmp_path / "j9a-bridge-123-0.zip", ["off"])
+    packets = [j9a_report.report_packet(path, CAMPAIGN) for path in (pair, bridge)]
+    assert [(item["kind"], item["job"]) for item in packets] == [("pair", 1), ("bridge", 0)]
+    for item in packets:
+        assert item["classification"] == "unperformed"
+        assert item["detail"]["stop"]["detail"] == "bash exited 1"
+        assert not item["valid"] and not item["campaign_verified"]
+    decision = j9a_report.disposition(packets)
+    assert decision["gain_claim"] == "WITHHELD" and decision["bridge"] == "unperformed"
+    assert decision["pairs"][0] == {"job": 1, "state": "unperformed", "detail": "bash exited 1"}
+    assert "bridge is unperformed: bash exited 1" in decision["withheld_reasons"]
+
+
+def test_bootstrap_stop_duplicates_a_sealed_job(tmp_path: Path) -> None:
+    early = bootstrap_stop(tmp_path / "j9a-pair-123-1.zip", ["off", "on"])
+    sealed = pair_packet(tmp_path, 1, on_ms=100, off_ms=1000)
+    packets = [j9a_report.report_packet(path, CAMPAIGN) for path in (early, sealed)]
+    with pytest.raises(j9a_report.ReportError, match="two packets for pair job 1"):
+        j9a_report.disposition(packets)
+
+
+def test_unsealed_evidence_must_agree_with_artifact_name(tmp_path: Path) -> None:
+    path = write_zip(
+        tmp_path / "j9a-pair-123-1" / "j9a.zip",
+        {"evidence/seed-identity-1.json": {"runner": "1/hosted/2"}},
+    )
+    with pytest.raises(
+        j9a_report.ReportError, match="packet identity differs from its artifact name"
+    ):
+        j9a_report.report_packet(path, CAMPAIGN)
+
+
 def test_invalid_pair_with_a_verdict_but_invalid_sender(tmp_path: Path) -> None:
     path = pair_packet(tmp_path, 2, on_ms=100, off_ms=1000, sender_valid=False)
     report = j9a_report.report_packet(path, CAMPAIGN)
