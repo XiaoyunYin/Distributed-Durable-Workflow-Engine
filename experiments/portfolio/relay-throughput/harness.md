@@ -30,6 +30,28 @@ profiling disabled. SQL plans are
 conditional on stage evidence identifying a SQL hotspot. There is no
 tuning candidate in the initial campaign.
 
+For the R480 amendment, `j2-hosted-tools.json` records the reviewed J9a
+Python harness files used for live observation, sender supervision and
+stop evidence. The J2 checkout supplies their other dependencies, the
+pinned sender build, the historical images and the replay tools. The live
+sender runs under an observer-side supervisor. Closing its exec stdin
+requests termination. The harness allows eight seconds for that stream to
+exit, then kills the local client if needed and continues journal capture
+and episode teardown. Closeout attempts the journal, pods/events and
+database probes independently. A retained `stop.json` includes the original
+summary fields plus structured errors with their source, thread and command
+sequence where applicable. See the [runner I/O rule](protocol.md#r480-runner-io-amendment-for-the-next-campaign).
+
+The seeded sampler retains `seed-<index>/runner-io-samples.jsonl` in both
+modes. It reads only `/proc/pressure/io` and the aggregate `/proc/stat` CPU
+line before launching the armed seeded command, every 15 seconds while it
+runs, and again at checked return. The samples bracket the DB-measured
+window. The scored timestamps and the existing seeded DB and Kafka
+instrumentation stay as registered. A crossing stops the local exec and
+retains its available output. The harness tries to read the activation
+file and requests termination of the relay pod, with a five-second client
+timeout for each, before entering the regular stop and teardown path.
+
 ## Offline verification
 
 ```sh

@@ -9,17 +9,19 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event, Lock
 from typing import Any
 
+from j2_observation_errors import error_record
 from j9a_packet import record_equalities, require_measurement_margin
 from j9a_workflow import (
     J2_HEAD,
     json_bytes,
+    load_hosted_tools,
     phase_histogram,
     read,
     replay_episode,
@@ -45,6 +47,12 @@ RELAY = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
 REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
 RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
+
+
+def seeded_runner_io() -> dict[str, str]:
+    with Path("/proc/stat").open(encoding="ascii") as stream:
+        stat = stream.readline()
+    return {"stat": stat, "pressure/io": Path("/proc/pressure/io").read_text(encoding="ascii")}
 
 
 def never_images(manifest: Any) -> Iterator[object]:
@@ -148,6 +156,44 @@ class Job:
         self.layout: Path = self.out / "candidate" / "runtime"
         self.qualification: dict[str, Any] = {}
         self.job_number = int(args.job or 1)
+        self.error_lock = Lock()
+        self.error_refs: dict[int, BaseException] = {}
+        self.errors: list[dict[str, str | int | None]] = []
+
+    def record_observation_error(self, error: BaseException, source: str) -> None:
+        current: BaseException | None = error
+        with self.error_lock:
+            while current is not None and id(current) not in self.error_refs:
+                self.error_refs[id(current)] = current
+                row = {"stage": self.stage, **error_record(current, source)}
+                self.errors.append(row)
+                cause = current.__cause__ or (
+                    None if current.__suppress_context__ else current.__context__
+                )
+                # A numbered timeout already records this subprocess failure.
+                if row["command_sequence"] is not None and isinstance(
+                    cause, subprocess.TimeoutExpired
+                ):
+                    break
+                current = cause
+
+    def record_stop(self, error: Exception) -> dict[str, Any]:
+        classification = {}
+        if getattr(error, "classification", None) == "runner-io-fault":
+            classification = {
+                "classification": "runner-io-fault",
+                "runner_io_fault": getattr(error, "evidence", None),
+            }
+        record = {
+            "stage": self.stage,
+            "type": type(error).__name__,
+            "unperformed": self.pending,
+            "detail": str(error)[:500],
+            **classification,
+        }
+        with self.error_lock:
+            write(self.out / "stop.json", {**record, "errors": self.errors})
+        return classification
 
     def budget(self, completed: int) -> None:
         observed = dict(self.observed)
@@ -204,7 +250,14 @@ class Job:
                 timeout=240,
                 env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"},
             )
-        sys.path.insert(0, str(self.args.j2_source / "scripts"))
+        write(
+            self.out / "j2-hosted-tools.json",
+            {
+                "pinned_j2_head": J2_HEAD,
+                "reviewed_head": self.head,
+                "hosted_files": load_hosted_tools(self.args.j2_source),
+            },
+        )
         if self.kind != "qualification":
             self.load_qualification()
         self.budget(0)
@@ -232,6 +285,7 @@ class Job:
         self.driver = tool("j2_step_rehearsal").DrainHarness(
             self.out / "profile", self.scratch / "driver", self.checker
         )
+        self.driver.record_observation_error = self.record_observation_error
         self.driver.env.pop("GITHUB_TOKEN", None)
         self.driver.env.pop("GH_TOKEN", None)
         self.driver.live_reservation = CAP[self.kind] * 60 + 900
@@ -487,6 +541,82 @@ class Job:
         driver.output = self.out / name
         driver.output.mkdir(parents=True, exist_ok=True)
 
+    def run_seeded_window(
+        self, pod: str, verb: str, mode: str, marker: str, manifest: bytes
+    ) -> subprocess.CompletedProcess[str]:
+        driver = self.driver
+        diagnostics = tool("j2_integrated_diagnostics")
+        bracketed = tool("j2_relay_diagnostics").bracketed
+        watcher = diagnostics.RunnerIOWatch(Event())
+        interval = diagnostics.INTERVAL_SECONDS
+        args = driver.exec_args("/j9a-harness", verb, mode, marker, pod=pod, stdin=True)
+        deadline = time.monotonic() + driver.time_left(700)
+
+        with (driver.output / "runner-io-samples.jsonl").open("wb") as stream:
+
+            def sample(phase: str) -> None:
+                row: dict[str, Any] = {"phase": phase, "unix_ns": time.time_ns()}
+                try:
+                    value, bounds = bracketed(seeded_runner_io)
+                    row["runner"] = {**bounds, "value": value}
+                    fault = watcher.observe(row["runner"])
+                    if fault is not None:
+                        row["runner_io_fault"] = fault
+                except (OSError, ValueError, KeyError) as error:
+                    row["error"] = str(error)
+                    self.record_observation_error(error, "seeded-runner-sampler")
+                    watcher.observe(None)
+                stream.write(json_bytes(row))
+                stream.flush()
+                watcher.check()
+
+            sample("armed")
+            next_sample = time.monotonic() + interval
+            data: bytes | None = manifest
+            output: tuple[bytes, bytes] | None = None
+            with subprocess.Popen(
+                args,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=driver.env,
+            ) as process:
+                try:
+                    while True:
+                        remaining = min(next_sample, deadline) - time.monotonic()
+                        try:
+                            output = process.communicate(data, timeout=max(0, remaining))
+                        except subprocess.TimeoutExpired:
+                            data = None  # communicate resumes the original write and read
+                            if time.monotonic() >= deadline:
+                                sample("deadline")
+                                raise
+                        else:
+                            sample("returned")
+                            break
+                        sample("interval")
+                        next_sample = time.monotonic() + interval
+                except Exception as error:
+                    try:
+                        if process.poll() is None:
+                            process.kill()
+                        sequence = driver.command_output(*(output or process.communicate()))
+                    except Exception as stop_error:
+                        self.record_observation_error(stop_error, "seeded-command-retention")
+                        raise error from stop_error
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        raise TimeoutError(f"command-{sequence:03d}-kubectl-timeout") from error
+                    raise
+        stdout, stderr = output
+        if process.returncode != 0:
+            driver.command_output(stdout, stderr)
+        return subprocess.CompletedProcess(
+            args,
+            process.returncode,
+            stdout.decode("utf-8", "replace"),
+            stderr.decode("utf-8", "replace"),
+        )
+
     def seeded(self, mode: str, index: int) -> None:
         driver = self.driver
         harness = tool("j2_harness")
@@ -527,13 +657,39 @@ class Job:
         )
         start = time.monotonic()
         verb = "diagnostic" if self.kind == "qualification" else "seeded"
-        result = command(
-            verb,
-            mode,
-            "/j9a-marker/activation.json",
-            data=(self.out / "manifest.json").read_text(encoding="utf-8"),
-            timeout=700,
-        )
+        marker_path = "/j9a-marker/activation.json"
+
+        def retain_marker(timeout: int) -> None:
+            marker = command("activation", marker_path, timeout=timeout)
+            if marker.returncode == 0:
+                write(self.out / f"activation-{index}.json", json.loads(marker.stdout))
+
+        try:
+            result = self.run_seeded_window(
+                pod, verb, mode, marker_path, (self.out / "manifest.json").read_bytes()
+            )
+        except tool("j2_integrated_diagnostics").RunnerIOFault:
+            # The exec client can exit without terminating its remote process.
+            # Keep the marker if reachable, then request pod termination before closeout.
+            try:
+                retain_marker(5)
+            except Exception as error:
+                self.record_observation_error(error, "seeded-cancel:activation")
+            try:
+                driver.k(
+                    "-n",
+                    harness.APP,
+                    "delete",
+                    "pod",
+                    pod,
+                    "--ignore-not-found",
+                    "--grace-period=1",
+                    "--wait=false",
+                    timeout=5,
+                )
+            except Exception as error:
+                self.record_observation_error(error, "seeded-cancel:pod")
+            raise
         require(result.stdout.startswith("{"), "seeded relay returned no evidence")
         raw = json.loads(result.stdout)
         profiles = raw.pop("profiles", None)
@@ -547,9 +703,7 @@ class Job:
             ):
                 (directory / file).write_bytes(base64.b64decode(profiles[key], validate=True))
         write(self.out / f"seeded-{index}.json", raw)
-        marker = command("activation", "/j9a-marker/activation.json")
-        if marker.returncode == 0:
-            write(self.out / f"activation-{index}.json", json.loads(marker.stdout))
+        retain_marker(40)
         require(result.returncode == 0, "seeded relay did not satisfy its registered gates")
         observed = raw["evidence"]["clock"]
         # Durable DB timestamps define the rated window. Checked export may
@@ -726,21 +880,28 @@ class Job:
         if driver is None:
             return False
         driver.deadline = self.finish - 2 * 60
-        diagnostics_gap = None
+        diagnostic_errors = []
         errors = {}
+
+        def diagnostic_error(error: Exception, source: str) -> None:
+            self.record_observation_error(error, f"closeout:diagnostics:{source}")
+            diagnostic_errors.append(str(error))
+
         try:
-            driver.retain_stop()
+            driver.retain_stop(on_error=diagnostic_error)
         except Exception as error:
-            diagnostics_gap = str(error)
+            diagnostic_error(error, "stop")
         if driver.cluster_started:
             try:
                 write(driver.output / "episode-cleanup.json", driver.remove_episode())
             except Exception as error:
+                self.record_observation_error(error, "closeout:episode-cleanup")
                 errors["episode_cleanup"] = str(error)
         driver.output = driver.evidence
         try:
             cleanup = driver.cleanup()
         except Exception as error:
+            self.record_observation_error(error, "closeout:cluster-cleanup")
             errors["cluster_cleanup"] = str(error)
             cleanup = {}
         verified = not errors and cleanup.get("status") == "PASS"
@@ -750,7 +911,7 @@ class Job:
                 **cleanup,
                 "status": "PASS" if verified else "FAIL",
                 "errors": errors,
-                "diagnostics_gap": diagnostics_gap,
+                "diagnostics_gap": "; ".join(diagnostic_errors) or None,
             },
         )
         return verified
@@ -868,39 +1029,43 @@ def main() -> int:
     args.output.mkdir(parents=True)
     args.scratch.mkdir(parents=True)
     job = Job(args)
-    success = False
+    failure = None
     try:
         job.perform()
-        success = True
     except Exception as error:
-        write(
-            job.out / "stop.json",
-            {
-                "stage": job.stage,
-                "type": type(error).__name__,
-                "unperformed": job.pending,
-                "detail": str(error)[:500],
-            },
-        )
+        failure = error
+        job.record_observation_error(error, "main")
     try:
         cleaned = job.closeout()
-    except Exception:
+    except Exception as error:
         cleaned = False
+        job.record_observation_error(error, "closeout")
+        if failure is None:
+            failure = error
+    if failure is None and not cleaned:
+        failure = RuntimeError("J9A_CLEANUP_UNVERIFIED")
+        job.record_observation_error(failure, "closeout")
+    classification = job.record_stop(failure) if failure is not None else {}
     tainted = redact(job)
+    status = "PASS" if failure is None and cleaned and not tainted else "STOPPED"
     write(
         job.out / "status.json",
         {
-            "status": "PASS" if success and cleaned and not tainted else "STOPPED",
+            "status": "INVALID" if classification else status,
             "stage": job.stage,
             "unperformed": job.pending,
             "cleanup_verified": cleaned,
+            **classification,
         },
     )
-    if not success or not cleaned or tainted:
+    if status != "PASS":
         return 1
     try:
         freeze(job, cleaned)
     except Exception as error:
+        job.stage = "replay"
+        job.record_observation_error(error, "main")
+        job.record_stop(error)
         for metadata in (
             job.out / "equalities.json",
             job.out / "index.json",

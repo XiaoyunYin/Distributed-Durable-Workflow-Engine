@@ -1,0 +1,34 @@
+{
+  "q3": [
+    {
+      "upper_mono_ns": 3140333442787,
+      "value": {
+        "pressure/io": "some avg10=0.08 avg60=0.06 avg300=0.00 total=46847503",
+        "stat": "cpu  339977 0 58429 790090 11799 0 16665 27 0 0"
+      }
+    },
+    {
+      "upper_mono_ns": 3155334638791,
+      "value": {
+        "pressure/io": "some avg10=0.31 avg60=0.13 avg300=0.02 total=46983312",
+        "stat": "cpu  343572 0 59031 791381 11826 0 16912 27 0 0"
+      }
+    }
+  ],
+  "pair_1": [
+    {
+      "upper_mono_ns": 921560858056,
+      "value": {
+        "pressure/io": "some avg10=1.89 avg60=2.16 avg300=3.92 total=77594373",
+        "stat": "cpu  32933 0 13300 297257 18088 0 764 0 0 0"
+      }
+    },
+    {
+      "upper_mono_ns": 937054957732,
+      "value": {
+        "pressure/io": "some avg10=16.10 avg60=5.35 avg300=4.52 total=80162511",
+        "stat": "cpu  34205 0 13855 300426 18779 0 983 0 0 0"
+      }
+    }
+  ]
+}

@@ -30,6 +30,7 @@ from j2_checker import (
     verify_binary,
 )
 from j2_checker_report import ResourceEvidenceError, indexed_report, markers
+from j2_observation_errors import error_record, report_error
 from j2_offline import SECOND, utc_ns
 from j2_overlay import EXPORTER, J2, PROM, ROOT
 from j2_qualification_evidence import (
@@ -63,6 +64,8 @@ from j2_verify_overlay import NS, J2Driver, install_profile
 APP = "j2-volume"
 DB = "j2_volume"
 BOOTSTRAP_SECONDS = 25 * 60
+HEALTH_POLL_SECONDS = 15
+HEALTH_TRANSIENT_LIMIT = 2
 OBSERVER_LIMIT = 2 << 30
 ADMIN_SETTINGS = {"DUR050_ADMISSION_MAX_ACTIVE", "DUR050_ADMISSION_MAX_PENDING_OUTBOX"}
 METRICS = (
@@ -167,7 +170,9 @@ class ObserverEvidence(J2Driver):
             *args,
         ]
 
-    def run_stage(self, name, args, timeout, *, stdout=None, stdin=None, monitor_errors=None):
+    def run_stage(
+        self, name, args, timeout, *, stdout=None, stdin=None, monitor_errors=None, check_abort=None
+    ):
         started = time.monotonic()
         status = None
         error_path = self.output / f"{name}.stderr"
@@ -188,6 +193,8 @@ class ObserverEvidence(J2Driver):
                                 break
                             if monitor_errors:
                                 raise monitor_errors[0]
+                            if check_abort is not None:
+                                check_abort()
                             remaining = deadline - time.monotonic()
                             if remaining <= 0 and deadline == self.deadline:
                                 self.time_left(timeout)
@@ -704,22 +711,46 @@ def prometheus(driver):
             process.terminate()
 
 
+def poll_health(driver, expected, stopped, errors):
+    consecutive = 0
+    while not stopped.wait(HEALTH_POLL_SECONDS):
+        try:
+            driver.health(expected)
+        except Exception as error:
+            report_error(driver, error, "health-monitor")
+            consecutive += 1
+            try:
+                with (driver.output / "health-errors.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(error_record(error, "health-monitor")) + "\n")
+            except OSError as retained_error:
+                report_error(driver, retained_error, "health-monitor-retention")
+                errors.append(retained_error)
+                return
+            if not isinstance(error, OSError):
+                errors.append(error)
+                return
+            if consecutive > HEALTH_TRANSIENT_LIMIT:
+                failure = ResourceEvidenceError("J2_HEALTH_POLL_FAILURE_LIMIT")
+                failure.__cause__ = error
+                report_error(driver, failure, "health-monitor")
+                errors.append(failure)
+                return
+        else:
+            consecutive = 0
+
+
 @contextmanager
 def watch(driver):
     expected = driver.inventory()
     driver.health(expected)
     stopped = threading.Event()
     errors = []
-
-    def poll():
-        while not stopped.wait(15):
-            try:
-                driver.health(expected)
-            except Exception as error:
-                errors.append(error)
-                stopped.set()
-
-    thread = threading.Thread(target=poll, daemon=True)
+    thread = threading.Thread(
+        target=poll_health,
+        args=(driver, expected, stopped, errors),
+        name="j2-health-monitor",
+        daemon=True,
+    )
     thread.start()
     try:
         yield expected, errors
@@ -727,6 +758,8 @@ def watch(driver):
         stopped.set()
         thread.join(45)
         require(not thread.is_alive(), "resource monitor did not stop")
+    if errors:
+        raise errors[0]
 
 
 def populate(driver, count, plan, monitor_errors):

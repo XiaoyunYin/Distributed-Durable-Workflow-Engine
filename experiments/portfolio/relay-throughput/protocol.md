@@ -266,6 +266,93 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | Campaign | Run | Reviewed head | Job | Disposition | Runner time consumed | Unperformed |
 | --- | --- | --- | --- | --- | --- | --- |
 | `j9a-q1-196a7995` | `46282237863`, attempt 1 | `196a799533fc0f1a4428b870be5451a462129902` | Qualification 0 | Invalid setup. The migration pod reported `ErrImageNeverPull`. | 6 min 46 s | Both seeded arms and the qualification workflow episode |
+| `j9a-q3-60f049e2` | `46588220857`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Qualification 0 | PASS | 67 min 39 s | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 1 | INVALID / UNPERFORMED. `workflow-off` stopped on `command-119-docker-timeout` with evidence of a hosted I/O stall and invalid sender delivery. | 52 min 38 s | Off workflow verdict and both on episodes |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 2 | Completed. Results pending report. | 116 min 5 s (packet clock) | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 3 | Completed. Results pending report. | 112 min 10 s (packet clock) | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Bridge 0 | Completed. Results pending report. | 55 min 39 s (packet clock) | None |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
+
+## R480 runner I/O amendment for the next campaign
+
+Register this rule before qualification at the next reviewed head. Apply it
+symmetrically to both modes and both execution orders in the seeded
+no-arrival service windows and matched J2 workflow episodes. Apply the same
+rule in qualification and in the historical bridge workflow episode.
+
+Read the runner's `/proc/pressure/io` and aggregate `/proc/stat` CPU line
+together at a 15 s cadence. During workflow episodes, the attribution sampler
+reads the runner before the PostgreSQL and Kafka probes, through the return
+or unwind of the J2 drain exercise. For each seeded arm, take an initial
+reading just before launching the armed command, sample every 15 s while it
+runs, and take a final reading at checked return. This brackets activation
+and the end of the measured service window, including short arms that end
+between regular polls. The seeded sampler reads only those two proc files.
+Both modes use the same instrumentation. The DB-clock activation marker,
+release bracket, 600 s cutoff and durable publication denominator are as
+registered above.
+
+Classify an arm as **`runner-io-fault` (INVALID)** on the first sample with
+both `some avg10` **≥10.00%** and interval iowait **≥10.00%**.
+Iowait is 100 times the change in aggregate iowait ticks divided by the sum
+of changes in user, nice, system, idle, iowait, IRQ, softirq and steal ticks
+between consecutive retained runner samples. Guest ticks are already counted.
+A first sample, a missing or malformed reading, regressing counters, or a
+nonpositive tick interval cannot establish a crossing. Resume from a fresh
+adjacent valid pair after a missing or malformed reading.
+
+The q3 qualification and both completed pairs supply the healthy comparison.
+The floors come from workflow streams only. The q3 seeded packets carry DB
+and relay cgroup resource samples and contain no host PSI or aggregate
+iowait samples for a seeded window. These are maxima across each retained
+workflow stream, rounded independently to two decimals. The two maxima need
+not occur in the same sample.
+
+| q3 job | Workflow mode | Runner samples | Max `some avg10` | Max interval iowait |
+| --- | --- | ---: | ---: | ---: |
+| Qualification 0 | on | 184 | 0.31% | 0.47% |
+| Pair 2, first | on | 190 | 1.19% | 0.91% |
+| Pair 2, second | off | 196 | 1.05% | 0.90% |
+| Pair 3, first | off | 194 | 0.60% | 0.55% |
+| Pair 3, second | on | 184 | 0.49% | 0.53% |
+| Bridge 0 | off | 195 | 0.80% | 0.62% |
+| Pair 1, stopped | off | 151 | 78.85% | 78.62% |
+
+The 10% floors leave more than eightfold headroom over both healthy maxima.
+Pair 1 had 78 joint crossings. Its first was 16.10% pressure and 11.70%
+iowait, 15.034 s after scheduled origin at the runner read's upper bracket.
+At peak pressure, iowait was 71.35%. Requiring both signals corroborates
+runner-visible I/O wait within the sample interval. The counters measure the
+shared runner and cannot identify which workload or infrastructure component
+caused the pressure.
+Freeze the floors across qualification and measurement.
+
+On a crossing, interrupt the seeded exec or signal the active workflow
+sender to stop, then begin closeout without waiting for the scheduled end.
+Record the invalid arm, unperformed cells and the crossing with its prior
+sample bracket in `stop.json` and `status.json`. Retain the runner samples
+in the packet and all main, health and sampler errors in `stop.json`.
+Preserve partial sender records, terminal polls, retained PostgreSQL, Kafka
+and runner samples, and available closeout state and errors. Report observed
+application symptoms, including delivery
+misses, backlog, database waits and any integrity or drain findings alongside
+the runner classification. A crossing invalidates the pair and uses up its
+first attempt. No selective retry. Sender, checker, scrape coverage and
+checked drain validity requirements still apply. Pair 1's original packet
+retains 1,003 non-accepted offers, 15,961 successful workflows and 11,377
+unpublished outbox rows at stop. Its ledger disposition uses the original
+sender-validity rule. The three-pair q3 campaign claim is withheld.
+
+The pre-stop terminal observer continues after a transient `OSError`, with
+each error retained. Fail with `J2_TERMINAL_POLL_GAP` when more than 30 s
+elapses since the most recent successful poll completion or polling startup.
+This covers two full 8 s command timeouts and their 4 s waits with room for
+the recovery read. The check runs at polling boundaries and preserves the
+existing command timeout. A missed read only widens the conservative
+first-observed timestamp bound. The separate 5 s gate-series coverage and
+the registered send, drain and checker rules still apply. The 15 s health
+monitor tolerates two consecutive `OSError`s and fails closed on the third
+with `J2_HEALTH_POLL_FAILURE_LIMIT`. A successful health poll resets the
+counter. Resource or integrity findings stop on the first observation.

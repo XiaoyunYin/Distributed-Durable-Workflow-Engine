@@ -7,21 +7,227 @@ import time
 import zipfile
 from argparse import Namespace
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import j2_integrated_diagnostics as diagnostics  # noqa: E402
+import j2_schedule_rehearsal as rehearsal  # noqa: E402
 import j9a_hosted  # noqa: E402
 import j9a_packet  # noqa: E402
+import j9a_workflow  # noqa: E402
 
 CANDIDATE = "localhost:5001/dur053-runtime@sha256:" + "a" * 64
 BASELINE = "localhost:5001/dur053-runtime@sha256:" + "b" * 64
 WORKER = "localhost:5001/dur053-worker@sha256:" + "c" * 64
 NODES = ("j9a-measure-control-plane", "j9a-measure-worker")
 ADDRESSES = {"192.0.2.1": "192.0.2.10"}
+RUNNER_IO = Path(__file__).with_name("fixtures") / "j9a-runner-io.json"
+
+
+def fixture_samples(name: str) -> list[dict[str, Any]]:
+    return json.loads(RUNNER_IO.read_bytes())[name]
+
+
+def test_runner_io_classifies_pair_1_and_leaves_q3_running() -> None:
+    for name in ("pair_1", "q3"):
+        cancelled = Event()
+        watcher = diagnostics.RunnerIOWatch(cancelled)
+        first, second = fixture_samples(name)
+        assert watcher.observe(first) is None
+        assert not cancelled.is_set()
+        fault = watcher.observe(second)
+        if name == "pair_1":
+            assert fault["some_avg10_percent"] == 16.10
+            assert fault["iowait_percent"] == pytest.approx(11.69997)
+            assert cancelled.is_set()
+            with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault"):
+                watcher.check()
+        else:
+            assert fault is None and not cancelled.is_set()
+            watcher.check()
+
+
+def test_runner_io_does_not_join_samples_across_a_read_gap() -> None:
+    cancelled = Event()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    first, second = fixture_samples("pair_1")
+    watcher.observe(first)
+    watcher.observe(None)
+    assert watcher.observe(second) is None
+    assert not cancelled.is_set()
+
+
+@pytest.mark.parametrize("mode", ["off", "on"])
+def test_workflow_runner_fault_signals_sender_and_keeps_concurrent_main_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    watchers = []
+
+    def samples(driver: Any, *, campaign: bool, runner_io: Any) -> Any:
+        assert campaign
+        watchers.append(runner_io)
+        return nullcontext()
+
+    def drain(driver: Any, schedule: Any, **kwargs: Any) -> None:
+        cancelled = kwargs["cancelled"]
+        assert kwargs["execute"].keywords["cancelled"] is cancelled
+        for row in fixture_samples("pair_1"):
+            watchers[0].observe(row)
+        assert cancelled.is_set()
+        with pytest.raises(diagnostics.RunnerIOFault):
+            kwargs["check_abort"]()
+        raise TimeoutError("command-119-docker-timeout")
+
+    tools = {
+        "j2_step_rehearsal": SimpleNamespace(exercise_drain=drain),
+        "j2_schedule_rehearsal": SimpleNamespace(STEP_JOURNAL="journal", run_precommitted=Mock()),
+        "j2_harness": SimpleNamespace(APP="app"),
+        "j2_integrated_diagnostics": SimpleNamespace(
+            RunnerIOWatch=diagnostics.RunnerIOWatch, attribution_samples=samples
+        ),
+        "j2_drain": SimpleNamespace(DrainExpired=type("DrainExpired", (Exception,), {})),
+    }
+    monkeypatch.setattr(j9a_workflow, "tool", tools.__getitem__)
+    monkeypatch.setattr(j9a_workflow, "install", Mock())
+    driver = SimpleNamespace(
+        pod=lambda *_: {"metadata": {"name": "observer"}},
+        kube=lambda *_: {"items": []},
+        install_checker=Mock(),
+        record_observation_error=Mock(),
+    )
+    with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault") as raised:
+        j9a_workflow.run_episode(
+            driver, tmp_path / "sender", tmp_path / "pin", "campaign", 1, mode, "pair"
+        )
+    assert str(raised.value.__cause__) == "command-119-docker-timeout"
+    driver.record_observation_error.assert_called_once_with(raised.value.__cause__, "main")
+
+
+@pytest.mark.parametrize("stream_stalls", [False, True])
+def test_cancellable_sender_bounds_stop_when_kubectl_stalls(
+    monkeypatch: pytest.MonkeyPatch, stream_stalls: bool
+) -> None:
+    cancelled = Event()
+    process = Mock()
+
+    def running() -> None:
+        cancelled.set()
+
+    process.poll.side_effect = running
+    process.returncode = 1
+    if stream_stalls:
+        process.wait.side_effect = [rehearsal.subprocess.TimeoutExpired("kubectl", 8), 1]
+    popen = MagicMock()
+    popen.return_value.__enter__.return_value = process
+    monkeypatch.setattr(rehearsal.subprocess, "Popen", popen)
+    driver = SimpleNamespace(
+        time_left=lambda seconds: seconds,
+        env={},
+        command_output=Mock(
+            return_value=42,
+        ),
+    )
+    args = ["-n", "app", "exec", "observer", "--"]
+    if stream_stalls:
+        with pytest.raises(TimeoutError, match="command-042-kubectl-timeout"):
+            rehearsal.cancellable_sender(driver, args, ["sender"], 2220, cancelled)
+        process.kill.assert_called_once()
+    else:
+        result = rehearsal.cancellable_sender(driver, args, ["sender"], 2220, cancelled)
+        assert result.returncode == 1
+        process.kill.assert_not_called()
+    assert "-i" in popen.call_args.args[0]
+    process.stdin.close.assert_called_once()
+    assert process.wait.call_args_list[0].kwargs == {"timeout": 8}
+    driver.command_output.assert_called_once()
+
+
+def test_stop_json_retains_all_errors_and_marks_runner_fault_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "evidence"
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: "a" * 40)
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted",
+            "--kind",
+            "pair",
+            "--job",
+            "1",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "a" * 40,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(output),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+
+    def perform(job: j9a_hosted.Job) -> None:
+        job.stage = "workflow-off"
+        monitor = Thread(
+            name="health-test",
+            target=job.record_observation_error,
+            args=(
+                TimeoutError("command-120-kubectl-timeout"),
+                "health-monitor",
+            ),
+        )
+
+        def sample() -> None:
+            for sequence in (118, 121):
+                job.record_observation_error(
+                    TimeoutError(f"command-{sequence}-docker-timeout"),
+                    "attribution-sampler:kafka_groups",
+                )
+
+        sampler = Thread(name="sampler-test", target=sample)
+        for worker in (monitor, sampler):
+            worker.start()
+            worker.join()
+        watcher = diagnostics.RunnerIOWatch(Event())
+        for row in fixture_samples("pair_1"):
+            watcher.observe(row)
+        try:
+            raise TimeoutError("command-119-docker-timeout")
+        except TimeoutError as error:
+            raise watcher.error from error
+
+    def closeout(job: j9a_hosted.Job) -> bool:
+        job.record_observation_error(OSError("command-122-docker-timeout"), "closeout:diagnostics")
+        return True
+
+    monkeypatch.setattr(j9a_hosted.Job, "perform", perform)
+    monkeypatch.setattr(j9a_hosted.Job, "closeout", closeout)
+    assert j9a_hosted.main() == 1
+    stop = j9a_hosted.read(output / "stop.json")
+    assert stop["stage"] == "workflow-off" and stop["unperformed"] == ["off", "on"]
+    assert stop["type"] == "RunnerIOFault" and stop["detail"].startswith("runner-io-fault:")
+    assert stop["runner_io_fault"]["some_avg10_percent"] == 16.10
+    assert j9a_hosted.read(output / "status.json")["status"] == "INVALID"
+    assert j9a_hosted.read(output / "status.json")["classification"] == "runner-io-fault"
+    assert {(row["command_sequence"], row["source"], row["thread"]) for row in stop["errors"]} == {
+        (118, "attribution-sampler:kafka_groups", "sampler-test"),
+        (119, "main", "MainThread"),
+        (120, "health-monitor", "health-test"),
+        (121, "attribution-sampler:kafka_groups", "sampler-test"),
+        (122, "closeout:diagnostics", "MainThread"),
+        (None, "main", "MainThread"),
+    }
 
 
 def candidate_pull(node: str) -> tuple[str, ...]:
@@ -119,9 +325,9 @@ class FakeDriver:
     def transport(self, name: str, *, empty: bool) -> None:
         assert empty
 
-    def retain_stop(self) -> None:
+    def retain_stop(self, *, on_error: Any) -> None:
         self.events.append(("retain-stop",))
-        raise ValueError('relation "engine.workflow_executions" does not exist')
+        on_error(ValueError('relation "engine.workflow_executions" does not exist'), "database")
 
     def remove_episode(self) -> dict[str, object]:
         self.events.append(("remove-episode",))
@@ -190,6 +396,7 @@ def hosted_job(
     monkeypatch.setattr(j9a_hosted, "admission", lambda args: "a" * 40)
     monkeypatch.setattr(j9a_hosted, "run", fake_run)
     monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+    monkeypatch.setattr(j9a_hosted, "load_hosted_tools", lambda _: {})
     monkeypatch.setattr(j9a_hosted, "schedule", lambda *args: {"seed": 1})
     monkeypatch.setattr(j9a_hosted.Job, "accepted_baseline", lambda self: None)
     monkeypatch.setattr(j9a_hosted.Job, "budget", lambda self, completed: None)
@@ -209,6 +416,157 @@ def hosted_job(
         )
     )
     return job, driver
+
+
+@pytest.mark.parametrize("mode", ["off", "on"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_seeded_runner_io_stops_only_on_crossing(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    crossing: bool,
+) -> None:
+    job, fake = hosted_job
+    namespace, pod = "j2-harness", "relay-name"
+    marker_path = "/j9a-marker/activation.json"
+    marker = {"activation": "2026-12-01T12:00:00Z"}
+    result = {"evidence": {"clock": {**marker, "release_upper": "2026-12-01T12:00:00.001Z"}}}
+    reads = fixture_samples("pair_1" if crossing else "q3")
+    if not crossing:
+        final = {**reads[-1], "upper_mono_ns": reads[-1]["upper_mono_ns"] + 1}
+        reads.append(final)
+    stamps = iter(reads)
+
+    def bracketed(probe: Any) -> tuple[dict[str, str], dict[str, int]]:
+        row = next(stamps)
+        assert probe is j9a_hosted.seeded_runner_io
+        return row["value"], {"upper_mono_ns": row["upper_mono_ns"]}
+
+    tools = {
+        "j2_harness": SimpleNamespace(APP=namespace, DB="db", OTHER="other"),
+        "j2_verify_overlay": SimpleNamespace(apply_app=Mock()),
+        "j2_integrated_diagnostics": diagnostics,
+        "j2_relay_diagnostics": SimpleNamespace(bracketed=bracketed),
+    }
+    monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+
+    process = Mock(returncode=0)
+    process.poll.return_value = None if crossing else 0
+    process.communicate.side_effect = [
+        j9a_hosted.subprocess.TimeoutExpired("kubectl", 15),
+        (b"partial" if crossing else j9a_hosted.json_bytes(result), b""),
+    ]
+    popen = MagicMock()
+    popen.return_value.__enter__.return_value = process
+    monkeypatch.setattr(j9a_hosted.subprocess, "Popen", popen)
+
+    driver = SimpleNamespace(
+        env=fake.env,
+        transport=Mock(return_value={}),
+        pod=Mock(return_value={"metadata": {"name": pod}}),
+        k=Mock(
+            side_effect=[
+                SimpleNamespace(returncode=0),
+                SimpleNamespace(returncode=0, stdout=json.dumps(marker)),
+                SimpleNamespace(returncode=0),
+            ]
+        ),
+        exec_args=Mock(return_value=["kubectl", "exec", "...test..."]),
+        time_left=Mock(return_value=700),
+        command_output=Mock(return_value=1),
+    )
+    job.driver = driver
+    job.kind = "pair"
+    job.args.job = 1 if mode == "off" else 2
+    job.pending = [mode, "on" if mode == "off" else "off"]
+    job.fixture.write_bytes(b"{}")
+    manifest = b"[]\n"
+    (job.out / "manifest.json").write_bytes(manifest)
+    monkeypatch.setattr(job, "configure", Mock())
+    monkeypatch.setattr(job, "arm_identity", Mock(return_value={"mode": mode}))
+
+    if crossing:
+        stop = Mock(return_value=True)
+        workflow = Mock()
+        monkeypatch.setattr(job, "bootstrap", Mock())
+        monkeypatch.setattr(job, "workflow", workflow)
+        monkeypatch.setattr(job, "closeout", stop)
+        monkeypatch.setattr(j9a_hosted, "Job", lambda _: job)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "j9a_hosted",
+                "--kind",
+                "pair",
+                "--campaign",
+                "j9a-test",
+                "--reviewed-head",
+                "unused",
+                "--j2-source",
+                "unused",
+                "--output",
+                str(job.out.parent / "unused-output"),
+                "--scratch",
+                str(job.scratch.parent / "unused-scratch"),
+            ],
+        )
+        assert j9a_hosted.main() == 1
+        stop.assert_called_once_with()
+        workflow.assert_not_called()
+        process.kill.assert_called_once_with()
+        driver.command_output.assert_called_once_with(b"partial", b"")
+        driver.k.assert_called_with(
+            "-n",
+            namespace,
+            "delete",
+            "pod",
+            pod,
+            "--ignore-not-found",
+            "--grace-period=1",
+            "--wait=false",
+            timeout=5,
+        )
+        assert driver.k.call_count == 3
+        assert process.communicate.call_args_list[1] == call()
+        receipt = j9a_hosted.read(job.out / "stop.json")
+        status = j9a_hosted.read(job.out / "status.json")
+        assert status["status"] == "INVALID"
+        assert status["stage"] == receipt["stage"] == f"seeded-{mode}"
+        assert status["classification"] == receipt["classification"] == "runner-io-fault"
+        assert status["unperformed"] == receipt["unperformed"] == job.pending
+        assert status["runner_io_fault"] == receipt["runner_io_fault"]
+        assert [error["type"] for error in receipt["errors"]] == ["RunnerIOFault"]
+        assert not (job.out / "seeded-1.json").exists()
+    else:
+        job.seeded(mode, 1)
+        process.kill.assert_not_called()
+        driver.command_output.assert_not_called()
+        assert process.communicate.call_args_list[1].args == (None,)
+        assert process.communicate.call_args_list[1].kwargs["timeout"] == pytest.approx(15, abs=1)
+        assert driver.k.call_count == 2
+        assert j9a_hosted.read(job.out / "seeded-1.json") == result
+        assert not (job.out / "stop.json").exists()
+
+    driver.exec_args.assert_called_once_with(
+        "/j9a-harness",
+        "seeded",
+        mode,
+        marker_path,
+        pod=pod,
+        stdin=True,
+    )
+    assert process.communicate.call_args_list[0].args == (manifest,)
+    assert process.communicate.call_args_list[0].kwargs["timeout"] == pytest.approx(15, abs=1)
+    assert j9a_hosted.read(job.out / "activation-1.json") == marker
+    path = job.out / "seed-1" / "runner-io-samples.jsonl"
+    retained = [json.loads(line) for line in path.read_bytes().splitlines()]
+    expected = ["armed", "interval"] if crossing else ["armed", "interval", "returned"]
+    assert [row["phase"] for row in retained] == expected
+    if crossing:
+        assert retained[-1]["runner_io_fault"] == status["runner_io_fault"]
+    else:
+        assert all("runner_io_fault" not in row for row in retained)
 
 
 class PollClock:

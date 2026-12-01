@@ -21,6 +21,44 @@ from test_j2_schedule import arrival, encoded, stock_plan  # noqa: E402
 S = drain.SECOND
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_pre_stop_terminal_poll_tolerates_timeout_until_gap(fails):
+    current = 0
+    errors, completed = [], []
+
+    def wait(seconds):
+        nonlocal current
+        current += int(seconds * S)
+
+    def observe():
+        if fails or not errors:
+            wait(8)
+            raise TimeoutError(f"command-{119 + len(errors)}-docker-timeout")
+        return ["terminal"], {"upper_mono_ns": current}
+
+    def retain():
+        step.retain_terminal_polls(
+            40 * S,
+            observe,
+            lambda ids, bracket: completed.append((ids, bracket["upper_mono_ns"])),
+            lambda error, at: errors.append((str(error), at)),
+            lambda: None,
+            now=lambda: current,
+            wait=wait,
+        )
+
+    if fails:
+        with pytest.raises(step.TerminalPollGap, match="J2_TERMINAL_POLL_GAP"):
+            retain()
+        assert errors == [(f"command-{119 + i}-docker-timeout", (8 + 12 * i) * S) for i in range(3)]
+        assert not completed
+    else:
+        retain()
+        assert errors == [("command-119-docker-timeout", 8 * S)]
+        assert completed[0] == (["terminal"], 12 * S)
+        assert completed[-1][1] == 36 * S
+
+
 def expected(keys):
     return {
         key: {"hash": key + "-hash", "namespace": "j2", "scheduled_ns": 2 * S, "result": 5}

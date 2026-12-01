@@ -826,30 +826,43 @@ class Harness(J2Driver):
         self.transport("after-population", empty=False)
         write(self.output / "seeded-db.json", json.loads(self.sql(QUIET_SQL, DB)))
 
-    def retain_stop(self):
+    def retain_stop(self, *, on_error=None):
         self.deadline = time.monotonic() + CLOSEOUT_SECONDS
+
+        def attempt(source, probe):
+            try:
+                probe()
+            except Exception as error:
+                if on_error is None:
+                    raise
+                on_error(error, source)
+
         if self.cluster_started:
             journal = self.output / self.journal_name
-            if self.observer and (not journal.exists() or not journal.stat().st_size):
-                raw = self.k(
-                    "-n",
-                    APP,
-                    "exec",
-                    self.observer,
-                    "--",
-                    "cat",
-                    self.pod_journal,
-                    allowed=True,
-                    timeout=10,
-                )
-                if raw.stdout:
-                    journal.write_text(raw.stdout, encoding="utf-8")
-            for ns in (APP, NS):
+
+            def retain_journal():
+                if self.observer and (not journal.exists() or not journal.stat().st_size):
+                    raw = self.k(
+                        "-n",
+                        APP,
+                        "exec",
+                        self.observer,
+                        "--",
+                        "cat",
+                        self.pod_journal,
+                        allowed=True,
+                        timeout=10,
+                    )
+                    if raw.stdout:
+                        journal.write_text(raw.stdout, encoding="utf-8")
+
+            def retain_pods(ns):
                 probe = self.k(
                     "-n", ns, "get", "pods,events", "-o", "json", allowed=True, timeout=15
                 )
                 (self.output / f"{ns}-at-stop.json").write_text(probe.stdout, encoding="utf-8")
-            if DB in self.databases:
+
+            def retain_database():
                 write(
                     self.output / "db-at-stop.json",
                     {
@@ -861,6 +874,12 @@ class Harness(J2Driver):
                         "counts": json.loads(self.sql(QUIET_SQL, DB)),
                     },
                 )
+
+            attempt("journal", retain_journal)
+            for ns in (APP, NS):
+                attempt(ns, lambda ns=ns: retain_pods(ns))
+            if DB in self.databases:
+                attempt("database", retain_database)
 
 
 def hosted_dispatch():

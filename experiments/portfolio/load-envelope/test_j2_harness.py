@@ -24,6 +24,36 @@ ATTEMPT = "2"
 HEAD = "a" * 40
 
 
+def test_stop_diagnostics_attempt_other_probes_after_journal_timeout(tmp_path):
+    calls = []
+
+    def command(*args, **kwargs):
+        calls.append(args)
+        if "exec" in args:
+            raise TimeoutError("command-122-kubectl-timeout")
+        return CompletedProcess(args, 0, "{}", "")
+
+    driver = SimpleNamespace(
+        cluster_started=True,
+        output=tmp_path,
+        observer="observer",
+        journal_name="sender-journal.jsonl",
+        pod_journal="/evidence/sender-journal.jsonl",
+        databases={harness.DB},
+        k=command,
+        sql=lambda sql, db: "{}" if sql == harness.QUIET_SQL else "a|SUCCEEDED",
+    )
+    errors = []
+    harness.Harness.retain_stop(
+        driver, on_error=lambda error, source: errors.append((error, source))
+    )
+    assert [(str(error), source) for error, source in errors] == [
+        ("command-122-kubectl-timeout", "journal")
+    ]
+    assert len(calls) == 3
+    assert json.loads((tmp_path / "db-at-stop.json").read_bytes())["states"] == ["a|SUCCEEDED"]
+
+
 @pytest.fixture
 def identity_env(monkeypatch):
     for key, value in {

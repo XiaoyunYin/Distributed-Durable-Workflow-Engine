@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from threading import Event, Thread
 
 from j2_harness import APP, REPLICAS, partition_end_offsets
+from j2_observation_errors import report_error
 from j2_offline import SECOND
 from j2_qualification_evidence import DRAIN_SECONDS, read, require, write
 from j2_schedule import timestamp
@@ -70,6 +71,7 @@ def retain_logs(driver):
         try:
             pods = driver.kube("pods", "-n", APP, "-l", f"app={role}", timeout=10)["items"]
         except READ_ERRORS as error:
+            report_error(driver, error, f"relay-attribution-logs:{role}")
             records.append({"role": role, "error": str(error)})
             continue
         if len(pods) != REPLICAS[role]:
@@ -101,6 +103,7 @@ def retain_logs(driver):
                 )
                 require(result.returncode == 0, f"could not capture {role} logs for {name}")
             except READ_ERRORS as error:
+                report_error(driver, error, f"relay-attribution-logs:{role}")
                 record["error"] = str(error)
             records.append(record)
     return records
@@ -163,6 +166,7 @@ class DrainOffsets:
                 ).stdout
                 return {"offsets": partition_end_offsets(raw), "raw": raw}
             except READ_ERRORS as error:
+                report_error(self.driver, error, f"kafka-offset-sampler:{phase}")
                 return {"error": str(error)}
 
         result, bracket = bracketed(offsets)
@@ -181,6 +185,7 @@ class DrainOffsets:
             try:
                 self.capture("during-drain")
             except OSError as error:
+                report_error(self.driver, error, "kafka-offset-sampler")
                 self.poll_error = str(error)
                 break
             target += OFFSET_INTERVAL * SECOND
@@ -237,6 +242,7 @@ def relay_attribution(driver, schedule, stop_mono, work_deadline, target):
         try:
             record[label] = probe()
         except READ_ERRORS as error:
+            report_error(driver, error, f"relay-attribution:{label}")
             record["errors"][label] = str(error)
 
     start = schedule["stop_ns"]
