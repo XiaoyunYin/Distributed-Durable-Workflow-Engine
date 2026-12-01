@@ -26,11 +26,13 @@ def read(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
+def json_bytes(data: object) -> bytes:
+    return (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
 def write(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
-    )
+    path.write_bytes(json_bytes(data))
 
 
 def require(condition: bool, diagnostic: str) -> None:

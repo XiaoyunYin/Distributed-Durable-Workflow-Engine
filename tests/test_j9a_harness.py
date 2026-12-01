@@ -416,3 +416,167 @@ def test_j9a_packet_refuses_path_escape(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="unsafe"):
         j9a_packet.unpack(artifact, tmp_path / "out")
     assert not (tmp_path / "outside").exists()
+
+
+@pytest.fixture
+def sealed_packet_source(tmp_path: Path) -> tuple[Path, Path]:
+    source = tmp_path / "source"
+    evidence = source / "evidence"
+    arm = evidence / "profile/workflow-arm-1"
+    j9a_hosted.write(evidence / "status.json", {"status": "PASS"})
+    for name, data in {
+        "snapshot.json": {"ids": ["wf-1", "wf-2"]},
+        "recomputed-snapshot.json": {"ids": ["wf-1", "wf-2"]},
+        "live-checker.json": {"status": "PASS", "ids": ["wf-1", "wf-2"]},
+        "recomputed-checker.json": {"status": "PASS"},
+    }.items():
+        j9a_hosted.write(arm / name, data)
+    j9a_packet.record_equalities(evidence)
+    inputs = {
+        path.relative_to(evidence).as_posix(): j9a_hosted.sha(path)
+        for path in evidence.rglob("*")
+        if path.is_file()
+    }
+    j9a_hosted.write(evidence / "index.json", {"schema": "j9a.bundle.v1", "inputs": inputs})
+    return source, arm
+
+
+def test_j9a_deduplicates_and_replays_verdict(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, arm = sealed_packet_source
+    member = arm.relative_to(source).as_posix()
+    verdict = {"workflow_drain": [{"mode": "on", "checked_episode_path": "profile/workflow-arm-1"}]}
+    j9a_hosted.write(source / "verdict.json", verdict)
+    monkeypatch.setattr(j9a_packet, "LARGE_JSON", 8)
+    packet = tmp_path / "j9a.zip"
+    j9a_packet.pack(source, packet)
+    with zipfile.ZipFile(packet) as archive:
+        assert f"{member}/recomputed-snapshot.json" not in archive.namelist()
+        assert archive.getinfo(f"{member}/snapshot.json").compress_type == zipfile.ZIP_LZMA
+        assert {f"{member}/{kind}-checker.json" for kind in ("live", "recomputed")} <= set(
+            archive.namelist()
+        )
+        equality = json.loads(archive.read("evidence/equalities.json"))
+        assert equality["profile/workflow-arm-1/recomputed-snapshot.json"] == {
+            "sha256": j9a_hosted.sha(arm / "snapshot.json"),
+            "source": "profile/workflow-arm-1/snapshot.json",
+        }
+    unpacked = tmp_path / "unpacked"
+    j9a_packet.unpack(packet, unpacked)
+    for path in arm.iterdir():
+        assert path.read_bytes() == (unpacked / member / path.name).read_bytes()
+
+    def replay(path: Path, mode: str, bundle: Path) -> dict[str, str]:
+        assert (path / "snapshot.json").read_bytes() == (
+            path / "recomputed-snapshot.json"
+        ).read_bytes()
+        return {"mode": mode, "checked_episode_path": path.relative_to(bundle).as_posix()}
+
+    monkeypatch.setattr(j9a_hosted, "run", lambda *args, **kwargs: json.dumps(verdict))
+    monkeypatch.setattr(j9a_hosted, "replay_episode", replay)
+    bundle = unpacked / "evidence"
+    digest = j9a_hosted.sha(bundle / "index.json")
+    outcome = j9a_hosted.verify(Path("synthetic"), bundle, digest, retained=True)
+    assert j9a_hosted.json_bytes(outcome) == (source / "verdict.json").read_bytes()
+    j9a_hosted.write(unpacked / "verdict.json", {"workflow_drain": []})
+    with pytest.raises(ValueError, match="differs from retained verdict"):
+        j9a_hosted.verify(Path("synthetic"), bundle, digest, retained=True)
+
+
+@pytest.mark.parametrize(
+    ("corruption", "diagnostic"),
+    [
+        ("equality", "unbound J9a equality record"),
+        ("anchor", "J9a equality source hash differs"),
+        ("missing", "missing or has extra indexed evidence"),
+    ],
+)
+def test_j9a_unpack_rejects_corrupt_evidence(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    corruption: str,
+    diagnostic: str,
+) -> None:
+    source, arm = sealed_packet_source
+    packet, corrupt = tmp_path / "j9a.zip", tmp_path / "corrupt.zip"
+    j9a_packet.pack(source, packet)
+    member = arm.relative_to(source).as_posix()
+    with zipfile.ZipFile(packet) as good, zipfile.ZipFile(corrupt, "w") as bad:
+        for name in good.namelist():
+            data = good.read(name)
+            if corruption == "missing" and name == f"{member}/recomputed-checker.json":
+                continue
+            if corruption == "equality" and name == "evidence/equalities.json":
+                data = b"{}"
+            if corruption == "anchor" and name == f"{member}/snapshot.json":
+                data = b'{"ids":[]}'
+            bad.writestr(name, data)
+    with pytest.raises(ValueError, match=diagnostic):
+        j9a_packet.unpack(corrupt, tmp_path / "unpacked")
+
+
+def test_j9a_qualification_forecast_and_admission(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, _ = sealed_packet_source
+    draft = {
+        "head": "a" * 40,
+        "campaign": "j9a-synthetic",
+        "status": "PASS",
+        "attempt": 1,
+        "index_sha256": j9a_hosted.sha(source / "evidence/index.json"),
+    }
+    j9a_hosted.write(source / "qualification.json", draft)
+    packet = tmp_path / "j9a.zip"
+    j9a_packet.pack(source, packet)
+    receipt = tmp_path / "j9a.qualification.json"
+    folder = tmp_path / "qualification"
+    j9a_packet.unpack(packet, folder, receipt)
+    report = j9a_hosted.read(folder / "qualification.json")["packet"]
+    compressed = packet.stat().st_size
+    with zipfile.ZipFile(packet) as archive:
+        infos = archive.infolist()
+        overhead = compressed - sum(info.compress_size for info in infos)
+        workflow = sum(
+            info.compress_size
+            for info in infos
+            if info.filename.startswith(j9a_packet.WORKFLOW_ARM)
+        )
+        assert report["raw_bytes"] == sum(info.file_size for info in infos)
+        assert (
+            report["logical_raw_bytes"]
+            == report["raw_bytes"]
+            + archive.getinfo(j9a_packet.WORKFLOW_ARM + "snapshot.json").file_size
+        )
+    assert report["compressed_bytes"] == compressed
+    assert report["projected_pair_compressed_bytes"] == compressed + workflow + overhead
+    assert "evidence/profile/workflow-arm-1: raw=" in capsys.readouterr().out
+    report["sha256"] = "0" * 64
+    j9a_hosted.write(receipt, {**draft, "packet": report})
+    with pytest.raises(ValueError, match="does not bind this J9a packet"):
+        j9a_packet.unpack(packet, tmp_path / "wrong-packet", receipt)
+
+    monkeypatch.setattr(
+        j9a_hosted, "verify", lambda *args, **kwargs: {"meta": {"kind": "qualification"}}
+    )
+    job = object.__new__(j9a_hosted.Job)
+    job.args = Namespace(qualification=folder)
+    job.binary = Path("synthetic")
+    job.head = draft["head"]
+    job.args.campaign = draft["campaign"]
+    for size in (j9a_packet.MEASUREMENT_LIMIT, j9a_packet.MEASUREMENT_LIMIT + 1):
+        report["projected_pair_compressed_bytes"] = size
+        reviewed = folder / "qualification.json"
+        j9a_hosted.write(reviewed, {**draft, "packet": report})
+        job.args.qualification_sha = j9a_hosted.sha(reviewed)
+        if size == j9a_packet.MEASUREMENT_LIMIT:
+            job.load_qualification()
+        else:
+            with pytest.raises(ValueError, match=r"80%"):
+                job.load_qualification()

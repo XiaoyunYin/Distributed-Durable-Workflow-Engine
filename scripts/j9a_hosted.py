@@ -16,8 +16,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from j9a_packet import record_equalities, require_measurement_margin
 from j9a_workflow import (
     J2_HEAD,
+    json_bytes,
     phase_histogram,
     read,
     replay_episode,
@@ -41,7 +43,6 @@ ARM = (("off", "on"), ("on", "off"), ("off", "on"))
 CONTROL = ("short", "failing-broker", "claim-error", "finalization-error", "cancellation", "drain")
 RELAY = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
-BYTE_CAP = 500 << 20
 REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
 RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
 
@@ -326,12 +327,13 @@ class Job:
             and self.qualification["attempt"] == 1,
             "qualification does not cover this head",
         )
+        require_measurement_margin(self.qualification)
         require(
             sha(bundle / "index.json") == self.qualification["index_sha256"],
             "qualification index differs",
         )
         self.layout = bundle / "candidate" / "runtime"
-        verified = verify(self.binary, bundle, self.qualification["index_sha256"])
+        verified = verify(self.binary, bundle, self.qualification["index_sha256"], retained=True)
         require(verified["meta"]["kind"] == "qualification", "receipt is for a different job kind")
 
     def candidate_image(self) -> str:
@@ -771,6 +773,7 @@ def freeze(job: Job, cleaned: bool) -> None:
             "elapsed_seconds": max(1, int(time.monotonic() - job.started)),
         },
     )
+    record_equalities(job.out)
     run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
     shutil.copyfile(job.scratch / "index.json", job.out / "index.json")
     digest = sha(job.out / "index.json")
@@ -791,7 +794,7 @@ def freeze(job: Job, cleaned: bool) -> None:
         )
 
 
-def verify(binary: Path, bundle: Path, digest: str) -> dict[str, Any]:
+def verify(binary: Path, bundle: Path, digest: str, *, retained: bool = False) -> dict[str, Any]:
     result: dict[str, Any] = json.loads(
         run([str(binary), "replay", str(bundle), digest], timeout=180)
     )
@@ -799,6 +802,11 @@ def verify(binary: Path, bundle: Path, digest: str) -> dict[str, Any]:
         require(
             replay_episode(bundle / row["checked_episode_path"], row["mode"], bundle) == row,
             "independent J2 replay differs from retained workflow result",
+        )
+    if retained:
+        require(
+            (bundle.parent / "verdict.json").read_bytes() == json_bytes(result),
+            "replayed J9a verdict differs from retained verdict",
         )
     return result
 
@@ -893,6 +901,13 @@ def main() -> int:
     try:
         freeze(job, cleaned)
     except Exception as error:
+        for metadata in (
+            job.out / "equalities.json",
+            job.out / "index.json",
+            job.out.parent / "verdict.json",
+            job.out.parent / "qualification.json",
+        ):
+            metadata.unlink(missing_ok=True)
         write(
             job.out / "status.json",
             {
