@@ -1955,3 +1955,43 @@ startup sampling window. Starting backends count toward the total connection
 budget, and the existing pod, authenticated-client and denial-probe witnesses
 continue to apply. This CI reliability change preserves the registered K values
 and measurement verdict rules.
+
+### B.14 Phase F2 post-restart Kafka leader-path readiness (R433, pending review)
+
+After the medium-7 broker restart, the recovery probe proves leadership only for
+its own single-partition topic. A verdict read of the engine topics can therefore
+race partition-leader recovery and fail with Kafka error 6 (`Not Leader For
+Partition`), which fails the cell for a reason unrelated to retention. The failing
+read had already obtained topic metadata and a leader address. Error 6 came from
+the offsets request to that leader, so a metadata check alone would not have
+detected the condition. Between the existing broker-recovery success and the
+post-restart low- and high-water read, the harness now waits until every
+partition of `durable-agent.events.v1` and `durable-agent.tasks.v1` answers on
+its leader path.
+
+- **Predicate.** The new `-leaders` mode of `dur053-k6-hook-kafka` reads topic
+  metadata, then for each partition dials its leader and issues one offsets
+  request. It performs no seek and reads no message. A topic is ready only when
+  every partition answers without error. Each outcome is reported per partition
+  with its Kafka error code and class.
+- **Retry classes.** Retriable: Kafka error 5 (`Leader Not Available`), Kafka
+  error 6 (`Not Leader For Partition`), and a refused or reset connection while
+  dialing. Only retriable outcomes are retried. Any other outcome, including any
+  other Kafka error code, a deadline or an unreadable reader result, fails the cell
+  at once with `F2_KAFKA_LEADERSHIP_UNEXPECTED` and the retained reason.
+- **Bound.** One sample of both topics every 0.25 s, for at most 30 s. A timeout
+  while every outcome stayed retriable fails the cell with
+  `F2_KAFKA_LEADERSHIP_TIMEOUT`. In both failure cases the verdict read does not
+  run.
+- **Evidence.** Every sample, with its per-partition offsets, exit status and
+  credential-checked stderr, is appended to `kafka-leadership-attempts.jsonl`.
+  The per-cell `medium-7-restart-leadership.json` records the bound, the
+  predicate, the retry classes and each round. The offsets are audit data only.
+  They are never used by the verdict, by `marks` or by any recovery figure.
+- **Unchanged.** The verdict read stays single-shot and fails exactly as before,
+  including on error 6 after readiness. The pre-restart read, the recovery probe,
+  its timing, every recovery-time figure and the PostgreSQL (medium-6) branch are
+  unchanged. The wait is recorded separately and is not part of any recovery time.
+
+This CI reliability change preserves registered K values, verdict rules and
+evidence semantics.
