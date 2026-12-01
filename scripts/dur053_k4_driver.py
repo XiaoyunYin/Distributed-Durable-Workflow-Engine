@@ -73,6 +73,10 @@ REGISTERED_SMOKE = "short-core-2-pair-0-treatment"
 SMOKE_WARMUP = 5
 SMOKE_WINDOWS = {"short": 12, "long": 50}
 SMOKE_LIVE_RESERVATION = 4800
+# Read-only observer snapshots: per-attempt timeout, attempt count, total deadline (s).
+OBSERVER_READ_TIMEOUT = 5
+OBSERVER_READ_ATTEMPTS = 3
+OBSERVER_READ_DEADLINE = 15
 
 
 def engineering_long_drain(engineering, budget_scope, cell):
@@ -286,9 +290,11 @@ class K4Driver:
                 config_path = self.output / "kind-diagnostics-config.json"
                 save(config_path, config)
                 args[index] = str(config_path)
-            if "psql" in args and str(kwargs.get("data", "")).startswith("/* K4 observer */"):
-                kwargs["timeout"] = min(kwargs.get("timeout", 180), 5)
-            ident = secrets.token_hex(8)
+            observer = "psql" in args and str(kwargs.get("data", "")).startswith(
+                "/* K4 observer */"
+            )
+            if observer:
+                kwargs["timeout"] = min(kwargs.get("timeout", 180), OBSERVER_READ_TIMEOUT)
             redacted = [
                 str(arg)
                 .replace(self.base.password, "<redacted>")
@@ -296,25 +302,42 @@ class K4Driver:
                 for arg in args
             ]
 
-            def record(**fields):
-                with (
-                    journal_lock,
-                    (self.output / "commands.jsonl").open(
-                        "a", encoding="utf-8", newline="\n"
-                    ) as handle,
-                ):
-                    handle.write(json.dumps(dict(id=ident, at=time.time(), **fields)) + "\n")
-                    handle.flush()
-                    os.fsync(handle.fileno())
+            def attempt(**call):
+                ident = secrets.token_hex(8)
 
-            record(event="start", args=redacted, timeout=kwargs.get("timeout", 180))
-            try:
-                result = original_command(args, **kwargs)
-                record(event="finish", exit_code=result.returncode)
-                return result
-            except Exception as error:
-                record(event="error", error=str(error))
-                raise
+                def record(**fields):
+                    with (
+                        journal_lock,
+                        (self.output / "commands.jsonl").open(
+                            "a", encoding="utf-8", newline="\n"
+                        ) as handle,
+                    ):
+                        handle.write(json.dumps(dict(id=ident, at=time.time(), **fields)) + "\n")
+                        handle.flush()
+                        os.fsync(handle.fileno())
+
+                record(event="start", args=redacted, timeout=call.get("timeout", 180))
+                try:
+                    result = original_command(args, **call)
+                    record(event="finish", exit_code=result.returncode)
+                    return result
+                except Exception as error:
+                    record(event="error", error=str(error))
+                    raise
+
+            if not observer:
+                return attempt(**kwargs)
+            # Observer and reconciliation snapshots are READ ONLY transactions, so a
+            # runner stall can be retried without repeating an effect. Each attempt is
+            # journaled and numbered; the last timeout still propagates.
+            deadline = time.monotonic() + OBSERVER_READ_DEADLINE
+            for number in range(1, OBSERVER_READ_ATTEMPTS + 1):
+                call = dict(kwargs, timeout=min(kwargs["timeout"], deadline - time.monotonic()))
+                try:
+                    return attempt(**call)
+                except TimeoutError:
+                    if number == OBSERVER_READ_ATTEMPTS or deadline - time.monotonic() < 1:
+                        raise
 
         self.base.command = command
 
