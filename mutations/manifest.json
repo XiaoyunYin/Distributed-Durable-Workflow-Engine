@@ -16895,6 +16895,25 @@
       "requires_database": false
     },
     {
+      "id": "j10-drop-bootstrap-cause",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/campaign.go",
+      "old": "\t\treport.BootstrapFailure = &failure.failure",
+      "new": "\t\treport.BootstrapFailure = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestCampaignRetainsBootstrapCause$/^capacity$",
+        "-count=1"
+      ],
+      "expected": "J10_BOOTSTRAP_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
       "id": "k6f3-not-exercised-i12",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_f3_inputs.py",

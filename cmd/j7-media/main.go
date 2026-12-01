@@ -117,14 +117,22 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
-		if len(os.Args) > 1 && os.Args[1] == "stage-command" {
-			var status stageExit
-			if errors.As(err, &status) {
-				os.Exit(int(status))
-			}
-		}
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	code := commandExitCode(os.Args[1:], os.Stderr, run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	if code != 0 {
+		os.Exit(code)
 	}
+}
+
+func commandExitCode(args []string, stderr io.Writer, err error) int {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if len(args) > 0 && args[0] == "stage-command" {
+		var status stageExit
+		if errors.As(err, &status) {
+			return int(status)
+		}
+	}
+	_, _ = fmt.Fprintln(stderr, err)
+	return 1
 }
