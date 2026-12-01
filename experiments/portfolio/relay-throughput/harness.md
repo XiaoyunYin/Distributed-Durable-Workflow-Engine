@@ -38,6 +38,8 @@ GOMAXPROCS=2 go test -p 1 ./internal/j9aharness ./cmd/j9a-harness
 ```
 
 Open each reviewed ZIP with `python scripts/j9a_packet.py unpack ZIP DIR`.
+The unpacker checks the sealed equality record and restores every logical
+file before replay. Large JSON files use lossless ZIP LZMA compression.
 Replay measurement using the pinned J2 source and the external SHA-256 of
 each evidence index. Each path below is the packet's inner `evidence`
 directory.
@@ -69,7 +71,12 @@ gh workflow run j9a.yml --ref "$REVIEWED_REF" \
 
 Use an unused campaign ID beginning with `j9a-`. The qualification
 workflow uploads `j9a-qualification-<run>-0`. Review its replay verdict
-and the outer qualification receipt. Measurement subsequently takes the
+and the accompanying `j9a.qualification.json` receipt. To verify the receipt
+against the ZIP while unpacking, pass `--qualification-receipt j9a.qualification.json`.
+The receipt records raw and compressed bytes and projects a two-arm
+packet by adding a full workflow arm and ZIP overhead. Measurement
+requires that projection to fit within 400 MiB (80% of the job cap).
+Measurement subsequently takes the
 same head and campaign, that successful attempt-1 run ID, and the
-reviewed SHA-256 of `qualification.json`. A candidate change requires
+reviewed SHA-256 of `j9a.qualification.json`. A candidate change requires
 fresh qualification.
