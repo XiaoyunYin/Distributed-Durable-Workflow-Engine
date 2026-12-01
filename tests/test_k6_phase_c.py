@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import dur053_k3  # noqa: E402
 import dur053_k6_b_smoke as phase_b  # noqa: E402
+import dur053_k6_c_deploy as phase_c_deploy  # noqa: E402
 import dur053_k6_c_smoke as phase_c  # noqa: E402
 from dur053_k6_b_evidence import SmokeFailure  # noqa: E402
 from dur053_k6_c_deploy import EXPORTER, NS, SINK_ROLE, Deployment  # noqa: E402
@@ -808,6 +810,9 @@ def test_phase_c_startup_server_outcomes(
     ("variant", "failure"),
     [
         ("pre_auth_exit", None),
+        ("delayed_log", None),
+        ("bounded_log", None),
+        ("auth_after_retained_limit", "DB_STARTUP_VANISHED_ENGINE"),
         ("receipt_at_vanish", None),
         ("authorized", "DB_UNACCOUNTED_CLIENT_ENGINE"),
         ("authorization_without_app", "DB_STARTUP_VANISHED_ENGINE"),
@@ -827,6 +832,7 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, failure: str | None
 ) -> None:
     host = "172.18.0.1"
+    clock = TraceClock()
     backends = [
         {
             **trace_backend(pid, start="1970-01-01T00:01:40.010000Z"),
@@ -840,6 +846,7 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
         monkeypatch,
         trace_snapshot(50_000, *backends, server="engine"),
         trace_snapshot(100_000, server="engine"),
+        clock=clock,
     )
     smoke: Any = trace.smoke
     smoke.trace_host = host
@@ -875,12 +882,33 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
     ]
     if variant != "missing_session":
         log_lines.insert(-1, f"{prefix} 00000 100.025|LOG:  fixture diagnostic {secret}")
+    if variant in {"bounded_log", "auth_after_retained_limit"}:
+        log_lines[-1:-1] = [
+            f"{prefix} 00000 100.026|LOG:  " + "x" * (phase_c.STARTUP_LOG_LINE_LENGTH + 1),
+            *(
+                f"{prefix} 00000 100.027|LOG:  fixture diagnostic {index}"
+                for index in range(phase_c.STARTUP_LOG_LINE_LIMIT)
+            ),
+        ]
+    if variant == "auth_after_retained_limit":
+        log_lines.insert(-1, f"{prefix} 00000 100.030|{extra['authenticated']}")
     if variant in extra:
         # Authentication evidence blocks the exact session even if a line's peer differs.
         auth_prefix = prefix if variant != "authenticated" else prefix.replace("45678", "45679")
         sqlstate = "28P01" if variant == "authentication_failed" else "00000"
         log_lines.insert(-1, f"{auth_prefix} {sqlstate} 100.030|{extra[variant]}")
     smoke.startup_logs.return_value = "\n".join(log_lines)
+    if variant == "delayed_log":
+        smoke.startup_logs.side_effect = [
+            "",
+            "\n".join(log_lines[:-1]),
+            "\n".join(log_lines),
+        ]
+    if variant == "stale_log":
+        smoke.startup_logs.side_effect = [
+            "\n".join(log_lines),
+            *(SmokeFailure("DB_TRACE_LOGS_TIMEOUT") for _ in range(30)),
+        ]
     if failure is None:
         sample_synthetic(trace, "engine")
         assert trace.rows[0]["engine"]["total"] == 1
@@ -915,6 +943,65 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
     else:
         assert "[REDACTED]" in witness["lines"]
     assert (receipts[0] in witness["lines"]) == (variant not in {"missing_session", "wrong_peer"})
+    if variant == "delayed_log":
+        assert smoke.startup_logs.call_count == 3
+        assert witness["lines"].count(receipts[0]) == 1
+    if variant == "stale_log":
+        assert clock.monotonic() == pytest.approx(10 + phase_c.STARTUP_INTERVAL + 2)
+        assert smoke.startup_logs.call_count > 1
+        assert 0 < smoke.startup_logs.call_args.kwargs["timeout"] < 1
+        assert witness["read_error"] == "DB_TRACE_LOGS_TIMEOUT"
+    if variant in {"bounded_log", "auth_after_retained_limit"}:
+        assert len(witness["lines"]) == phase_c.STARTUP_LOG_LINE_LIMIT
+        assert "[TRUNCATED]" in witness["lines"]
+
+
+def test_phase_c_engine_startup_logs_read_container_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    smoke = Mock(spec=Deployment, trace_host="172.18.0.1", env={})
+    receipt = (
+        "dur053-k6 6b0e1b31.1e8 172.18.0.1(39724) 00000 1796086577.356|"
+        "LOG:  connection received: host=172.18.0.1 port=39724"
+    )
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "", receipt + "\n"))
+    monkeypatch.setattr(phase_c_deploy.subprocess, "run", run)
+    logs = Deployment.startup_logs(smoke, "engine", "2026-12-01T00:56:17.356422+00:00", timeout=0.4)
+    assert receipt in logs.splitlines()
+    run.assert_called_once_with(
+        ["docker", "logs", "--since", "2026-12-01T00:56:17+00:00", phase_c_deploy.ENGINE_CONTAINER],
+        cwd=phase_c_deploy.ROOT,
+        env={},
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=0.4,
+        check=False,
+    )
+
+
+def test_phase_c_enables_connection_logging_on_each_server() -> None:
+    smoke = Mock(spec=Deployment)
+    smoke.trace_connection_logging.side_effect = lambda server: Deployment.trace_connection_logging(
+        smoke, server
+    )
+    smoke.command.return_value = b"172.18.0.1\n"
+    settings = json.dumps(
+        [
+            phase_c_deploy.TRACE_LOG_CONNECTIONS,
+            phase_c_deploy.TRACE_LOG_PREFIX,
+            "stderr",
+            "off",
+        ]
+    )
+    smoke.psql.side_effect = ["", settings, "", settings, "", ""]
+    with Deployment.trace_authentication(smoke):
+        assert smoke.trace_host == "172.18.0.1"
+        assert smoke.psql.call_count == 4
+    calls = [(server, sql) for (server, _, sql), _ in smoke.psql.call_args_list]
+    assert [server for server, _ in calls] == ["engine", "engine", "sink", "sink", "sink", "engine"]
+    for index in (0, 2):
+        assert "ALTER SYSTEM SET log_connections=" in calls[index][1]
+        assert "current_setting('log_connections')" in calls[index + 1][1]
+    assert all("ALTER SYSTEM RESET log_connections" in sql for _, sql in calls[-2:])
 
 
 @pytest.mark.parametrize(

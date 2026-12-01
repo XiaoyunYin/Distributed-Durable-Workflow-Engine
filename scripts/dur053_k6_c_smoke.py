@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
@@ -16,6 +15,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +60,9 @@ STARTUP_SECONDS = 2
 STARTUP_GAP_US = 200_000
 STARTUP_INTERVAL = 0.1
 STARTUP_VANISH_LIMIT = 2
+STARTUP_LOG_SECONDS = 2
+STARTUP_LOG_LINE_LIMIT = 16
+STARTUP_LOG_LINE_LENGTH = 1024
 DENIAL_PROBES = {
     "engine": (SINK_ROLE, "dur053-k6-c-sink-writer-on-engine"),
     "sink": ("durable", "dur053-k6-c-engine-writer-on-sink"),
@@ -73,7 +76,10 @@ STARTUP_LOG = re.compile(
     r"(?P<sqlstate>[0-9A-Z]{5}) (?P<seconds>\d+)\.(?P<millis>\d{3})\|(?P<message>.*)"
 )
 AUTHENTICATION_OR_AUTHORIZATION = re.compile(r"LOG:\s+connection (?:authenticated|authorized):")
-TRACE_LOG_CHECKPOINT = "DO $$ BEGIN RAISE LOG 'dur053-k6 startup trace checkpoint'; END; $$;\n"
+TRACE_LOG_CHECKPOINT = (
+    "DO $$ BEGIN PERFORM pg_sleep(0.001); "
+    "RAISE LOG 'dur053-k6 startup trace checkpoint'; END; $$;\n"
+)
 
 # Group counts and backend details from one activity snapshot.
 TRACE = """
@@ -414,6 +420,8 @@ class Trace:
         return int(line["seconds"]) * 1_000_000 + int(line["millis"]) * 1_000
 
     def safe_log_line(self, line: str) -> str:
+        if len(line) > STARTUP_LOG_LINE_LENGTH:
+            return "[TRUNCATED]"
         try:
             self.smoke.evidence.check(line.encode())
         except SmokeFailure:
@@ -423,20 +431,42 @@ class Trace:
     def capture_startup_logs(
         self, server: str, vanished: list[dict[str, Any]], query: Callable[[float, str], bytes]
     ) -> dict[str, list[re.Match[str]]]:
+        deadline = time.monotonic() + STARTUP_LOG_SECONDS
         if self.smoke.trace_host:
-            # Use the existing sampler connection to prompt a post-vanish log entry.
+            # Use the existing sampler. Its checkpoint waits one millisecond
+            # so the log timestamp can clear the microsecond observation time.
             with suppress(SmokeFailure):
                 query(0.5, TRACE_LOG_CHECKPOINT)
-        logs = ""
-        with suppress(SmokeFailure, OSError, subprocess.TimeoutExpired):
-            logs = self.smoke.startup_logs(server, min(b["backend_start"] for b in vanished))
+        earliest = min(vanished, key=lambda b: datetime.fromisoformat(b["backend_start"]))[
+            "backend_start"
+        ]
+        latest_vanish = max(b["vanished_at_us"] for b in vanished)
+        session_lines: dict[str, dict[str, re.Match[str]]] = {
+            self.log_session(backend): {} for backend in vanished
+        }
         high_water_us = None
-        logs_by_session: dict[str, list[re.Match[str]]] = {}
-        for line in logs.split("\n"):
-            if match := STARTUP_LOG.fullmatch(line):
-                log_us = self.log_timestamp_us(match)
-                high_water_us = log_us if high_water_us is None else max(high_water_us, log_us)
-                logs_by_session.setdefault(match["session"], []).append(match)
+        read_error = None
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                logs = self.smoke.startup_logs(server, earliest, timeout=min(1, remaining))
+            except SmokeFailure as error:
+                read_error = self.smoke.evidence.safe_reason(error)
+            else:
+                read_error = None
+                for line in logs.split("\n"):
+                    if match := STARTUP_LOG.fullmatch(line):
+                        log_us = self.log_timestamp_us(match)
+                        high_water_us = (
+                            log_us if high_water_us is None else max(high_water_us, log_us)
+                        )
+                        if match["session"] in session_lines:
+                            session_lines[match["session"]][line] = match
+            if high_water_us is not None and high_water_us > latest_vanish:
+                break
+            time.sleep(max(0, min(STARTUP_INTERVAL, deadline - time.monotonic())))
+        logs_by_session = {
+            session: list(lines.values()) for session, lines in session_lines.items()
+        }
         for backend in vanished:
             session = self.log_session(backend)
             peer = self.log_peer(backend)
@@ -444,10 +474,13 @@ class Trace:
                 "session": session,
                 "peer": peer,
                 "high_water_us": high_water_us,
+                **({"read_error": read_error} if read_error is not None else {}),
                 "lines": [
-                    self.safe_log_line(line.string)
-                    for line in logs_by_session.get(session, [])
-                    if line["peer"] == peer
+                    self.safe_log_line(line)
+                    for line in islice(
+                        (line.string for line in logs_by_session[session] if line["peer"] == peer),
+                        STARTUP_LOG_LINE_LIMIT,
+                    )
                 ],
             }
         return logs_by_session
