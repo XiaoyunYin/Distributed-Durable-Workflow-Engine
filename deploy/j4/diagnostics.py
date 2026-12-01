@@ -264,6 +264,14 @@ class HealthProbe:
             self.last_status = code
 
 
+@dataclass
+class ForwardPace:
+    """Restart state shared by every wait that revives a dead port-forward."""
+
+    pending: bool = False
+    next_ns: int = 0
+
+
 class HealthWaitTimeout(TimeoutError):
     def __init__(
         self,

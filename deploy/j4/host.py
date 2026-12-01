@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 import time
 from collections.abc import Callable
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -24,6 +24,7 @@ from deploy.j4.diagnostics import (
     MAX_FORWARD_RESTARTS,
     MAX_STARTUP_ATTEMPTS,
     CommandFailure,
+    ForwardPace,
     HealthProbe,
     HealthWaitTimeout,
     Scan,
@@ -33,6 +34,7 @@ from deploy.j4.diagnostics import (
     StartupService,
     capture_state,
     environment_values,
+    forward_log_prefix,
     write_failure,
 )
 from deploy.j4.evidence import digest, read_jsonl, write_json
@@ -559,6 +561,8 @@ class Topology:
         self.manifests = []
         self.forwards = {}
         self.forward_logs: dict[str, list[Path]] = {}
+        # Registered first, so it runs after every forward process has stopped.
+        stack.callback(self.retain_forward_logs)
         for role in ROLES:
             path = self.raw / role
             path.mkdir()
@@ -632,6 +636,71 @@ class Topology:
         self.ports[role] = int(match[1])
         return self.ports[role]
 
+    def retain_forward_logs(self) -> None:
+        """Keep every forward's redacted streams; job scratch is deleted at closeout."""
+        if not self.forward_logs:
+            return
+        path = self.out / "forward-logs.json"
+        try:
+            scan = Scan(environment_values(os.environ))
+            forwards = {
+                role: [
+                    {
+                        "start": start,
+                        "stdout": forward_log_prefix((log,), scan),
+                        "stderr": forward_log_prefix((log.with_suffix(".stderr.log"),), scan),
+                    }
+                    for start, log in enumerate(logs)
+                ]
+                for role, logs in self.forward_logs.items()
+            }
+            write_json(path, {"schema": "j4.forward-logs.v1", "forwards": forwards})
+        except Exception as error:
+            # Retention must not mask the failure that is unwinding the stack.
+            with suppress(Exception):
+                write_json(
+                    path, {"schema": "j4.forward-logs.v1", "error_type": type(error).__name__}
+                )
+
+    def keep_forward(
+        self,
+        role,
+        pace: ForwardPace,
+        probe: HealthProbe,
+        deadline_ns: int,
+        *,
+        on_dead: Callable[[], None] | None = None,
+    ) -> bool:
+        """Revive a dead forward at the paced rate. False means skip this tick's health poll.
+
+        kubectl exits on each refused connection while the role is not yet listening, so every
+        wait that polls through a forward restarts it here: no sooner than
+        FORWARD_RESTART_INTERVAL_NS after the previous start, at most MAX_FORWARD_RESTARTS
+        times, and never past the caller's deadline.
+        """
+        proc = self.forwards.get(role)
+        if proc is not None and proc.poll() is not None:
+            pace.pending = True
+        if not pace.pending:
+            return True
+        if on_dead is not None:
+            on_dead()
+        now = time.monotonic_ns()
+        if probe.forward_restarts >= MAX_FORWARD_RESTARTS or now >= deadline_ns:
+            return False
+        if now < pace.next_ns:
+            # Pace the restarts so the budget lasts for the whole window.
+            return False
+        pace.next_ns = now + FORWARD_RESTART_INTERVAL_NS
+        probe.forward_restarts += 1
+        try:
+            self.forward(role, deadline_ns=deadline_ns)
+        except CommandFailure:
+            # The failed attempt's streams are retained alongside the other forwards.
+            return False
+        pace.pending = False
+        return True
+
     def health(self, role, *, timeout: float = 0.2, probe: HealthProbe | None = None):
         _, path = HEALTH_ROLES[role]
         if probe is not None:
@@ -653,8 +722,7 @@ class Topology:
         deadline = min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000)
         next_status_poll = 0
         evidence = HealthProbe()
-        needs_forward = False
-        next_forward = 0
+        pace = ForwardPace()
 
         def check_startup_exit() -> None:
             nonlocal next_status_poll
@@ -682,27 +750,8 @@ class Topology:
                     raise StartupContainerExited(role)
 
         def probe():
-            nonlocal needs_forward, next_forward
-            proc = self.forwards.get(role)
-            if proc is not None and proc.poll() is not None:
-                needs_forward = True
-            if needs_forward:
-                check_startup_exit()
-                now = time.monotonic_ns()
-                if evidence.forward_restarts >= MAX_FORWARD_RESTARTS or now >= deadline:
-                    return None
-                if now < next_forward:
-                    # kubectl exits on each refused connection while the role is not yet
-                    # listening. Pace the restarts so the budget lasts for the whole window.
-                    return None
-                next_forward = now + FORWARD_RESTART_INTERVAL_NS
-                evidence.forward_restarts += 1
-                try:
-                    self.forward(role, deadline_ns=deadline)
-                except CommandFailure:
-                    # The failed attempt's streams are retained alongside the other forwards.
-                    return None
-                needs_forward = False
+            if not self.keep_forward(role, pace, evidence, deadline, on_dead=check_startup_exit):
+                return None
             remaining = (deadline - time.monotonic_ns()) / 1e9
             if remaining <= 0:
                 return None
