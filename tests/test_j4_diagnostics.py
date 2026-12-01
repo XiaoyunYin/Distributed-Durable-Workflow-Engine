@@ -22,6 +22,8 @@ from deploy.j4 import campaign, diagnostics
 from deploy.j4 import host as host_module
 from deploy.j4.cells import CELL_SETUP_SECONDS, Cell
 from deploy.j4.diagnostics import (
+    FORWARD_RESTART_INTERVAL_NS,
+    MAX_FORWARD_RESTARTS,
     REDACTED,
     CommandFailure,
     HealthWaitTimeout,
@@ -1199,6 +1201,80 @@ def test_health_recovers_after_one_refused_forward(monkeypatch, tmp_path, host, 
     assert len(processes) == 2
 
 
+def test_forward_restart_budget_spans_the_health_window():
+    assert FORWARD_RESTART_INTERVAL_NS >= SECOND
+    assert MAX_FORWARD_RESTARTS * FORWARD_RESTART_INTERVAL_NS >= 25 * SECOND
+
+
+@pytest.mark.parametrize("role", ("stub", "runtime", "worker"))
+def test_health_waits_for_a_role_that_binds_its_port_late(monkeypatch, tmp_path, host, role):
+    """Each forward dies on its first refused connection until the role listens at 3 s."""
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        NS, NS, "C0", "j4-health", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    clock = 0
+    host.deadline_ns = 35 * SECOND
+    processes = []
+    start_times = []
+    serving_at = 3 * SECOND
+
+    def sleep(seconds):
+        nonlocal clock
+        clock += round(seconds * SECOND)
+
+    monkeypatch.setattr(
+        host_module, "time", SimpleNamespace(monotonic_ns=lambda: clock, sleep=sleep)
+    )
+
+    def start(args, *, stdin, stdout, stderr, **_):
+        process = SimpleNamespace(stdin=stdin, exit_code=None)
+        process.poll = lambda: process.exit_code
+        process.terminate = lambda: setattr(process, "exit_code", 0)
+        process.wait = lambda _: process.exit_code
+        processes.append(process)
+        start_times.append(clock)
+        stdout.write(f"Forwarding from 127.0.0.1:{40000 + len(processes)}\n".encode())
+        stdout.flush()
+        return process
+
+    def run(args, **_):
+        assert args[0] == "sudo" or args[3:6] == ["get", "pod", role]
+        return subprocess.CompletedProcess(args, 0, "{}", "")
+
+    def request(port, path, *, timeout, on_status):
+        assert port == 40000 + len(processes)
+        if clock < serving_at:
+            processes[-1].exit_code = 1
+            raise ConnectionRefusedError("lost connection to pod")
+        on_status(200)
+        return 200, {"status": "ok"}
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(host_module, "request", request)
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, out, stack)
+        topology.forward(role)
+        try:
+            report = topology.http_ready(role)
+        except HealthWaitTimeout as error:
+            pytest.fail(
+                f"forward restarts must be paced: {error.probe.forward_restarts} restarts "
+                f"were spent by {clock / SECOND:.1f} s"
+            )
+        assert report == {"status": "ok"}
+        assert topology.ports[role] == 40000 + len(processes)
+    # An unpaced loop would have spent 20 restarts within the first two seconds.
+    assert 2 <= len(processes) - 1 <= 4
+    assert serving_at <= clock < 5 * SECOND
+    assert all(
+        later - earlier >= FORWARD_RESTART_INTERVAL_NS
+        for earlier, later in zip(start_times[1:], start_times[2:], strict=False)
+    )
+
+
 def test_journal_posts_use_the_rebound_port_for_both_pods(monkeypatch, tmp_path, host):
     out = tmp_path / "evidence"
     out.mkdir()
@@ -1284,6 +1360,7 @@ def test_health_timeout_keeps_all_forward_streams(monkeypatch, tmp_path, host, l
     clock = 0
     host.deadline_ns = 35 * SECOND
     processes = []
+    start_times = []
     secret = "forward-private-credential"
     monkeypatch.setenv("J4_TEST_SECRET", secret)
 
@@ -1338,9 +1415,14 @@ def test_health_timeout_keeps_all_forward_streams(monkeypatch, tmp_path, host, l
         topology.http_ready("runtime")
 
     report = json.loads((out / "stage-failure.json").read_bytes())["health_timeout"]
-    restarts = 20 if limit == "restart-cap" else 1
+    restarts = MAX_FORWARD_RESTARTS if limit == "restart-cap" else 1
     assert 25 * SECOND <= clock <= 25.05 * SECOND
     assert len(processes) == restarts + 1
+    # The first start is the caller's; every later start is a paced restart.
+    assert all(
+        later - earlier >= FORWARD_RESTART_INTERVAL_NS
+        for earlier, later in zip(start_times[1:], start_times[2:], strict=False)
+    )
     assert all(process.exit_code is not None for process in processes)
     assert report["probe"]["forward_restarts"] == restarts
     assert report["self_check"] == {

@@ -24384,6 +24384,24 @@
       ],
       "expected": "live fixtures must have private mounts",
       "requires_database": false
+    },
+    {
+      "id": "j4-forward-restart-pacing",
+      "kind": "behavioral",
+      "file": "deploy/j4/host.py",
+      "old": "if now < next_forward:",
+      "new": "if now < next_forward and False:  # mutation: restart the forward without pacing",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_diagnostics.py::test_health_waits_for_a_role_that_binds_its_port_late",
+        "-q"
+      ],
+      "expected": "forward restarts must be paced",
+      "requires_database": false
     }
   ]
 }

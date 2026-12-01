@@ -30,7 +30,11 @@ HEALTH_ROLES = {
     "worker": (8081, "/healthz"),
 }
 MAX_HEALTH_ATTEMPTS = 1001  # The 25-second wait polls no faster than every 25 ms.
-MAX_FORWARD_RESTARTS = 20
+# A failed port-forward is restarted no sooner than this after the previous start, so a role
+# that binds its port late (the worker proves its isolation first) still has restarts left.
+FORWARD_RESTART_INTERVAL_NS = 1_000_000_000
+# One start per interval fits at most 25 restarts before the 25-second health deadline.
+MAX_FORWARD_RESTARTS = 25
 MAX_STARTUP_ATTEMPTS = 32
 SERVICE_LOG_LINES = 40
 SERVICE_LOG_BYTES = 8 * 1024
