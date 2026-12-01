@@ -223,7 +223,7 @@
     "internal/invariants/k6v1/capture_verdict_test.go": "4faf19670190768f95883cd605889ed2afc9d8b1815f22f0595bf1ceaba3122c",
     "internal/invariants/k6v1/census.go": "8c373c7a17212300d43df16be5eab78c0bbd930e77845555f08f7c4bae289326",
     "internal/invariants/k6v1/confirmation.go": "5fdcac07a55724036a4eb158dd82efa890c76186807ef2178b0b0f988eff0dc8",
-    "internal/invariants/k6v1/confirmation_env_test.go": "741d903b9c67f19ce5ed9b4185cebe0b2351e0127cc3e3a3dd5e01b30103772c",
+    "internal/invariants/k6v1/confirmation_env_test.go": "3a973d630631055e0a0862cb41be3c2b239f67d91ebd83405fdb99d58462d479",
     "internal/invariants/k6v1/confirmation_test.go": "1ef58d60649d5752cfa934a55c342c8ee386b202ca54effb21799f0d89b9ac9a",
     "internal/invariants/k6v1/contract_test.go": "f1778288fd1029765ea24420f27bc2adf645034bf72d83a54a741466fdc54546",
     "internal/invariants/k6v1/dispatch.go": "179e374a4a93456e5df532ebda443ae302411258ef0346f2ac8c1b8fb999f0d3",
