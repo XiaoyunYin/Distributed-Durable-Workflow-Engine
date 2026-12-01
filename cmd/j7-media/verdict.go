@@ -218,6 +218,7 @@ func (d drillInputs) checkMedia(v *drillVerdict) error {
 	if effectErr != nil || freezeErr != nil || effect != loss.EffectProof || freeze != loss.WriterFreeze {
 		return errors.New("outage input ledger lacks the signed effect and writer freeze")
 	}
+	v.PhaseNS["source_writer_freeze_elapsed"] = freeze.CompletedNS - freeze.StartedNS
 	if _, err := verifyOutageCut(d.cut, loss.CutSHA256, loss.BackupSHA256, d.backup, d.plan, d.ledger); err != nil {
 		return err
 	}
@@ -381,6 +382,10 @@ func (d drillInputs) checkPrewrite(v *drillVerdict) (prewriteVerdict, error) {
 }
 
 func runDrillVerdict(args []string, out, diagnostics io.Writer) error {
+	return runDrillVerdictWithClock(args, out, diagnostics, restoreledger.HostClock)
+}
+
+func runDrillVerdictWithClock(args []string, out, diagnostics io.Writer, hostClock func() (restoreledger.Clock, string, error)) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	dir := flags.String("dir", "", "indexed evidence directory")
@@ -409,7 +414,7 @@ func runDrillVerdict(args []string, out, diagnostics io.Writer) error {
 		}
 		now = func() (int64, error) { return original.CheckerNS, nil }
 	} else {
-		now, boot, err = restoreledger.HostClock()
+		now, boot, err = hostClock()
 		if err != nil || b.index.Projection {
 			return errors.New("live verdict requires the original private evidence on the outage boot")
 		}
@@ -429,6 +434,22 @@ func runDrillVerdict(args []string, out, diagnostics io.Writer) error {
 }
 
 func evaluateDrill(b evidenceBundle, boot string, now restoreledger.Clock, v *drillVerdict) error {
+	if slices.Contains(b.index.Withheld, stageFailureFile) {
+		return errors.New("controller stage failure receipt was withheld")
+	}
+	if _, present := b.files[stageFailureFile]; present {
+		var failure stageFailure
+		if b.decode(stageFailureFile, &failure) != nil || validateStageFailure(failure) != nil {
+			return errors.New("invalid controller stage failure receipt")
+		}
+		if _, err := linkedControllerFailure(failure, b.readControllerFailure); err != nil {
+			return err
+		}
+		return fmt.Errorf("controller stopped in %s", failure.Stage)
+	}
+	if slices.Contains(b.index.Withheld, controllerFailureFile) || b.files[controllerFailureFile].Name != "" {
+		return errors.New("controller stopped before the drill completed")
+	}
 	for _, name := range b.index.Missing {
 		switch name {
 		case "verdict.json", "qualification-controls.json", "cleanup.json":

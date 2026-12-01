@@ -1,0 +1,82 @@
+{
+  "schema": "j7.retained-campaign.v1",
+  "campaign": "j7-q15-9f4dd639",
+  "mode": "qualification",
+  "status": "passed",
+  "revision": "9f4dd639fcfb78db672b4a5ea80a0e4c91ab4834",
+  "candidate_sha256": "8e5392cd7082eede4ac6775b5b48ba047d068ea525260921ca71dfb25cc2f26a",
+  "run_id": 46501602844,
+  "run_attempt": 1,
+  "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46501602844/attempts/1",
+  "artifacts": [
+    {
+      "id": 15419642286,
+      "name": "j7-qualification-46501602844-1",
+      "zip_sha256": "sha256:796875b37dd02ec41d1984fd1d61570a7496c643fc9c33038a9e30956973e9c8",
+      "retained_under": ".",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46501602844/artifacts/15419642286",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15419642286"
+    },
+    {
+      "id": 15418988561,
+      "name": "j7-qualification-seal-46501602844-1",
+      "zip_sha256": "sha256:db26cc412813664436e0b5289c089b44943d2e55c5e9a8432f5653da14d8708a",
+      "retained_under": "qualification-seal",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46501602844/artifacts/15418988561",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15418988561"
+    }
+  ],
+  "projected_bundles": [
+    {
+      "path": "q1/evidence",
+      "index_sha256": "dd923483978623800b1de20afb2679aa7053dd54d24160ef9eab9e4a06664778",
+      "members": 49
+    }
+  ],
+  "summary_files": {
+    "admission.json": {
+      "bytes": 135,
+      "sha256": "ccb5271671ecf20ed728f45199f72d9a5c94a1dc58fbfd70ae558dd507ccec03"
+    },
+    "campaign.json": {
+      "bytes": 289,
+      "sha256": "b117d4c5a03ee0033b17e3ea47a3b1270a0aa94f98572eba66f283ee77e0bacc"
+    },
+    "cleanup.json": {
+      "bytes": 42,
+      "sha256": "244c559f360690c5686928f6530a9d61b94f1604b085a03d994c61ef91c3fd10"
+    },
+    "forecast-q1.json": {
+      "bytes": 48,
+      "sha256": "5e1d03b9f23220cd6340eedfe8c973e72a933cc8d778f5db68f79cf7d6c62cc3"
+    },
+    "host-capacity.tsv": {
+      "bytes": 2296,
+      "sha256": "37f6724ac50b979c2c2102b39f4e57f6107636868f6dc5025db6f4ba582a94dd"
+    },
+    "q1/disposition.json": {
+      "bytes": 58,
+      "sha256": "b28ce5f5d05f2e3a915db7b614f65f14855f76095ca1d5ab591467ac07ccc1a0"
+    },
+    "q1/index.sha256": {
+      "bytes": 65,
+      "sha256": "8134eae97e843611329515299d042d11b25280c7291e3c02fddced54e9ce15a8"
+    },
+    "q1/replay.json": {
+      "bytes": 3260,
+      "sha256": "c64332ed193d15a94f52f45478137853aa7f8ac020d92670f8e077039eba79f0"
+    },
+    "qualification-controls.json": {
+      "bytes": 167,
+      "sha256": "6d4922beaafb0a3ddfa9fac3b6a3d71cd63eeb2efbac21141d490af3982ca898"
+    },
+    "qualification-seal/qualification.json": {
+      "bytes": 680,
+      "sha256": "19e44633894c19a02bf859fc5493e8191734dea5eb151e7f54c77e9aae3934be"
+    },
+    "qualification.json": {
+      "bytes": 680,
+      "sha256": "19e44633894c19a02bf859fc5493e8191734dea5eb151e7f54c77e9aae3934be"
+    }
+  }
+}

@@ -9,15 +9,20 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import zipfile
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
+from threading import Event, Lock
 from typing import Any
 
+from j2_observation_errors import error_record
+from j9a_packet import record_equalities, require_measurement_margin
 from j9a_workflow import (
     J2_HEAD,
+    json_bytes,
+    load_hosted_tools,
     phase_histogram,
     read,
     replay_episode,
@@ -31,6 +36,11 @@ from j9a_workflow import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CLUSTER = "j9a-measure"
+OWNER_LABEL = "j9a.measure=owned"
+KIND_LABEL = f"io.x-k8s.kind.cluster={CLUSTER}"
+COMMAND_TAIL_BYTES = 4 << 10
+RESTORE_BACKOFF_SECONDS = (5, 10)
+RESTORE_TIMEOUT_SECONDS = 480
 SEED_URL = (
     "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/"
     "j2-load-envelope-v1-evidence/"
@@ -41,9 +51,14 @@ ARM = (("off", "on"), ("on", "off"), ("off", "on"))
 CONTROL = ("short", "failing-broker", "claim-error", "finalization-error", "cancellation", "drain")
 RELAY = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
-BYTE_CAP = 500 << 20
 REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
 RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
+
+
+def seeded_runner_io() -> dict[str, str]:
+    with Path("/proc/stat").open(encoding="ascii") as stream:
+        stat = stream.readline()
+    return {"stat": stat, "pressure/io": Path("/proc/pressure/io").read_text(encoding="ascii")}
 
 
 def never_images(manifest: Any) -> Iterator[object]:
@@ -59,6 +74,40 @@ def never_images(manifest: Any) -> Iterator[object]:
             yield from never_images(manifest.get(field))
 
 
+def credential_patterns(driver: Any = None, env: dict[str, str] | None = None) -> set[bytes]:
+    secrets = [
+        source.get(name, "")
+        for source in (os.environ, env or {})
+        for name in ("GITHUB_TOKEN", "GH_TOKEN")
+    ]
+    secrets.extend(
+        str(getattr(driver, name, "")) for name in ("password", "monitor_password", "demand_token")
+    )
+    patterns = {value.encode() for value in secrets if len(value) >= 12}
+    return patterns | {base64.b64encode(value) for value in patterns}
+
+
+def command_tail(data: bytes, patterns: set[bytes]) -> str:
+    start = max(0, len(data) - COMMAND_TAIL_BYTES)
+    parts: list[bytes] = []
+    if patterns:
+        regex = re.compile(b"|".join(map(re.escape, sorted(patterns, key=len, reverse=True))))
+        # Read past the cut so a credential or path straddling it is redacted too.
+        for match in regex.finditer(data, max(0, start - max(map(len, patterns)))):
+            if match.end() > start:
+                parts.extend((data[start : match.start()], b"[REDACTED]"))
+                start = match.end()
+    parts.append(data[start:])
+    tail = b"".join(parts).decode("utf-8", errors="replace").encode()
+    return tail[-COMMAND_TAIL_BYTES:].decode("utf-8", errors="ignore")
+
+
+class CommandError(ValueError):
+    def __init__(self, detail: str, **command: str | int | None) -> None:
+        super().__init__(detail)
+        self.command = command
+
+
 def run(
     args: list[str],
     *,
@@ -67,25 +116,56 @@ def run(
     data: bytes | None = None,
     timeout: int = 180,
     env: dict[str, str] | None = None,
+    driver: Any = None,
+    paths: tuple[Path, ...] = (),
 ) -> str:
-    if out is None:
-        result = subprocess.run(
-            args, cwd=cwd, input=data, capture_output=True, timeout=timeout, env=env, check=False
-        )
-    else:
-        with out.open("wb") as file:
+    with ExitStack() as stack:
+        file = stack.enter_context(out.open("w+b")) if out is not None else None
+        try:
             result = subprocess.run(
                 args,
                 cwd=cwd,
                 input=data,
-                stdout=file,
+                stdout=file if file is not None else subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
                 env=env,
                 check=False,
             )
-    require(result.returncode == 0, f"{Path(args[0]).name} exited {result.returncode}")
-    return result.stdout.decode().strip() if out is None else ""
+            if result.returncode == 0:
+                return result.stdout.decode().strip() if file is None else ""
+            stdout, stderr = result.stdout or b"", result.stderr
+            returncode = result.returncode
+            outcome = f"exited {returncode}"
+        except subprocess.TimeoutExpired as error:
+            stdout, stderr = error.stdout or b"", error.stderr or b""
+            returncode = None
+            outcome = f"timed out after {timeout}s"
+        except OSError as error:
+            stdout, stderr = b"", (error.strerror or "").encode()
+            returncode = None
+            outcome = f"could not start (errno {error.errno})"
+
+        patterns = credential_patterns(driver, env)
+        patterns.update(os.fsencode(path) for path in (ROOT, cwd, *paths) if path.is_absolute())
+        patterns.update(
+            os.fsencode(value)
+            for source in (os.environ, env or {})
+            for name in ("GITHUB_WORKSPACE", "RUNNER_TEMP", "RUNNER_WORKSPACE", "HOME")
+            if (value := source.get(name)) and Path(value).is_absolute() and Path(value).name
+        )
+        if file is not None:
+            end = file.seek(0, os.SEEK_END)
+            file.seek(max(0, end - COMMAND_TAIL_BYTES - max(map(len, patterns), default=0)))
+            stdout = file.read()
+        command = command_tail(os.fsencode(Path(args[0]).name), patterns)
+        raise CommandError(
+            f"{command} {outcome}",
+            name=command,
+            returncode=returncode,
+            stdout_tail=command_tail(stdout, patterns),
+            stderr_tail=command_tail(stderr, patterns),
+        )
 
 
 def admission(args: argparse.Namespace) -> str:
@@ -118,7 +198,7 @@ def admission(args: argparse.Namespace) -> str:
 class Job:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.head = admission(args)
+        self.head = args.reviewed_head
         self.out: Path = args.output
         self.scratch: Path = args.scratch
         self.kind: str = args.kind
@@ -147,6 +227,54 @@ class Job:
         self.layout: Path = self.out / "candidate" / "runtime"
         self.qualification: dict[str, Any] = {}
         self.job_number = int(args.job or 1)
+        self.error_lock = Lock()
+        self.error_refs: dict[int, BaseException] = {}
+        self.errors: list[dict[str, Any]] = []
+
+    def run(self, args: list[str], **kwargs: Any) -> str:
+        return run(args, driver=self.driver, paths=(self.scratch, self.out), **kwargs)
+
+    def record_observation_error(self, error: BaseException, source: str) -> None:
+        current: BaseException | None = error
+        with self.error_lock:
+            while current is not None and id(current) not in self.error_refs:
+                self.error_refs[id(current)] = current
+                row: dict[str, Any] = {"stage": self.stage, **error_record(current, source)}
+                if isinstance(current, CommandError):
+                    row["command"] = current.command
+                self.errors.append(row)
+                cause = current.__cause__ or (
+                    None if current.__suppress_context__ else current.__context__
+                )
+                # A numbered timeout already records this subprocess failure.
+                if row["command_sequence"] is not None and isinstance(
+                    cause, subprocess.TimeoutExpired
+                ):
+                    break
+                current = cause
+
+    def record_stop(self, error: Exception) -> dict[str, Any]:
+        classification = {}
+        if getattr(error, "classification", None) == "runner-io-fault":
+            classification = {
+                "classification": "runner-io-fault",
+                "runner_io_fault": getattr(error, "evidence", None),
+            }
+        record = {
+            "stage": self.stage,
+            "type": type(error).__name__,
+            "unperformed": self.pending,
+            "detail": str(error)[:500],
+            **classification,
+        }
+        if isinstance(error, CommandError):
+            record["command"] = error.command
+        with self.error_lock:
+            write(self.out / "stop.json", {**record, "errors": self.errors})
+            commands = [row for row in self.errors if "command" in row]
+            if commands:
+                write(self.out / "command-failures.json", commands)
+        return classification
 
     def budget(self, completed: int) -> None:
         observed = dict(self.observed)
@@ -168,7 +296,7 @@ class Job:
             observed = {k: v for k, v in observed.items() if k in {"setup", "closeout"}}
         elapsed = max(0, int(time.monotonic() - self.started) + 1)
         result = json.loads(
-            run(
+            self.run(
                 [str(self.binary), "forecast", self.kind, str(elapsed), str(completed)],
                 data=json.dumps(observed).encode(),
             )
@@ -188,7 +316,7 @@ class Job:
             ("j9a-harness", self.binary),
             ("j9a-stage-histograms", self.histogram),
         ):
-            run(
+            self.run(
                 [
                     "go",
                     "build",
@@ -203,13 +331,20 @@ class Job:
                 timeout=240,
                 env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"},
             )
-        sys.path.insert(0, str(self.args.j2_source / "scripts"))
+        write(
+            self.out / "j2-hosted-tools.json",
+            {
+                "pinned_j2_head": J2_HEAD,
+                "reviewed_head": self.head,
+                "hosted_files": load_hosted_tools(self.args.j2_source),
+            },
+        )
         if self.kind != "qualification":
             self.load_qualification()
         self.budget(0)
         j2 = self.args.j2_source
         self.accepted_baseline()
-        j2head = run(["git", "rev-parse", "HEAD"], cwd=j2)
+        j2head = self.run(["git", "rev-parse", "HEAD"], cwd=j2)
         tool("j2_build_sender").build(
             j2head,
             self.sender,
@@ -218,23 +353,20 @@ class Job:
             dispatch_journal="precommit-v1",
         )
         tool("j2_checker").build(self.checker)
-        env = {
-            **os.environ,
-            "RUNNER_TEMP": str(self.scratch),
-            "GH_TOKEN": os.environ["GITHUB_TOKEN"],
-        }
-        run(["bash", str(j2 / "scripts/j2_restore_images.sh")], cwd=j2, timeout=480, env=env)
+        setup_deadline = min(self.started + 30 * 60, self.finish - 15 * 60)
+        self.restore_j2_images(setup_deadline)
         kind = tool("j2_harness").kind
-        kind.CLUSTER, kind.LABEL = CLUSTER, "j9a.measure=owned"
+        kind.CLUSTER, kind.LABEL = CLUSTER, OWNER_LABEL
         (self.out / "profile").mkdir()
         (self.scratch / "driver").mkdir()
         self.driver = tool("j2_step_rehearsal").DrainHarness(
             self.out / "profile", self.scratch / "driver", self.checker
         )
+        self.driver.record_observation_error = self.record_observation_error
         self.driver.env.pop("GITHUB_TOKEN", None)
         self.driver.env.pop("GH_TOKEN", None)
         self.driver.live_reservation = CAP[self.kind] * 60 + 900
-        self.driver.deadline = min(self.started + 30 * 60, self.finish - 15 * 60)
+        self.driver.deadline = setup_deadline
         self.addresses, self.exporter = tool("j2_verify_overlay").start_profile(
             self.driver, self.scratch / "j2-images-layouts", self.scratch / "j2-exporter-layouts"
         )
@@ -258,7 +390,7 @@ class Job:
         )
         if self.kind != "bridge":
             grid = self.scratch / "grid-a.zip"
-            run(
+            self.run(
                 [
                     "curl",
                     "--fail",
@@ -271,10 +403,94 @@ class Job:
                 ],
                 timeout=120,
             )
-            run([str(self.binary), "fixture", str(grid)], out=self.fixture, timeout=35)
+            self.run([str(self.binary), "fixture", str(grid)], out=self.fixture, timeout=35)
             write(self.out / "manifest.json", read(self.fixture)["ordered_manifest"])
         self.observed["setup"] = int(time.monotonic() - self.started) + 1
         self.budget(1)
+
+    def restore_j2_images(self, deadline: float) -> None:
+        require(
+            self.stage == "bootstrap"
+            and self.driver is None
+            and not self.seed_rows
+            and not self.arm_rows,
+            "J2 artifact restore is pre-arm setup only",
+        )
+        j2: Path = self.args.j2_source
+        env = {
+            **os.environ,
+            "RUNNER_TEMP": str(self.scratch),
+            "GH_TOKEN": os.environ["GITHUB_TOKEN"],
+        }
+        attempts: list[dict[str, Any]] = []
+        for attempt, backoff in enumerate((0, *RESTORE_BACKOFF_SECONDS), 1):
+            # Reserve both 10-second ownership probes and the outer watchdog margin.
+            require(
+                deadline - time.monotonic() > backoff + 25, "J2 restore setup deadline exhausted"
+            )
+            if backoff:
+                time.sleep(backoff)
+            proof = self.ownership_proof()
+            require(proof["status"] == "PASS", "J2 restore requires an empty ownership inventory")
+            seconds = min(RESTORE_TIMEOUT_SECONDS, int(deadline - time.monotonic()) - 5)
+            require(seconds > 0, "J2 restore setup deadline exhausted")
+            start = time.monotonic()
+            row: dict[str, Any] = {"attempt": attempt, "timeout_seconds": seconds}
+            attempts.append(row)
+            try:
+                # Bound the entire script process group so its children cannot write
+                # into a layout after we remove it for the next attempt.
+                self.run(
+                    [
+                        "timeout",
+                        "--signal=KILL",
+                        str(seconds),
+                        "bash",
+                        str(j2 / "scripts/j2_restore_images.sh"),
+                    ],
+                    cwd=j2,
+                    timeout=seconds + 5,
+                    env=env,
+                )
+                row["status"] = "PASS"
+                return
+            except CommandError as error:
+                row.update(status="FAIL", detail=str(error), command=error.command)
+                self.record_observation_error(error, f"bootstrap:j2-restore:{attempt}")
+                for kind in ("images", "exporter"):
+                    (self.scratch / f"j2-{kind}.zip").unlink(missing_ok=True)
+                    layout = self.scratch / f"j2-{kind}-layouts"
+                    if layout.exists():
+                        shutil.rmtree(layout)
+                if attempt > len(RESTORE_BACKOFF_SECONDS):
+                    raise
+            finally:
+                row["elapsed_seconds"] = round(time.monotonic() - start, 3)
+                write(self.out / "j2-restore-attempts.json", attempts)
+
+    def ownership_proof(self) -> dict[str, Any]:
+        inventory: dict[str, Any] = {}
+        errors = {}
+        # Docker-backed kind identifies its clusters by their node containers,
+        # including stopped nodes. This works before the pinned kind binary is installed.
+        for name, label in (("owned_containers", OWNER_LABEL), ("owned_nodes", KIND_LABEL)):
+            try:
+                inventory[name] = self.run(
+                    ["docker", "ps", "-aq", "--filter", f"label={label}"],
+                    timeout=10,
+                ).splitlines()
+            except CommandError as error:
+                self.record_observation_error(error, f"ownership-proof:{name}")
+                errors[name] = str(error)
+                inventory[name] = None
+        return {
+            **inventory,
+            "cluster_name": CLUSTER,
+            "ownership_label": OWNER_LABEL,
+            "kind_cluster_label": KIND_LABEL,
+            "status": "FAIL" if errors or any(inventory.values()) else "PASS",
+            "errors": errors,
+        }
 
     def accepted_baseline(self) -> None:
         base = SEED_URL.rsplit("/", 1)[0]
@@ -286,7 +502,7 @@ class Job:
                 f"j2-load-envelope-v1--r46167877628--a1--shared--{name}--artifact-{artifact}.zip"
             )
             local = self.scratch / filename
-            run(
+            self.run(
                 [
                     "curl",
                     "--fail",
@@ -326,12 +542,15 @@ class Job:
             and self.qualification["attempt"] == 1,
             "qualification does not cover this head",
         )
+        require_measurement_margin(self.qualification)
         require(
             sha(bundle / "index.json") == self.qualification["index_sha256"],
             "qualification index differs",
         )
         self.layout = bundle / "candidate" / "runtime"
-        verified = verify(self.binary, bundle, self.qualification["index_sha256"])
+        verified = verify(
+            self.binary, bundle, self.qualification["index_sha256"], retained=True, job=self
+        )
         require(verified["meta"]["kind"] == "qualification", "receipt is for a different job kind")
 
     def candidate_image(self) -> str:
@@ -343,7 +562,7 @@ class Job:
         layer.mkdir()
         shutil.copyfile(self.binary, layer / "j9a-harness")
         base = "j9a-runtime-base:sealed"
-        run(
+        self.run(
             [
                 "docker",
                 "build",
@@ -363,10 +582,10 @@ class Job:
             f"FROM {base}\nCOPY --chmod=0555 j9a-harness /j9a-harness\n"
         )
         tag = "localhost:5001/dur053-runtime:j9a-candidate"
-        run(["docker", "build", "--provenance=false", "-t", tag, str(layer)], timeout=180)
-        run(["docker", "push", tag], timeout=120)
+        self.run(["docker", "build", "--provenance=false", "-t", tag, str(layer)], timeout=180)
+        self.run(["docker", "push", tag], timeout=120)
         (reference,) = json.loads(
-            run(["docker", "inspect", "--format", "{{json .RepoDigests}}", tag])
+            self.run(["docker", "inspect", "--format", "{{json .RepoDigests}}", tag])
         )
         tool("j2_oci").retain(self.layout, reference)
         return str(reference)
@@ -485,6 +704,82 @@ class Job:
         driver.output = self.out / name
         driver.output.mkdir(parents=True, exist_ok=True)
 
+    def run_seeded_window(
+        self, pod: str, verb: str, mode: str, marker: str, manifest: bytes
+    ) -> subprocess.CompletedProcess[str]:
+        driver = self.driver
+        diagnostics = tool("j2_integrated_diagnostics")
+        bracketed = tool("j2_relay_diagnostics").bracketed
+        watcher = diagnostics.RunnerIOWatch(Event())
+        interval = diagnostics.INTERVAL_SECONDS
+        args = driver.exec_args("/j9a-harness", verb, mode, marker, pod=pod, stdin=True)
+        deadline = time.monotonic() + driver.time_left(700)
+
+        with (driver.output / "runner-io-samples.jsonl").open("wb") as stream:
+
+            def sample(phase: str) -> None:
+                row: dict[str, Any] = {"phase": phase, "unix_ns": time.time_ns()}
+                try:
+                    value, bounds = bracketed(seeded_runner_io)
+                    row["runner"] = {**bounds, "value": value}
+                    fault = watcher.observe(row["runner"])
+                    if fault is not None:
+                        row["runner_io_fault"] = fault
+                except (OSError, ValueError, KeyError) as error:
+                    row["error"] = str(error)
+                    self.record_observation_error(error, "seeded-runner-sampler")
+                    watcher.observe(None)
+                stream.write(json_bytes(row))
+                stream.flush()
+                watcher.check()
+
+            sample("armed")
+            next_sample = time.monotonic() + interval
+            data: bytes | None = manifest
+            output: tuple[bytes, bytes] | None = None
+            with subprocess.Popen(
+                args,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=driver.env,
+            ) as process:
+                try:
+                    while True:
+                        remaining = min(next_sample, deadline) - time.monotonic()
+                        try:
+                            output = process.communicate(data, timeout=max(0, remaining))
+                        except subprocess.TimeoutExpired:
+                            data = None  # communicate resumes the original write and read
+                            if time.monotonic() >= deadline:
+                                sample("deadline")
+                                raise
+                        else:
+                            sample("returned")
+                            break
+                        sample("interval")
+                        next_sample = time.monotonic() + interval
+                except Exception as error:
+                    try:
+                        if process.poll() is None:
+                            process.kill()
+                        sequence = driver.command_output(*(output or process.communicate()))
+                    except Exception as stop_error:
+                        self.record_observation_error(stop_error, "seeded-command-retention")
+                        raise error from stop_error
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        raise TimeoutError(f"command-{sequence:03d}-kubectl-timeout") from error
+                    raise
+        stdout, stderr = output
+        if process.returncode != 0:
+            driver.command_output(stdout, stderr)
+        return subprocess.CompletedProcess(
+            args,
+            process.returncode,
+            stdout.decode("utf-8", "replace"),
+            stderr.decode("utf-8", "replace"),
+        )
+
     def seeded(self, mode: str, index: int) -> None:
         driver = self.driver
         harness = tool("j2_harness")
@@ -525,13 +820,39 @@ class Job:
         )
         start = time.monotonic()
         verb = "diagnostic" if self.kind == "qualification" else "seeded"
-        result = command(
-            verb,
-            mode,
-            "/j9a-marker/activation.json",
-            data=(self.out / "manifest.json").read_text(encoding="utf-8"),
-            timeout=700,
-        )
+        marker_path = "/j9a-marker/activation.json"
+
+        def retain_marker(timeout: int) -> None:
+            marker = command("activation", marker_path, timeout=timeout)
+            if marker.returncode == 0:
+                write(self.out / f"activation-{index}.json", json.loads(marker.stdout))
+
+        try:
+            result = self.run_seeded_window(
+                pod, verb, mode, marker_path, (self.out / "manifest.json").read_bytes()
+            )
+        except tool("j2_integrated_diagnostics").RunnerIOFault:
+            # The exec client can exit without terminating its remote process.
+            # Keep the marker if reachable, then request pod termination before closeout.
+            try:
+                retain_marker(5)
+            except Exception as error:
+                self.record_observation_error(error, "seeded-cancel:activation")
+            try:
+                driver.k(
+                    "-n",
+                    harness.APP,
+                    "delete",
+                    "pod",
+                    pod,
+                    "--ignore-not-found",
+                    "--grace-period=1",
+                    "--wait=false",
+                    timeout=5,
+                )
+            except Exception as error:
+                self.record_observation_error(error, "seeded-cancel:pod")
+            raise
         require(result.stdout.startswith("{"), "seeded relay returned no evidence")
         raw = json.loads(result.stdout)
         profiles = raw.pop("profiles", None)
@@ -545,9 +866,7 @@ class Job:
             ):
                 (directory / file).write_bytes(base64.b64decode(profiles[key], validate=True))
         write(self.out / f"seeded-{index}.json", raw)
-        marker = command("activation", "/j9a-marker/activation.json")
-        if marker.returncode == 0:
-            write(self.out / f"activation-{index}.json", json.loads(marker.stdout))
+        retain_marker(40)
         require(result.returncode == 0, "seeded relay did not satisfy its registered gates")
         observed = raw["evidence"]["clock"]
         # Durable DB timestamps define the rated window. Checked export may
@@ -722,23 +1041,38 @@ class Job:
     def closeout(self) -> bool:
         driver = self.driver
         if driver is None:
-            return False
+            if self.stage != "bootstrap":
+                return False
+            proof = self.ownership_proof()
+            write(self.out / "profile" / "cleanup.json", proof)
+            return bool(proof["status"] == "PASS")
         driver.deadline = self.finish - 2 * 60
-        diagnostics_gap = None
+        diagnostic_errors = []
         errors = {}
+
+        def diagnostic_error(error: Exception, source: str) -> None:
+            self.record_observation_error(error, f"closeout:diagnostics:{source}")
+            diagnostic_errors.append(str(error))
+
         try:
-            driver.retain_stop()
+            driver.retain_stop(on_error=diagnostic_error)
         except Exception as error:
-            diagnostics_gap = str(error)
+            diagnostic_error(error, "stop")
         if driver.cluster_started:
             try:
                 write(driver.output / "episode-cleanup.json", driver.remove_episode())
             except Exception as error:
+                self.record_observation_error(error, "closeout:episode-cleanup")
                 errors["episode_cleanup"] = str(error)
         driver.output = driver.evidence
         try:
             cleanup = driver.cleanup()
+            if cleanup.get("no_resources_started") is True and self.stage == "bootstrap":
+                proof = self.ownership_proof()
+                cleanup.update(proof)
+                errors.update(proof["errors"])
         except Exception as error:
+            self.record_observation_error(error, "closeout:cluster-cleanup")
             errors["cluster_cleanup"] = str(error)
             cleanup = {}
         verified = not errors and cleanup.get("status") == "PASS"
@@ -748,7 +1082,7 @@ class Job:
                 **cleanup,
                 "status": "PASS" if verified else "FAIL",
                 "errors": errors,
-                "diagnostics_gap": diagnostics_gap,
+                "diagnostics_gap": "; ".join(diagnostic_errors) or None,
             },
         )
         return verified
@@ -771,10 +1105,11 @@ def freeze(job: Job, cleaned: bool) -> None:
             "elapsed_seconds": max(1, int(time.monotonic() - job.started)),
         },
     )
-    run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
+    record_equalities(job.out)
+    job.run([str(job.binary), "seal", str(job.out)], out=job.scratch / "index.json")
     shutil.copyfile(job.scratch / "index.json", job.out / "index.json")
     digest = sha(job.out / "index.json")
-    outcome = verify(job.binary, job.out, digest)
+    outcome = verify(job.binary, job.out, digest, job=job)
     write(job.args.output.parent / "verdict.json", outcome)
     if job.kind == "qualification":
         write(
@@ -791,31 +1126,28 @@ def freeze(job: Job, cleaned: bool) -> None:
         )
 
 
-def verify(binary: Path, bundle: Path, digest: str) -> dict[str, Any]:
+def verify(
+    binary: Path, bundle: Path, digest: str, *, retained: bool = False, job: Job | None = None
+) -> dict[str, Any]:
+    invoke = job.run if job is not None else run
     result: dict[str, Any] = json.loads(
-        run([str(binary), "replay", str(bundle), digest], timeout=180)
+        invoke([str(binary), "replay", str(bundle), digest], timeout=180)
     )
     for row in result["workflow_drain"]:
         require(
             replay_episode(bundle / row["checked_episode_path"], row["mode"], bundle) == row,
             "independent J2 replay differs from retained workflow result",
         )
+    if retained:
+        require(
+            (bundle.parent / "verdict.json").read_bytes() == json_bytes(result),
+            "replayed J9a verdict differs from retained verdict",
+        )
     return result
 
 
 def redact(job: Job) -> bool:
-    secrets = [os.environ.get("GITHUB_TOKEN", "")]
-    if job.driver is not None:
-        secrets.extend(
-            str(getattr(job.driver, name, ""))
-            for name in (
-                "password",
-                "monitor_password",
-                "demand_token",
-            )
-        )
-    patterns = {value.encode() for value in secrets if len(value) >= 12}
-    patterns.update(base64.b64encode(value) for value in tuple(patterns))
+    patterns = credential_patterns(job.driver)
     if not patterns:
         return False
     overlap = max(map(len, patterns))
@@ -860,39 +1192,51 @@ def main() -> int:
     args.output.mkdir(parents=True)
     args.scratch.mkdir(parents=True)
     job = Job(args)
-    success = False
+    failure = None
     try:
+        job.head = admission(args)
         job.perform()
-        success = True
     except Exception as error:
-        write(
-            job.out / "stop.json",
-            {
-                "stage": job.stage,
-                "type": type(error).__name__,
-                "unperformed": job.pending,
-                "detail": str(error)[:500],
-            },
-        )
+        failure = error
+        job.record_observation_error(error, "main")
     try:
         cleaned = job.closeout()
-    except Exception:
+    except Exception as error:
         cleaned = False
+        job.record_observation_error(error, "closeout")
+        if failure is None:
+            failure = error
+    if failure is None and not cleaned:
+        failure = RuntimeError("J9A_CLEANUP_UNVERIFIED")
+        job.record_observation_error(failure, "closeout")
+    classification = job.record_stop(failure) if failure is not None else {}
     tainted = redact(job)
+    status = "PASS" if failure is None and cleaned and not tainted else "STOPPED"
     write(
         job.out / "status.json",
         {
-            "status": "PASS" if success and cleaned and not tainted else "STOPPED",
+            "status": "INVALID" if classification else status,
             "stage": job.stage,
             "unperformed": job.pending,
             "cleanup_verified": cleaned,
+            **classification,
         },
     )
-    if not success or not cleaned or tainted:
+    if status != "PASS":
         return 1
     try:
         freeze(job, cleaned)
     except Exception as error:
+        job.stage = "replay"
+        job.record_observation_error(error, "main")
+        job.record_stop(error)
+        for metadata in (
+            job.out / "equalities.json",
+            job.out / "index.json",
+            job.out.parent / "verdict.json",
+            job.out.parent / "qualification.json",
+        ):
+            metadata.unlink(missing_ok=True)
         write(
             job.out / "status.json",
             {

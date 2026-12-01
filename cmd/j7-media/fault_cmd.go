@@ -119,7 +119,7 @@ func faultReceipt[T any](path string, action func() (T, error)) (T, string, erro
 	if err := file.Sync(); err != nil {
 		return blank, "", errors.Join(err, file.Close())
 	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
+	if err := syncEvidenceDirectory(filepath.Dir(path)); err != nil {
 		return blank, "", errors.Join(err, file.Close())
 	}
 	receipt, actionErr := action()

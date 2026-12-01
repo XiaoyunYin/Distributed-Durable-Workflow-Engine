@@ -72,6 +72,11 @@ type BundleIndex struct {
 	Inputs map[string]string `json:"inputs"`
 }
 
+type evidenceEquality struct {
+	Source string `json:"source"`
+	SHA256 string `json:"sha256"`
+}
+
 type BundleResult struct {
 	Meta  JobMeta            `json:"meta"`
 	Rates []Rate             `json:"rates,omitempty"`
@@ -166,6 +171,9 @@ func replayBundle(root, indexSHA, manifestSHA string) (BundleResult, error) {
 			return result, fmt.Errorf("unbound J9a evidence member %q", name)
 		}
 	}
+	if err := verifyEqualities(root, actual); err != nil {
+		return result, err
+	}
 	if err := getMember(root, "job.json", &result.Meta); err != nil {
 		return result, err
 	}
@@ -183,6 +191,29 @@ func replayBundle(root, indexSHA, manifestSHA string) (BundleResult, error) {
 		return result, errors.New("recorded J9a teardown did not pass")
 	}
 	return replayJob(root, result, index.Inputs, manifestSHA)
+}
+
+func verifyEqualities(root string, files map[string]string) error {
+	const record = "equalities.json"
+	if files[record] == "" {
+		return nil
+	}
+	var aliases map[string]evidenceEquality
+	if err := getMember(root, record, &aliases); err != nil {
+		return err
+	}
+	if aliases == nil {
+		return errors.New("invalid J9a equality record")
+	}
+	for alias, row := range aliases {
+		_, chained := aliases[row.Source]
+		if chained || alias == record || row.Source == record || alias == "status.json" ||
+			row.Source == "status.json" || !hexDigest.MatchString(row.SHA256) ||
+			files[alias] != row.SHA256 || files[row.Source] != row.SHA256 {
+			return fmt.Errorf("invalid J9a equality record for %q", alias)
+		}
+	}
+	return nil
 }
 
 func verifyMeta(m JobMeta) error {
@@ -332,10 +363,17 @@ func verifyWorkflow(arm ArmIdentity, w WorkflowEvidence, files map[string]string
 	if w.Step != "pass" && w.Step != "failed_gate" && w.Step != "overload_unconfirmed" {
 		return errors.New("missing or invalid registered J2 step verdict")
 	}
-	for _, member := range []string{"schedule.json", "drain-result.json", "snapshot.json", "live-checker.json"} {
+	for _, member := range []string{
+		"schedule.json", "drain-result.json", "snapshot.json", "live-checker.json",
+		"recomputed-snapshot.json", "recomputed-checker.json", "independent-checker.json",
+		"phase-rows.json", "workflow.prom", "relay-before.prom", "relay-after.prom",
+	} {
 		if files[w.RawDir+"/"+member] == "" {
 			return fmt.Errorf("missing checked J2 member %s", member)
 		}
+	}
+	if files[w.RawDir+"/recomputed-snapshot.json"] != files[w.RawDir+"/snapshot.json"] {
+		return errors.New("recomputed J2 snapshot differs from the live export")
 	}
 	switch w.Drain {
 	case "pass":

@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -89,9 +90,12 @@ class K3RepairTests(unittest.TestCase):
             image = driver.LOCK["images"][source]
             d.addon_images = {image}
             calls = []
+            inputs = {}
 
             def command(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
                 calls.append(args)
+                if isinstance(data := kwargs.get("data"), str):
+                    inputs[tuple(args)] = data
                 return subprocess.CompletedProcess(args, 0, '{"items": []}', "")
 
             with (
@@ -101,6 +105,22 @@ class K3RepairTests(unittest.TestCase):
                 d.cluster()
             cri = ["docker", "exec", driver.CLUSTER + "-control-plane", "crictl"]
             pull = calls.index([*cri, "pull", image])
+            mirror = [
+                "docker",
+                "exec",
+                "-i",
+                driver.CLUSTER + "-control-plane",
+                "sh",
+                "-c",
+                "cat > /etc/containerd/certs.d/docker.io/hosts.toml",
+            ]
+            self.assertEqual(
+                tomllib.loads(inputs[tuple(mirror)]),
+                {
+                    "server": "https://registry-1.docker.io",
+                    "host": {"https://mirror.gcr.io": {"capabilities": ["pull"]}},
+                },
+            )
             self.assertEqual(calls.count([*cri, "pull", image]), 1)
             self.assertEqual(calls[pull + 1], [*cri, "inspecti", image])
             self.assertLess(
@@ -119,8 +139,9 @@ class K3RepairTests(unittest.TestCase):
                         "0s",
                     ]
                 ),
-                pull,
+                calls.index(mirror),
             )
+            self.assertLess(calls.index(mirror), pull)
             apply = next(i for i, args in enumerate(calls) if "apply" in args)
             ds = next(i for i, args in enumerate(calls) if "daemonset/calico-node" in args)
             ready = next(i for i, args in enumerate(calls) if "--for=condition=Ready" in args)
@@ -128,23 +149,93 @@ class K3RepairTests(unittest.TestCase):
             self.assertLess(ds, ready)
             self.assertIn("--timeout=600s", calls[ds])
 
-    def test_addon_pull_preserves_registry_error_without_retry(self) -> None:
+    def test_addon_pull_retries_transient_errors(self) -> None:
+        errors = (
+            ("", "failed to resolve reference: 429 Too Many Requests"),
+            ("TOOMANYREQUESTS: registry rate limit", "registry error"),
+            ("", "unexpected status from HEAD request to https://registry/v2/image: 503"),
+            ("", "HTTP status code: 599"),
+        )
+        for stdout, stderr in errors:
+            with self.subTest(stdout=stdout, stderr=stderr), tempfile.TemporaryDirectory() as tmp:
+                d = driver.Driver(Path(tmp), Path(tmp))
+                image = next(iter(driver.LOCK["images"].values()))
+                d.addon_images = {image}
+                failed = subprocess.CompletedProcess([], 1, stdout, stderr)
+                success = subprocess.CompletedProcess([], 0, "", "")
+                with (
+                    patch.object(d, "command", side_effect=[failed, success, success]) as runner,
+                    patch.object(driver.time, "sleep") as sleep,
+                ):
+                    d.load_addons()
+
+                cri = ["docker", "exec", driver.CLUSTER + "-control-plane", "crictl"]
+                self.assertEqual(
+                    [invocation.args[0] for invocation in runner.call_args_list],
+                    [[*cri, "pull", image], [*cri, "pull", image], [*cri, "inspecti", image]],
+                )
+                sleep.assert_called_once_with(5)
+                self.assertEqual(json.loads((d.output / "addon-images.json").read_bytes()), [image])
+
+    def test_addon_pull_stops_after_three_rate_limit_errors(self) -> None:
+        self.check_addon_pull_failure("429 Too Many Requests", [5, 15])
+
+    def test_addon_pull_does_not_retry_other_errors(self) -> None:
+        self.check_addon_pull_failure("unexpected HTTP status: 401 Unauthorized", [])
+        self.check_addon_pull_failure("digest mismatch: expected 503 bytes", [])
+
+    def check_addon_pull_failure(self, error: str, delays: list[int]) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = driver.Driver(Path(tmp), Path(tmp))
             image = next(iter(driver.LOCK["images"].values()))
             d.addon_images = {image}
-            error = "failed to resolve reference: 429 Too Many Requests"
             with (
                 patch.object(
                     driver.subprocess,
                     "run",
                     return_value=subprocess.CompletedProcess([], 1, "", error),
                 ) as run,
-                self.assertRaisesRegex(ValueError, error),
+                patch.object(driver.time, "sleep") as sleep,
+                self.assertRaises(ValueError) as failure,
             ):
                 d.load_addons()
-            run.assert_called_once()
+            self.assertEqual(str(failure.exception), f"K3 guard: addon-image-pull {image}: {error}")
+            self.assertEqual(run.call_count, len(delays) + 1)
+            self.assertEqual(sleep.call_args_list, [call(delay) for delay in delays])
             self.assertEqual((d.output / "command-001.txt").read_text(encoding="utf-8"), error)
+
+    def test_addon_pull_attempts_and_backoff_share_one_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = driver.Driver(Path(tmp), Path(tmp))
+            image = next(iter(driver.LOCK["images"].values()))
+            d.addon_images = {image}
+            now = 0
+
+            def advance(seconds: int) -> None:
+                nonlocal now
+                now += seconds
+
+            def command(
+                args: list[str], *, timeout: float, allowed: bool
+            ) -> subprocess.CompletedProcess[str]:
+                self.assertGreater(timeout, 0)
+                advance(140)
+                return subprocess.CompletedProcess(args, 1, "", "HTTP 503")
+
+            with (
+                patch.object(d, "command", side_effect=command) as runner,
+                patch.object(driver.time, "monotonic", side_effect=lambda: now),
+                patch.object(driver.time, "sleep", side_effect=advance) as sleep,
+                self.assertRaises(ValueError) as failure,
+            ):
+                d.load_addons()
+            self.assertEqual(
+                str(failure.exception), f"K3 guard: addon-image-pull {image}: HTTP 503"
+            )
+            self.assertEqual(
+                [invocation.kwargs["timeout"] for invocation in runner.call_args_list], [300, 155]
+            )
+            sleep.assert_called_once_with(5)
 
     def test_broken_addon_keeps_diagnostics_and_original_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

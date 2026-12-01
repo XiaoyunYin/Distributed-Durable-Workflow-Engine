@@ -91,6 +91,7 @@ func TestLedgerRetainsAcknowledgmentsAndUncertainOperations(t *testing.T) {
 		t.Fatalf("replayed ledger = %+v, %v", report, err)
 	}
 	if !report.Exchanges[0].Acked() || report.Exchanges[0].OutcomeSync != synced ||
+		report.Exchanges[0].SendRecordedNS != send-1 || report.Exchanges[0].SendSynced != send ||
 		report.Exchanges[1].Acked() || report.Exchanges[1].Disposition() != InFlight {
 		t.Fatalf("unexpected receipt disposition: %+v", report.Exchanges)
 	}

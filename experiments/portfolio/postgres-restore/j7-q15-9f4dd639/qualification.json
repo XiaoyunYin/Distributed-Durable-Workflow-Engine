@@ -1,0 +1,25 @@
+{
+  "schema": "j7.qualification.v1",
+  "revision": "9f4dd639fcfb78db672b4a5ea80a0e4c91ab4834",
+  "candidate_sha256": "8e5392cd7082eede4ac6775b5b48ba047d068ea525260921ca71dfb25cc2f26a",
+  "run_id": 46501602844,
+  "run_attempt": 1,
+  "status": "passed",
+  "drill_status": "passed",
+  "drill_index_sha256": "dd923483978623800b1de20afb2679aa7053dd54d24160ef9eab9e4a06664778",
+  "controls": [
+    "PRE_CUT_MARKER_MISSING",
+    "POST_CUT_MARKER_PRESENT",
+    "WAL_ARCHIVE_GAP",
+    "CONSUMER_GENERATION_MISMATCH"
+  ],
+  "replay_passed": true,
+  "cleanup_verified": true,
+  "stage_minutes": {
+    "bootstrap": 1,
+    "drill": 5,
+    "between": 0,
+    "controls": 0,
+    "final": 1
+  }
+}
