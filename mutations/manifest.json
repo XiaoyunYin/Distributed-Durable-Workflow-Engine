@@ -16573,6 +16573,22 @@
       "requires_database": false
     },
     {
+      "id": "k6f1b-medium3-tracked-backend-blocker",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_f1b_inputs.py",
+      "old": "any((blocker[\"pid\"], blocker[\"start_us\"]) == identity for blocker in blockers)",
+      "new": "False",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_f1b.py::test_medium3_rejects_tracked_backend_blocker[1]"
+      ],
+      "expected": "F1B_TRACKED_BACKEND_BLOCKER_ACCEPTED",
+      "requires_database": false
+    },
+    {
       "id": "k6f1b-packet-scope",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_f1b_inputs.py",
