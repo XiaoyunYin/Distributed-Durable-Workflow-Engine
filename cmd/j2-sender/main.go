@@ -1,4 +1,4 @@
-// Command j2-sender submits the J2 short workload across an adjacent rate step.
+// Command j2-sender submits the J2 short workload or a scheduled J6 pure workload.
 package main
 
 import (
@@ -27,7 +27,7 @@ func main() {
 	start := flag.String("start", "", "absolute RFC3339Nano arrival zero")
 	output := flag.String("output", "", "new fsynced arrival journal path")
 	journal := flag.String("dispatch-journal", "", "opt in to precommit-v1 scheduling")
-	schedule := flag.String("schedule", "", "immutable one- or two-segment schedule for precommit-v1")
+	schedule := flag.String("schedule", "", "immutable precommit-v1 schedule (for J6: arm=pure, workload_id, execution_id)")
 	db := flag.String("database-url", os.Getenv("DATABASE_URL"), "fixture definition database URL")
 	flag.Parse()
 

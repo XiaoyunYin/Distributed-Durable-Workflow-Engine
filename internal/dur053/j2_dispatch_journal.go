@@ -68,14 +68,14 @@ type j2Outcome struct {
 }
 
 func commitJ2Plan(file j2SyncWriter, syncDir func() error, plan invariants.Arrivals, slots []j2Slot,
-	scheduleHash string, start time.Time, clock Clock,
+	result J2DispatchResult, start time.Time, clock Clock,
 ) (j2Flush, error) {
 	begin := clock.Now()
 	buffer := bufio.NewWriterSize(file, 64<<10)
 	limit := &j2BoundedWriter{writer: buffer, left: j2PrecommitBytes}
 	digest := sha256.New()
 	stream := io.MultiWriter(limit, digest)
-	if err := streamJ2Plan(stream, plan, scheduleHash, start); err != nil {
+	if err := streamJ2Plan(stream, plan, result, start); err != nil {
 		return j2Flush{}, err
 	}
 	encode := json.NewEncoder(stream)
@@ -113,7 +113,7 @@ func commitJ2Plan(file j2SyncWriter, syncDir func() error, plan invariants.Arriv
 
 // Keep the historical plan shape for independent identity replay while encoding
 // it a row at a time. The explicit Rows field shadows the embedded slice.
-func streamJ2Plan(stream io.Writer, plan invariants.Arrivals, scheduleHash string, start time.Time) error {
+func streamJ2Plan(stream io.Writer, plan invariants.Arrivals, result J2DispatchResult, start time.Time) error {
 	header, err := json.Marshal(struct {
 		invariants.Arrivals
 		Rows *int `json:"rows,omitempty"`
@@ -121,8 +121,12 @@ func streamJ2Plan(stream io.Writer, plan invariants.Arrivals, scheduleHash strin
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(stream, `{"event":"plan","schema":%q,"schedule_sha256":%q,"origin_ns":%d,"plan":%s,"rows":[`,
-		j2DispatchSchema, scheduleHash, start.UnixNano(), header[:len(header)-1]); err != nil {
+	execution := ""
+	if result.ExecutionID != "" {
+		execution = fmt.Sprintf(`,"execution_id":%q`, result.ExecutionID)
+	}
+	if _, err := fmt.Fprintf(stream, `{"event":"plan","schema":%q,"schedule_sha256":%q,"origin_ns":%d%s,"plan":%s,"rows":[`,
+		j2DispatchSchema, result.ScheduleSHA256, start.UnixNano(), execution, header[:len(header)-1]); err != nil {
 		return err
 	}
 	for i, row := range plan.Rows {

@@ -68,6 +68,30 @@
       "routes_added": [],
       "migrations_added": []
     },
+    "RUNTIME_J6_CLAIM_BEFORE_ACK": {
+      "task": "J6",
+      "unset_default": "0",
+      "values": {
+        "0": "legacy claim transaction without a J6 witness",
+        "1": "require an atomic J6 claim witness for each accepted claim"
+      },
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["internal/state:TestPostgresJ6ClaimWitnessUnsetLegacyEquivalence"],
+      "routes_added": [],
+      "migrations_added": ["migrations/j6/000059_j6_claim_witnesses.up.sql"]
+    },
+    "j2-sender.schedule.arm": {
+      "task": "J6",
+      "input": "schedule_json",
+      "unset_default": "short",
+      "values": {"short": "legacy J2 workload mix", "pure": "J6 pure.echo workload with paired workload and execution IDs"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["internal/dur053:TestJ2DispatchUnsetArmLegacyPlanBytes"],
+      "routes_added": [],
+      "migrations_added": []
+    },
     "J4_PROVIDER_RESILIENCE": {
       "task": "J4 B2",
       "unset_default": "0",
@@ -109,6 +133,10 @@
     },
     "J19": {"base": "runtime_base", "additional": []},
     "J9a": {"base": "runtime_base", "additional": []},
+    "J6": {
+      "base": "runtime_base",
+      "additional": ["migrations/j6/000059_j6_claim_witnesses.up.sql"]
+    },
     "j4-core": {"base": "runtime_base", "additional": []},
     "j4-b2": {
       "base": "runtime_base",

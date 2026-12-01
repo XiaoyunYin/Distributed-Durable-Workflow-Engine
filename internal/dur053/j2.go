@@ -92,7 +92,7 @@ func buildJ2Plan(c Config, segments []J2Segment, precommitted bool) (Config, inv
 		}
 		for i := range count {
 			next := Offset(i+1, period.Rate)
-			if len(segments) == 2 && (!precommitted || segment == 0) {
+			if c.Arm == pureArm || (len(segments) == 2 && (!precommitted || segment == 0)) {
 				next = min(next, period.Duration)
 			}
 			slots = append(slots, j2Slot{
