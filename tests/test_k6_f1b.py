@@ -614,6 +614,124 @@ def test_medium3_requires_idle_backend():
     )
 
 
+@pytest.fixture
+def lock_probes(f1b_smoke, monkeypatch):
+    smoke = f1b_smoke
+    smoke.partition = OLD["partition_id"]
+    smoke.monitor_role = "f1b_monitor"
+    smoke.database = "f1b"
+    monkeypatch.setattr(time, "sleep", Mock())
+
+    def run(reach, *samples, deadline=None):
+        smoke.cell_id = reach["fields"]["objects"]["cell"]
+        command = Mock(
+            side_effect=[
+                sample if isinstance(sample, SmokeFailure) else json.dumps(sample).encode()
+                for sample in samples
+            ]
+        )
+        monkeypatch.setattr(smoke, "command", command)
+        first = smoke.monitor(reach, "while-injected")
+        return smoke.require_monitored_lock(reach, first, deadline)
+
+    return run
+
+
+def contended_sample(sample, *blockers):
+    return {**sample, "sqlstate": "55P03", "probe_epoch": -1, "blockers": list(blockers)}
+
+
+def test_medium3_accepts_transient_non_target_blocker(lock_probes, tmp_path):
+    reach, clear = lock_fixture("medium-3")
+    # Neither a recycled PID nor the same start time by itself is a match.
+    blocked = contended_sample(clear, {"pid": 501, "start_us": 9}, {"pid": 502, "start_us": 6})
+    accepted = lock_probes(reach, blocked, clear)
+    retained = json.loads((tmp_path / "medium-3-monitor.json").read_bytes())
+    assert [(row["attempt"], row["sqlstate"], row["probe_epoch"]) for row in retained] == [
+        (1, "55P03", -1),
+        (2, "00000", OLD["epoch"]),
+    ]
+    assert retained[0]["blockers"] == blocked["blockers"]
+    assert accepted == retained[1]
+
+
+@pytest.mark.parametrize("tracked_attempt", [1, 2, 3])
+def test_medium3_rejects_tracked_backend_blocker(lock_probes, f1b_smoke, tracked_attempt):
+    reach, clear = lock_fixture("medium-3")
+    other = contended_sample(clear, {"pid": 502, "start_us": 9})
+    tracked = contended_sample(clear, {"pid": 501, "start_us": 6})
+    reject(
+        lambda: lock_probes(reach, *([other] * (tracked_attempt - 1)), tracked, clear),
+        "F1B_NOWAIT_TRACKED_BACKEND_BLOCKER",
+        "F1B_TRACKED_BACKEND_BLOCKER_ACCEPTED",
+    )
+    assert len(f1b_smoke.monitor_samples) == tracked_attempt
+
+
+def test_medium3_rejects_exhausted_nowait_reprobes(lock_probes, f1b_smoke):
+    reach, clear = lock_fixture("medium-3")
+    blocked = contended_sample(clear, {"pid": 502, "start_us": 9})
+    with pytest.raises(SmokeFailure, match="^F1B_NOWAIT_SQLSTATE"):
+        lock_probes(reach, blocked, blocked, blocked, clear)
+    assert [sample["sqlstate"] for sample in f1b_smoke.monitor_samples] == ["55P03"] * 3
+
+
+def test_medium3_requires_blocker_snapshot_for_reprobe(lock_probes, f1b_smoke):
+    reach, clear = lock_fixture("medium-3")
+    blocked = {**clear, "sqlstate": "55P03", "probe_epoch": -1}
+    with pytest.raises(SmokeFailure, match="^F1B_NOWAIT_BLOCKERS_NOT_RECORDED$"):
+        lock_probes(reach, blocked, clear)
+    assert len(f1b_smoke.monitor_samples) == 1
+
+
+def test_medium3_does_not_reprobe_past_confirmation_deadline(lock_probes, f1b_smoke):
+    reach, clear = lock_fixture("medium-3")
+    blocked = contended_sample(clear, {"pid": 502, "start_us": 9})
+    with pytest.raises(SmokeFailure, match="^F1B_NOWAIT_SQLSTATE"):
+        lock_probes(reach, blocked, clear, deadline=time.monotonic() - 1)
+    assert len(f1b_smoke.monitor_samples) == 1
+
+
+def test_medium3_retains_timed_out_reprobe(lock_probes, tmp_path):
+    reach, clear = lock_fixture("medium-3")
+    blocked = contended_sample(clear, {"pid": 502, "start_us": 9})
+    with pytest.raises(SmokeFailure, match="^F1B_MONITOR_TIMEOUT$"):
+        lock_probes(reach, blocked, SmokeFailure("F1B_MONITOR_TIMEOUT"))
+    retained = json.loads((tmp_path / "medium-3-monitor.json").read_bytes())
+    assert len(retained) == 2
+    assert retained[1]["attempt"] == 2
+    assert retained[1]["failure"] == "F1B_MONITOR_TIMEOUT"
+
+
+@pytest.mark.parametrize("idle", [True, False])
+def test_medium3_reprobe_requires_old_epoch_and_idle_backend(lock_probes, idle):
+    reach, clear = lock_fixture("medium-3")
+    blocked = contended_sample(clear, {"pid": 502, "start_us": 9})
+    if idle:
+        clear["probe_epoch"] += 1
+        marker = "F1B_NOWAIT_OLD_EPOCH"
+    else:
+        clear["backend"] = {
+            **clear["backend"],
+            "state": "idle in transaction",
+            "in_transaction": True,
+        }
+        marker = "F1B_HOLD_TRANSACTION"
+    with pytest.raises(SmokeFailure, match=f"^{marker}"):
+        lock_probes(reach, blocked, clear)
+
+
+def test_medium2_lock_gate_does_not_retry(lock_probes, f1b_smoke):
+    reach, held = lock_fixture("medium-2")
+    locked = contended_sample(held, {"pid": 501, "start_us": 6})
+    assert lock_probes(reach, locked)["sqlstate"] == "55P03"
+    with pytest.raises(SmokeFailure, match="^F1B_HOLD_TRANSACTION"):
+        lock_probes(reach, {**locked, "backend": {**held["backend"], "xid": None}}, locked)
+    with pytest.raises(SmokeFailure, match="^F1B_NOWAIT_SQLSTATE"):
+        lock_probes(reach, {**held, "sqlstate": "00000"}, locked)
+    assert [sample["attempt"] for sample in f1b_smoke.monitor_samples] == [1, 1, 1]
+
+
 def test_takeover_requires_committed_peer_after_lock_clear():
     # Takeover fields are an F1b augmentation of the hosted K4 audit row schema.
     peer = replace(TARGET, uid="peer-uid", session="c" * 32)

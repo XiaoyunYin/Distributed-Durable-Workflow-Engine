@@ -96,10 +96,24 @@ def require_hold(cell: str, reach: JsonObject, target: Target, cut: JsonObject) 
     return audit
 
 
-def require_lock(cell: str, reach: JsonObject, sample: JsonObject) -> None:
+def require_lock(
+    cell: str, reach: JsonObject, sample: JsonObject, *, retrying: bool = False
+) -> None:
     fields = reach["fields"]["objects"]
     locked = cell == "medium-2"
-    expect("F1B_NOWAIT_SQLSTATE", sample["sqlstate"], "55P03" if locked else "00000")
+    identity = (int(fields["backend_pid"]), int(fields["backend_start_us"]))
+    contended = not locked and sample["sqlstate"] == "55P03"
+    if contended:
+        blockers = sample.get("blockers")
+        if not isinstance(blockers, list):
+            raise SmokeFailure("F1B_NOWAIT_BLOCKERS_NOT_RECORDED")
+        expect(
+            "F1B_NOWAIT_TRACKED_BACKEND_BLOCKER",
+            any((blocker["pid"], blocker["start_us"]) == identity for blocker in blockers),
+            False,
+        )
+    if not (contended and retrying):
+        expect("F1B_NOWAIT_SQLSTATE", sample["sqlstate"], "55P03" if locked else "00000")
     expect("F1B_NOWAIT_ROLLBACK", sample["rollback"], "00000")
     expect("F1B_MONITOR_READ_ONLY", sample["read_only"], "on")
     backend = sample["backend"]
@@ -107,7 +121,7 @@ def require_lock(cell: str, reach: JsonObject, sample: JsonObject) -> None:
     expect(
         "F1B_HOLD_BACKEND_LIFETIME",
         (backend["pid"], backend["start_us"]),
-        (int(fields["backend_pid"]), int(fields["backend_start_us"])),
+        identity,
     )
     expect(
         "F1B_HOLD_TRANSACTION",
@@ -116,7 +130,7 @@ def require_lock(cell: str, reach: JsonObject, sample: JsonObject) -> None:
     )
     application = TARGET_APP if locked else "dur053-e2-" + str(UUID(reach["target"]["session"]))
     expect("F1B_HOLD_BACKEND_APPLICATION", backend["application"], application)
-    if not locked:
+    if not locked and not contended:
         expect("F1B_NOWAIT_OLD_EPOCH", sample["probe_epoch"], int(fields["epoch"]))
 
 
