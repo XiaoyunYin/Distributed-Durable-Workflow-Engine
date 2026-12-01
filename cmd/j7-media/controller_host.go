@@ -30,8 +30,14 @@ type fixtureHost struct {
 }
 
 type hostTeardown struct {
-	Verified  bool     `json:"verified"`
-	Residuals []string `json:"residuals"`
+	Verified  bool             `json:"verified"`
+	Residuals []string         `json:"residuals"`
+	Causes    []cleanupFailure `json:"causes,omitempty"`
+}
+
+type cleanupFailure struct {
+	Operation string `json:"operation"`
+	Cause     string `json:"cause"`
 }
 
 type runnerCapacity = j10.CapacitySample

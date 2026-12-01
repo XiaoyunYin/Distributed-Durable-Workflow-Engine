@@ -1,14 +1,6 @@
 package j10promotion
 
-import (
-	"context"
-	"errors"
-	"fmt"
-	"os"
-	"strings"
-	"syscall"
-	"unicode/utf8"
-)
+import "errors"
 
 type BootstrapStage string
 
@@ -20,8 +12,6 @@ const (
 	BootstrapFixtureImage BootstrapStage = "fixture-image"
 	BootstrapWitness      BootstrapStage = "witness"
 	BootstrapUnknown      BootstrapStage = "unknown"
-
-	bootstrapMessageLimit = 2 << 10
 )
 
 type CapacitySample struct {
@@ -55,32 +45,7 @@ func (f BootstrapFailure) Wrap(cause error) error {
 	default:
 		f = BootstrapFailure{Stage: BootstrapUnknown, Message: "unclassified bootstrap failure"}
 	}
-	var exit interface{ ExitCode() int }
-	var errno syscall.Errno
-	switch {
-	case errors.Is(cause, context.Canceled):
-		f.Message += ": canceled"
-	case errors.Is(cause, context.DeadlineExceeded):
-		f.Message += ": deadline exceeded"
-	case errors.Is(cause, os.ErrExist):
-		f.Message += ": already exists"
-	case errors.Is(cause, os.ErrNotExist):
-		f.Message += ": missing"
-	case errors.Is(cause, os.ErrPermission):
-		f.Message += ": permission denied"
-	case errors.As(cause, &exit):
-		f.Message += fmt.Sprintf(": exit status %d", exit.ExitCode())
-	case errors.As(cause, &errno):
-		f.Message += fmt.Sprintf(": OS error %d", errno)
-	}
-	f.Message = strings.ToValidUTF8(f.Message, "\uFFFD")
-	if len(f.Message) > bootstrapMessageLimit {
-		end := bootstrapMessageLimit
-		for !utf8.RuneStart(f.Message[end]) {
-			end--
-		}
-		f.Message = f.Message[:end]
-	}
+	f.Message = boundedFailureMessage(f.Message, cause)
 	return &bootstrapError{failure: f, cause: cause}
 }
 

@@ -12229,6 +12229,25 @@
       "requires_database": false
     },
     {
+      "id": "j10-drop-cell-cause",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/campaign.go",
+      "old": "\t\treport.Cells[i] = got",
+      "new": "\t\treport.Cells[i] = got\n\t\treport.Cells[i].Reason = \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestCampaignRetainsCellCause$/^capacity$/^exit-status$",
+        "-count=1"
+      ],
+      "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
       "id": "k4b2-log-loss",
       "kind": "behavioral",
       "file": "scripts/dur053_k4_collectors.py",

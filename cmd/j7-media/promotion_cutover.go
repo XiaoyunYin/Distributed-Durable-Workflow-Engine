@@ -384,13 +384,21 @@ func (d *promotionCell) verifyTopologyBinding(ctx context.Context) error {
 	}{{d.topo.Primary, sourceRole}, {d.topo.Standby, targetRole}} {
 		docker := localDocker{run: d.h.run}
 		c, err := docker.container(ctx, row.n.ID)
-		if err != nil || c.ID != row.n.ID || c.Image != d.pgImage || c.RestartCount != 0 || !runningSource(c.State) ||
+		if err != nil {
+			return j10.OperationError("inspect the exact "+row.role+" topology container", err)
+		}
+		if c.ID != row.n.ID || c.Image != d.pgImage || c.RestartCount != 0 || !runningSource(c.State) ||
 			!matchesLabels(c.Config.Labels, d.h.dependencyLabels(d.cell.ID, row.role)) {
-			return fmt.Errorf("the exact %s topology identity drifted", row.role)
+			const message = "observed container state, image or ownership differs from the registered topology"
+			return j10.OperationError(message, fmt.Errorf("the exact %s topology identity drifted", row.role))
 		}
 		ids, err := docker.refs(ctx, row.n.Volume)
-		if err != nil || len(ids) != 1 || ids[0] != row.n.ID {
-			return errors.New("database volume has an unregistered holder")
+		if err != nil {
+			return j10.OperationError("list holders of the owned "+row.role+" volume", err)
+		}
+		if len(ids) != 1 || ids[0] != row.n.ID {
+			const message = "database volume has an unregistered holder"
+			return j10.OperationError(message, errors.New(message))
 		}
 	}
 	return nil
