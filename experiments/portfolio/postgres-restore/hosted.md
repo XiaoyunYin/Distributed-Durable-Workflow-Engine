@@ -13,9 +13,38 @@ that digest before reading its seal.
 
 ## Admission
 
-The current checkout can run tooling. Qualification and measurement are
-blocked by the missing J9a registry entry and reviewed fixture candidate.
-The capability contract for that candidate is below.
+Tooling validates the sealed topology and renders the planned dependency and
+media commands with `bash deploy/j7/controller dry-run <j7-media>`. This step
+requires no Docker. The separate PostgreSQL tooling fixture still runs in the
+pinned image.
+
+Qualification and measurement require J9a's reviewed registration and runtime
+reader. After PR #102 merges and the controller branch is rebased, run from
+the reviewed checkout:
+
+```sh
+GOMAXPROCS=2 go run -p 1 ./cmd/j7-media hosted-controller "$PWD" reseal
+```
+
+This command validates the registered value and both J7 profiles, then
+atomically replaces the candidate with digests of the merged inputs. The
+command fails before writing if the registration or reader is absent. On
+PowerShell, use the following equivalent.
+
+```powershell
+$env:GOMAXPROCS='2'
+go run -p 1 ./cmd/j7-media hosted-controller (Get-Location).Path reseal
+```
+
+The controller admits only the first attempt of a Linux GitHub-hosted job.
+The runner owns the append-only ledger, PostgreSQL client tools and effect
+ingress witness. The engine and sink PostgreSQL containers and Kafka run
+beside one Calico kind node. The runtime, two fixture worker slots and effect
+sink run inside kind. The target is reopened from the verified, exclusively
+held volume, with TLS and an explicit role allowlist. Old listener refusal
+and a typed foreign-role denial are bracketed by authenticated target
+identity reads. The grant reader rebind and endpoint witness precede target
+application startup.
 
 - Register the reviewed J9a switch for both `J7_source` and `J7_target` and
   select its registered nondefault value. Keep the registered K profiles.
@@ -25,9 +54,9 @@ The capability contract for that candidate is below.
   target overlays, the workload, the registry, the tool lock and this
   experiment's protocol. The checkout and rules must be reviewed before
   qualification.
-- The tracked fixture controller still needs implementation. It owns the
-  actual one-node kind deployment and its private PostgreSQL, Kafka and
-  sink resources. It opens app writers only after observing effective
+- The fixture controller owns the one-node kind deployment and its private
+  PostgreSQL, Kafka and sink resources. It opens app writers only after
+  observing effective
   repaired-relay mode, migration inventories, endpoint isolation and
   generation agreement. It owns marker sequencing, fault and restore
   calls, source and target worker holds, fixture credentials, resource and
@@ -37,6 +66,7 @@ The workflow calls the candidate with the following argument order.
 
 | Command | Arguments after the command | Expected result |
 | --- | --- | --- |
+| `pre-arm` | Private workspace | Require a complete, reviewed live driver before creating any resources. |
 | `bootstrap` | Private workspace | Prepare the pinned runner topology and private tooling without arming an outage. |
 | `drill` | Drill ID, private workspace, drill evidence directory, `j7-media` path | Run one physical drill and produce its original observation artifacts and sealed ledger. |
 | `between` | Finished drill ID, private workspace, finished drill evidence directory | Tear down the completed fixture before a fresh drill is admitted. |
@@ -85,5 +115,5 @@ Physical media replay is witnessed solely inside the running drill.
 Tooling can be dispatched once GitHub has registered the workflow.
 
 ```sh
-gh workflow run j7.yml --ref codex/j7-slice0 -f mode=tooling
+gh workflow run j7.yml --ref codex/j7-controller -f mode=tooling
 ```

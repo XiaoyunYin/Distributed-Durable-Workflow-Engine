@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,19 +80,24 @@ func makeOrphanFixture() orphanFixture {
 	replacement.Proof, _ = json.Marshal(proof("lookup", 2))
 	original.Current, original.State = false, "TIMED_OUT"
 	f.end.Accepted, f.end.ResultSHA, f.end.Attempts = raw, digest("postgres jsonb accepted result"), []orphanAttempt{original, replacement}
-	f.end.Revision = 8
+	f.end.Revision = 9
 	f.end.History = []dispatchHistory{
 		{WorkflowID: "e1", Revision: 6, ActorKind: "scheduler", Epoch: 2, NodeID: h.Attempt.NodeID, Attempt: 1,
 			Reason: "TIMEOUT_REPLACEMENT", CreatedAt: fromStart(101 * time.Second)},
 		{WorkflowID: "e1", Revision: 7, ActorKind: "worker", NodeID: h.Attempt.NodeID, Attempt: 2,
 			Reason: "ATTEMPT_RESULT_RECORDED", CreatedAt: fromStart(105 * time.Second)},
-		{WorkflowID: "e1", Revision: 8, ActorKind: "scheduler", Epoch: 2, NodeID: h.Attempt.NodeID, Attempt: 2, NewState: "SUCCEEDED",
+		{WorkflowID: "e1", Revision: 8, ActorKind: "scheduler", Epoch: 2, NodeID: h.Attempt.NodeID, Attempt: 2, NewState: "RUNNABLE",
 			Reason: "RESULT_CONSUMED", CreatedAt: fromStart(106 * time.Second)},
+		{WorkflowID: "e1", Revision: 9, ActorKind: "scheduler", Epoch: 2, NewState: "SUCCEEDED",
+			Reason: "GRAPH_ADVANCED", CreatedAt: fromStart(107 * time.Second)},
 	}
 	call := func(id, attempt int64, op, outcome string, at time.Duration) k6sink.Call {
 		return k6sink.Call{CallID: id, Operation: op, WorkflowID: "e1", LogicalKey: h.LogicalKey, IntentID: h.Intent,
 			ResourceID: h.Resource, MessageID: outcome, Attempt: attempt, RequestID: op + outcome,
 			BodyHash: digest(op), ConnectionHash: digest(outcome), Outcome: outcome, ObservedAt: fromStart(at)}
+	}
+	binding := func(c k6sink.Call) k6sink.RequestBinding {
+		return k6sink.RequestBinding{RequestID: c.RequestID, BodyHash: digest(c.Operation + "\x00" + c.BodyHash)}
 	}
 	firstAllocation := call(1, 1, "allocate", "ALLOCATED", 40*time.Second)
 	applied := call(2, 1, "apply", "APPLIED", 64*time.Second)
@@ -102,18 +108,16 @@ func makeOrphanFixture() orphanFixture {
 	applied.ResponseHash, lookup.ResponseHash = &result, &result
 	applied.ApplicationID, lookup.ApplicationID = &r.ApplicationID, &r.ApplicationID
 	f.source = k6sink.Snapshot{
-		Resources:   []k6sink.ResourceState{{ResourceID: h.Resource, LatestFence: 1, InitialStateHash: digest("before"), FinalStateHash: digest("before")}},
-		Allocations: []k6sink.Allocation{{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 1, ResourceID: h.Resource, Fence: 1}},
-		Calls:       []k6sink.Call{firstAllocation},
-		RequestBindings: []k6sink.RequestBinding{
-			{RequestID: firstAllocation.RequestID, BodyHash: firstAllocation.BodyHash},
-		},
+		Resources:       []k6sink.ResourceState{{ResourceID: h.Resource, LatestFence: 1, InitialStateHash: digest("before"), FinalStateHash: digest("before")}},
+		Allocations:     []k6sink.Allocation{{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 1, ResourceID: h.Resource, Fence: 1}},
+		Calls:           []k6sink.Call{firstAllocation},
+		RequestBindings: []k6sink.RequestBinding{binding(firstAllocation)},
 	}
 	f.pre = f.source
 	f.pre.Resources = slices.Clone(f.source.Resources)
 	f.pre.Resources[0].Revision, f.pre.Resources[0].FinalStateHash = 1, digest("after")
 	f.pre.Calls = append(slices.Clone(f.source.Calls), applied)
-	f.pre.RequestBindings = append(slices.Clone(f.source.RequestBindings), k6sink.RequestBinding{RequestID: applied.RequestID, BodyHash: applied.BodyHash})
+	f.pre.RequestBindings = append(slices.Clone(f.source.RequestBindings), binding(applied))
 	f.pre.Journal = []k6sink.Mutation{{ResourceID: h.Resource, Revision: 1, OldStateHash: digest("before"), StateHash: digest("after"), IntentID: h.Intent, LogicalKey: h.LogicalKey}}
 	f.pre.Receipts = []k6sink.Receipt{r}
 	f.final = f.pre
@@ -121,9 +125,7 @@ func makeOrphanFixture() orphanFixture {
 	f.final.Resources[0].LatestFence = 2
 	f.final.Calls = append(slices.Clone(f.pre.Calls), secondAllocation, lookup)
 	f.final.Allocations = append(slices.Clone(f.pre.Allocations), k6sink.Allocation{IntentID: h.Intent, GrantHash: h.GrantSHA, Attempt: 2, ResourceID: h.Resource, Fence: 2})
-	f.final.RequestBindings = append(slices.Clone(f.pre.RequestBindings),
-		k6sink.RequestBinding{RequestID: secondAllocation.RequestID, BodyHash: secondAllocation.BodyHash},
-		k6sink.RequestBinding{RequestID: lookup.RequestID, BodyHash: lookup.BodyHash})
+	f.final.RequestBindings = append(slices.Clone(f.pre.RequestBindings), binding(secondAllocation), binding(lookup))
 	const session = "0123456789abcdef0123456789abcdef"
 	const relayPeer, sinkPeer = "spiffe://fixture/relay", "spiffe://fixture/sink"
 	for i, c := range []k6sink.Call{applied, lookup} {
@@ -203,6 +205,7 @@ func TestOrphanRequiresSignedReplacementAndOrderedConsumption(t *testing.T) {
 		{"wrong-fence", func(f *orphanFixture) { f.end.Attempts[1].Fence++ }},
 		{"source-result-mismatch", func(f *orphanFixture) { f.end.ResultSHA = f.hold.GrantSHA }},
 		{"second-consumption", func(f *orphanFixture) { f.end.History = append(f.end.History, f.end.History[2]) }},
+		{"missing-terminal-graph", func(f *orphanFixture) { f.end.History = f.end.History[:3] }},
 		{"early-timeout", func(f *orphanFixture) { f.end.History[0].CreatedAt = f.cut }},
 		{"late-consumption", func(f *orphanFixture) { f.end.History[2].CreatedAt = f.done }},
 		{"unresolved", func(f *orphanFixture) { f.end.Unresolved++ }},
@@ -231,29 +234,54 @@ func TestOrphanReaderRequiresTargetTLSAndUnchangedApproval(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		mutate func(*orphanFixture)
+		reason string
 	}{
-		{"same-grant-new-reader", nil},
-		{"source-timeline", func(f *orphanFixture) { f.rebound.Timeline = f.prior.Timeline }},
-		{"source-address", func(f *orphanFixture) { f.rebound.Address = f.prior.Address }},
-		{"unprotected-reader", func(f *orphanFixture) { f.rebound.Sessions[0].TLS = false }},
-		{"old-reader", func(f *orphanFixture) { f.rebound.Sessions[0] = f.prior.Sessions[0] }},
-		{"new-grant", func(f *orphanFixture) { f.rebound.Grant.TokenSHA = f.end.ResultSHA }},
-		{"expired-grant", func(f *orphanFixture) { f.rebound.Grant.Expires = f.cut }},
-		{"unbounded-clock", func(f *orphanFixture) { f.rebound.EndedNS += int64(time.Second) }},
+		{name: "same-grant-new-reader"},
+		{name: "reused-source-IP", mutate: func(f *orphanFixture) { f.prior.Address = f.rebound.Address }},
+		{"source-address", func(f *orphanFixture) { f.rebound.Address = f.prior.Address }, "address-not-target"},
+		{"wrong-system-id", func(f *orphanFixture) { f.rebound.SystemID++ }, "system-id"},
+		{"source-timeline", func(f *orphanFixture) { f.rebound.Timeline = f.prior.Timeline }, "timeline"},
+		{"wrong-database", func(f *orphanFixture) { f.rebound.Database = "other" }, "database"},
+		{"too-early", func(f *orphanFixture) { f.rebound.StartedNS = f.prior.StartedNS }, "sampled-before-restore"},
+		{"new-grant", func(f *orphanFixture) {
+			f.rebound.Grant.TokenSHA = f.end.ResultSHA
+			f.rebound.Grant.Expires = f.cut
+		}, "grant-changed fields: TokenSHA, Expires"},
+		{"unprotected-reader", func(f *orphanFixture) { f.rebound.Sessions[0].TLS = false }, "reader"},
+		{"old-reader", func(f *orphanFixture) { f.rebound.Sessions[0] = f.prior.Sessions[0] }, "reader"},
+		{"unbounded-clock", func(f *orphanFixture) { f.rebound.EndedNS += int64(time.Second) }, "clock"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := makeOrphanFixture()
+			targetAddress := f.rebound.Address
 			if tc.mutate != nil {
 				tc.mutate(&f)
 			}
 			input := orphanInputs{cfg: orphanConfig{Clock: f.clock, Namespace: "fixture", SinkClient: "10.1.1.7"}, hold: f.hold}
 			recovery := reboundInputs{restored: restoreReceipt{
 				State: targetState{SystemID: 123, Timeline: 2}, CompletedNS: f.clock.StartNS + int64(90*time.Second)},
-				source: orphanObservation{DB: f.prior}}
-			if err := input.checkRebind(f.rebound, recovery); (err == nil) != (tc.mutate == nil) {
-				t.Fatalf("reader rebind = %v", err)
+				source: orphanObservation{DB: f.prior}, target: orphanTargetBinding{KindAddress: targetAddress}}
+			err := input.checkRebind(f.rebound, recovery)
+			switch tc.reason {
+			case "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "reader", "clock":
+				if err == nil || !strings.Contains(err.Error(), tc.reason) {
+					t.Fatalf("rebind = %v, want %q", err, tc.reason)
+				}
+			default:
+				if err == nil || err.Error() != orphanRebindError+": "+tc.reason || !stageDiagnosticLineSafe(err.Error(), false, nil) {
+					t.Fatalf("rebind = %v, want the publishable reason %q", err, tc.reason)
+				}
 			}
 		})
+	}
+	for _, payload := range []string{"TokenSHA=short-secret", "TokenSHA, Expires: value", "TokenSHA, Unknown"} {
+		if stageDiagnosticLineSafe(orphanRebindError+": "+orphanGrantChanged+payload, false, nil) {
+			t.Fatalf("accepted unexpected grant-change detail %q", payload)
+		}
 	}
 }
 

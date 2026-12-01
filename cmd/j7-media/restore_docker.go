@@ -204,17 +204,35 @@ func checkIsolatedContainer(c isolatedContainer, in restoreInputs, manifest, bin
 	return nil
 }
 
+func (d restoreDocker) replayTargetState(ctx context.Context, id string) (replayTargetState, error) {
+	var target replayTargetState
+	out, err := d.command(ctx, "container", "inspect", id)
+	if err != nil {
+		return target, fmt.Errorf("inspect isolated replay target: %w", err)
+	}
+	if err := decodeInspection(out, &target); err != nil || target.ID != id {
+		return replayTargetState{}, errors.New("replay target inspection did not return the sealed ID")
+	}
+	return target, nil
+}
+
 func (d restoreDocker) awaitReplay(ctx context.Context, timeline uint32, database string, now restoreledger.Clock, r *restoreReceipt) error {
-	return awaitArchiveReplay(ctx, timeline, now, r, func(ctx context.Context) ([]byte, error) {
+	var state replayTargetState
+	var lastLogs string
+	reason := restoreTargetReplayFailed
+	err := awaitArchiveReplay(ctx, timeline, now, r, func(ctx context.Context) ([]byte, error) {
 		raw, err := d.logs.command(ctx, "container", "logs", r.TargetID)
 		if err != nil {
 			return nil, err
 		}
-		status, err := d.container(ctx, r.TargetID)
+		lastLogs = string(raw)
+		status, err := d.replayTargetState(ctx, r.TargetID)
 		if err != nil {
 			return raw, err
 		}
-		if !runningSource(status.State) || status.RestartCount != 0 {
+		state = status
+		if !runningSource(status.State.containerState) || status.RestartCount != 0 {
+			reason = restoreTargetExited
 			return raw, errors.New("isolated target exited or restarted while waiting for archive recovery")
 		}
 		return raw, nil
@@ -222,8 +240,26 @@ func (d restoreDocker) awaitReplay(ctx context.Context, timeline uint32, databas
 		_, err := d.command(ctx, "container", "exec", "--user=postgres", r.TargetID, "pg_isready",
 			"--quiet", "--host="+targetSocket, "--port=5432", "--username="+observerRole,
 			"--dbname="+database, "--timeout=2")
+		if err != nil {
+			reason = restoreTargetNotReady
+		}
 		return err
 	})
+	if err == nil {
+		return nil
+	}
+	// Observation can fail as the target is exiting or the replay deadline
+	// expires. Collect the final snapshot with a separate short budget and
+	// keep the last good samples if either diagnostic command fails.
+	observe, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if observed, err := d.replayTargetState(observe, r.TargetID); err == nil {
+		state = observed
+	}
+	if raw, err := d.logs.command(observe, "container", "logs", "--tail", strconv.Itoa(restoreTargetLogLines), r.TargetID); err == nil {
+		lastLogs = string(raw)
+	}
+	return &restoreTargetFailure{reason: reason, target: publicRestoreTarget(state, lastLogs), err: err}
 }
 
 // A successful postmaster start is not a replay witness. Even pg_ctl -w

@@ -5,11 +5,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib
+import importlib.util
 import json
 import subprocess
+import sys
 import time
+from functools import partial
 from pathlib import Path
+from threading import Event
 from typing import Any
+
+from j2_observation_errors import report_error
 
 SECOND = 10**9
 ABOUND = 21_002
@@ -22,15 +28,43 @@ def tool(name: str) -> Any:
     return importlib.import_module(name)
 
 
+def load_hosted_tools(pinned_source: Path) -> dict[str, str]:
+    """Use the reviewed J9a harness patches with the pinned J2 dependencies."""
+    sys.path.insert(0, str(pinned_source / "scripts"))
+    files = {}
+    for name in (
+        "j2_qualify_volume",
+        "j2_harness",
+        "j2_schedule_rehearsal",
+        "j2_relay_diagnostics",
+        "j2_step_rehearsal",
+        "j2_integrated_diagnostics",
+    ):
+        path = Path(__file__).with_name(f"{name}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"J9a hosted harness module unavailable: {name}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        files[f"scripts/{path.name}"] = sha(path)
+    files["scripts/j2_observation_errors.py"] = sha(
+        Path(__file__).with_name("j2_observation_errors.py")
+    )
+    return files
+
+
 def read(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
+def json_bytes(data: object) -> bytes:
+    return (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
 def write(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
-    )
+    path.write_bytes(json_bytes(data))
 
 
 def require(condition: bool, diagnostic: str) -> None:
@@ -208,16 +242,30 @@ def run_episode(
     driver.journal_name = "sender-journal.jsonl"
     driver.install_checker()
     install(driver, sender, pin)
-    with tool("j2_integrated_diagnostics").attribution_samples(driver, campaign=True):
-        try:
-            drain_tool.exercise_drain(
-                driver,
-                lambda: schedule(campaign, job, mode, app, time.time_ns() + 30 * SECOND, purpose),
-                stepped=True,
-                execute=j2.run_precommitted,
-            )
-        except tool("j2_drain").DrainExpired as error:
-            require(error.result.get("check_status") == "PASS", "unchecked J2 expiry")
+    diagnostics = tool("j2_integrated_diagnostics")
+    cancelled = Event()
+    runner_io = diagnostics.RunnerIOWatch(cancelled)
+    try:
+        with diagnostics.attribution_samples(driver, campaign=True, runner_io=runner_io):
+            try:
+                drain_tool.exercise_drain(
+                    driver,
+                    lambda: schedule(
+                        campaign, job, mode, app, time.time_ns() + 30 * SECOND, purpose
+                    ),
+                    stepped=True,
+                    execute=partial(j2.run_precommitted, cancelled=cancelled),
+                    cancelled=cancelled,
+                    check_abort=runner_io.check,
+                )
+            except tool("j2_drain").DrainExpired as error:
+                require(error.result.get("check_status") == "PASS", "unchecked J2 expiry")
+    except Exception as error:
+        report_error(driver, error, "main")
+        if runner_io.error is not None and runner_io.error is not error:
+            raise runner_io.error from error
+        raise
+    runner_io.check()
 
 
 def phase_histogram(binary: Path, path: Path) -> None:

@@ -133,7 +133,8 @@ jobs:
         shell: bash
         run: |
           python3 scripts/j9a_packet.py unpack \
-            "$RUNNER_TEMP/j9a-qualified-zip/j9a.zip" "$RUNNER_TEMP/j9a-qualified"
+            "$RUNNER_TEMP/j9a-qualified-zip/j9a.zip" "$RUNNER_TEMP/j9a-qualified" \
+            --qualification-receipt "$RUNNER_TEMP/j9a-qualified-zip/j9a.qualification.json"
       - name: Run the admitted cell
         env:
           KIND: ${{ matrix.kind }}
@@ -161,6 +162,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: j9a-${{ matrix.kind }}-${{ github.run_id }}-${{ matrix.job }}
-          path: ${{ runner.temp }}/j9a.zip
+          path: |
+            ${{ runner.temp }}/j9a.zip
+            ${{ runner.temp }}/j9a.qualification.json
           if-no-files-found: error
           compression-level: 0

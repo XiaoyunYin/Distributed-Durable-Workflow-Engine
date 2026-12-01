@@ -43,13 +43,19 @@ func (d drillInputs) fenceSample(name, sha, id string) (retainedFenceSample, err
 }
 
 func (d drillInputs) witness(phase, sha, authority string, timeline uint32, start, end int64, kind string) error {
+	return d.matchWitness(phase, func(w restoreledger.Witness) bool {
+		return w.EvidenceSHA == sha && w.Authority == authority && w.Timeline == timeline &&
+			w.StartedNS == start && w.CompletedNS == end && w.Kind == kind
+	})
+}
+
+func (d drillInputs) matchWitness(phase string, matches func(restoreledger.Witness) bool) error {
 	count := 0
 	for _, w := range d.ledger.Witnesses {
 		if w.Phase != phase {
 			continue
 		}
-		if w.EvidenceSHA != sha || !restoreledger.IsSHA256(sha) || w.Authority != authority || w.Timeline != timeline ||
-			w.StartedNS != start || w.CompletedNS != end || w.Kind != kind || w.RecordedNS < end {
+		if !matches(w.Witness) || !restoreledger.IsSHA256(w.EvidenceSHA) || w.RecordedNS < w.CompletedNS {
 			return fmt.Errorf("ledger witness does not match %s", phase)
 		}
 		count++

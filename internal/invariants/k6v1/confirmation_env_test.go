@@ -76,6 +76,7 @@ var envOutsideK6Deployment = map[string]string{
 	"INCIDENT_LIVE_APPROVED":            "incident-agent execution entry point",
 	"J2_CHECKER_PHASES":                 "J2 checker phase diagnostics outside the control topology",
 	"KAFKA_BROKERS":                     "local demo command",
+	"LC_CTYPE":                          "J4 isolated provider caller's pinned locale, outside the K6 entry points",
 	"OPENAI_API_KEY":                    "incident-agent provider entry point",
 	"OTEL_EXPORTER_OTLP_ENDPOINT":       "optional external exporter, absent in hosted G controls",
 	"POSTGRES_DB":                       "incident-agent retrieval fallback",

@@ -1,0 +1,302 @@
+{
+  "campaign": "j9a-q4-7bf9b515",
+  "campaign_disposition": {
+    "bridge": "unperformed",
+    "gain_claim": "WITHHELD",
+    "not_checked_by_this_tool": [
+      "qualification controls and independent checker replay",
+      "J2 sender, checker and drain recomputation (verdict.json values are used)",
+      "seeded release bracket, batch order and wakeup-count replay"
+    ],
+    "pairs": [
+      {
+        "detail": "bash exited 1",
+        "job": 1,
+        "state": "unperformed"
+      },
+      {
+        "detail": "runner-io-fault: I/O some avg10=21.08%, iowait=16.35%",
+        "job": 2,
+        "state": "invalid"
+      },
+      {
+        "detail": "per-pair ratio meets the floor",
+        "job": 3,
+        "state": "valid_passing"
+      }
+    ],
+    "withheld_reasons": [
+      "pair 1 is unperformed: bash exited 1",
+      "pair 2 is invalid: runner-io-fault: I/O some avg10=21.08%, iowait=16.35%",
+      "bridge is unperformed: bash exited 1"
+    ]
+  },
+  "max_member_bytes": 67108864,
+  "packets": [
+    {
+      "bytes": 3217819,
+      "campaign_verified": false,
+      "classification": "unperformed",
+      "detail": {
+        "status": {
+          "cleanup_verified": false,
+          "stage": "bootstrap",
+          "status": "STOPPED",
+          "unperformed": [
+            "off",
+            "on"
+          ]
+        },
+        "stop": {
+          "detail": "bash exited 1",
+          "errors": [
+            {
+              "command_sequence": null,
+              "error": "bash exited 1",
+              "mono_ns": 151858649255,
+              "source": "main",
+              "stage": "bootstrap",
+              "thread": "MainThread",
+              "type": "ValueError",
+              "unix_ns": 1796138408617260752
+            }
+          ],
+          "stage": "bootstrap",
+          "type": "ValueError",
+          "unperformed": [
+            "off",
+            "on"
+          ]
+        }
+      },
+      "job": 1,
+      "kind": "pair",
+      "note": "No verdict.json: the harness did not seal a verdict for this packet.",
+      "packet": "j9a-pair-46676829309-1/j9a.zip",
+      "passing": false,
+      "sha256": "b3490b26f974fb08e006ed7bdcda86362a024f7aff9c01e0290a09ce2548105b",
+      "valid": false
+    },
+    {
+      "bytes": 10486620,
+      "campaign_verified": false,
+      "classification": "invalid",
+      "detail": {
+        "status": {
+          "classification": "runner-io-fault",
+          "cleanup_verified": true,
+          "runner_io_fault": {
+            "iowait_percent": 16.34733696607488,
+            "iowait_threshold_percent": 10.0,
+            "previous_upper_mono_ns": 833840334203,
+            "some_avg10_percent": 21.08,
+            "some_avg10_threshold_percent": 10.0,
+            "upper_mono_ns": 848840210458
+          },
+          "stage": "workflow-on",
+          "status": "INVALID",
+          "unperformed": [
+            "on",
+            "off"
+          ]
+        },
+        "stop": {
+          "classification": "runner-io-fault",
+          "detail": "runner-io-fault: I/O some avg10=21.08%, iowait=16.35%",
+          "errors": [
+            {
+              "command_sequence": null,
+              "error": "runner-io-fault: I/O some avg10=21.08%, iowait=16.35%",
+              "mono_ns": 848840550805,
+              "source": "main",
+              "stage": "workflow-on",
+              "thread": "MainThread",
+              "type": "RunnerIOFault",
+              "unix_ns": 1796139213569554615
+            },
+            {
+              "command_sequence": null,
+              "error": "Kafka offset snapshots do not bracket the drain closeout",
+              "mono_ns": 851879277632,
+              "source": "relay-attribution:kafka_end_offsets",
+              "stage": "workflow-on",
+              "thread": "MainThread",
+              "type": "ValueError",
+              "unix_ns": 1796139216608281722
+            },
+            {
+              "command_sequence": null,
+              "error": "relay CPU samples do not cover the drain",
+              "mono_ns": 852383173927,
+              "source": "relay-attribution:relay_cpu",
+              "stage": "workflow-on",
+              "thread": "MainThread",
+              "type": "ValueError",
+              "unix_ns": 1796139217112177377
+            }
+          ],
+          "runner_io_fault": {
+            "iowait_percent": 16.34733696607488,
+            "iowait_threshold_percent": 10.0,
+            "previous_upper_mono_ns": 833840334203,
+            "some_avg10_percent": 21.08,
+            "some_avg10_threshold_percent": 10.0,
+            "upper_mono_ns": 848840210458
+          },
+          "stage": "workflow-on",
+          "type": "RunnerIOFault",
+          "unperformed": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      "job": 2,
+      "kind": "pair",
+      "note": "No verdict.json: the harness did not seal a verdict for this packet.",
+      "packet": "j9a-pair-46676829309-2/j9a.zip",
+      "passing": false,
+      "sha256": "3fd8d854cc28246367a479e7a2c7cf737bd49ece6feef476f59a455abb301634",
+      "valid": false
+    },
+    {
+      "arms": [
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 359256592000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 359227779000,
+          "index": 1,
+          "mode": "off",
+          "poll_wakeups": 359,
+          "residual": 0,
+          "rows_per_active_second": 10.020692953631315,
+          "rows_per_first_to_last_second": 10.021496694998078
+        },
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 41140748000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 41121366000,
+          "index": 2,
+          "mode": "on",
+          "poll_wakeups": 0,
+          "residual": 0,
+          "rows_per_active_second": 87.50448582023836,
+          "rows_per_first_to_last_second": 87.545729876775
+        }
+      ],
+      "bytes": 343389325,
+      "campaign_verified": true,
+      "classification": "pair",
+      "cleanup_verified": true,
+      "head": "7bf9b51506757f1683b8be59cbfa371c146d2e90",
+      "job": 3,
+      "on_to_off_rate_ratio": 8.732378711247543,
+      "order": [
+        "off",
+        "on"
+      ],
+      "packet": "j9a-pair-46676829309-3/j9a.zip",
+      "passing": true,
+      "problems": [],
+      "ratio_floor": 3,
+      "ratio_meets_floor": true,
+      "recomputed_matches_verdict": true,
+      "sha256": "d44e135782f79ef04db3e3d1a4018861fee5b457be19ccd66cd5230e20ea5a09",
+      "status": "PASS",
+      "valid": true,
+      "verdict_ratio": 8.732378711247545,
+      "workflow_drain": [
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "drain_failure",
+          "drain_ns": 600000000000,
+          "mode": "off",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 0,
+          "run_id": "j9a-j9a-q4-7bf9b515-3-off",
+          "seed": 2109305409,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 14980
+        },
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "pass",
+          "drain_ns": 464510506976,
+          "mode": "on",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 31945182296,
+          "run_id": "j9a-j9a-q4-7bf9b515-3-on",
+          "seed": 2109305409,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 0
+        }
+      ]
+    },
+    {
+      "bytes": 3217805,
+      "campaign_verified": false,
+      "classification": "unperformed",
+      "detail": {
+        "status": {
+          "cleanup_verified": false,
+          "stage": "bootstrap",
+          "status": "STOPPED",
+          "unperformed": [
+            "off"
+          ]
+        },
+        "stop": {
+          "detail": "bash exited 1",
+          "errors": [
+            {
+              "command_sequence": null,
+              "error": "bash exited 1",
+              "mono_ns": 151950927177,
+              "source": "main",
+              "stage": "bootstrap",
+              "thread": "MainThread",
+              "type": "ValueError",
+              "unix_ns": 1796138318040175593
+            }
+          ],
+          "stage": "bootstrap",
+          "type": "ValueError",
+          "unperformed": [
+            "off"
+          ]
+        }
+      },
+      "job": 0,
+      "kind": "bridge",
+      "note": "No verdict.json: the harness did not seal a verdict for this packet.",
+      "packet": "j9a-bridge-46676829309-0/j9a.zip",
+      "passing": false,
+      "sha256": "9f00204324719c3a4847dd8c487f353eef37419da56d4011c8a314b8d8579b72",
+      "valid": false
+    }
+  ],
+  "schema": "j9a.report.v1",
+  "tolerance": 1e-09
+}

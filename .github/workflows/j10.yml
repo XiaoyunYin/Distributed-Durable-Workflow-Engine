@@ -1,0 +1,201 @@
+name: J10 PostgreSQL promotion
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/j10.yml'
+      - 'deploy/j10/**'
+      - 'deploy/j7/**'
+      - 'deploy/k8s/tools.lock.json'
+      - 'deploy/runtime-switches.json'
+      - 'cmd/j10-promotion/**'
+      - 'cmd/j7-media/**'
+      - 'cmd/runtime/**'
+      - 'cmd/dur053-sink/**'
+      - 'internal/j10promotion/**'
+      - 'internal/j7markers/**'
+      - 'internal/j7fences/**'
+      - 'internal/restoreledger/**'
+      - 'internal/invariants/**'
+      - 'internal/engine/**'
+      - 'internal/state/**'
+      - 'internal/api/**'
+      - 'internal/transport/**'
+      - 'internal/effects/k6sink/**'
+      - 'internal/k6auth/**'
+      - 'internal/k6ingress/**'
+      - 'internal/k6receipt/**'
+      - 'migrations/**'
+      - 'sink-migrations/**'
+      - 'experiments/portfolio/postgres-promotion/**'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Reviewed J10 campaign
+        required: true
+        type: choice
+        options: [qualification, measurement]
+      campaign:
+        description: Short reviewed campaign identifier
+        required: true
+        type: string
+      reviewed_head:
+        description: Exact reviewed checkout SHA
+        required: true
+        type: string
+      qualification_run:
+        description: Passing qualification run ID for measurement
+        type: string
+      qualification_artifact:
+        description: Exact qualification seal artifact ID for measurement
+        type: string
+      qualification_digest:
+        description: Exact qualification seal ZIP digest for measurement
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: j10-${{ github.event_name == 'workflow_dispatch' && 'campaign' || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  GOMAXPROCS: '2'
+
+jobs:
+  tooling:
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Validate the candidate and replay the complete synthetic fixtures
+        run: |
+          bash -n deploy/j10/controller
+          bash deploy/j10/controller check-candidate
+          bash deploy/j10/controller dry-run >"$RUNNER_TEMP/j10-dry-run.json"
+          go build -p 1 ./...
+          go test -race -p 1 ./cmd/j10-promotion ./internal/j10promotion ./cmd/j7-media ./internal/j7markers ./internal/j7fences ./internal/restoreledger ./internal/invariants/k6v1
+
+  campaign:
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      J10_MODE: ${{ inputs.mode }}
+      J10_CAMPAIGN: ${{ inputs.campaign }}
+      J10_REVIEWED_HEAD: ${{ inputs.reviewed_head }}
+      J10_QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+      J10_QUALIFICATION_ARTIFACT: ${{ inputs.qualification_artifact }}
+      J10_QUALIFICATION_DIGEST: ${{ inputs.qualification_digest }}
+    steps:
+      - name: Start the runner budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/j10-retained" "$RUNNER_TEMP/j10-private"
+          awk '{print "J10_JOB_START=" int($1)}' /proc/uptime >>"$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Admit exact candidate and verify the prerequisite on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          jq -e '.repository.private == false and .repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
+          [[ "$J10_CAMPAIGN" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]
+          [[ "$J10_REVIEWED_HEAD" =~ ^[0-9a-f]{40}$ && "$J10_REVIEWED_HEAD" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          bash deploy/j10/controller check-candidate
+          go run -p 1 ./cmd/j10-promotion admit --root .
+          main="$RUNNER_TEMP/j10-private/main-prerequisite"
+          mkdir -p "$main/deploy" "$main/cmd/runtime"
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ "$main_sha" =~ ^[a-f0-9]{40}$ ]]
+          for path in deploy/runtime-switches.json cmd/runtime/relay_mode.go; do
+            if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path?ref=$main_sha" >"$main/$path"; then
+              printf '%s\n' 'J9A_ADMISSION: reviewed prerequisite is unavailable on main' >&2
+              exit 1
+            fi
+          done
+          go run -p 1 ./cmd/j10-promotion admit --root "$main"
+          printf 'J10_J9A_MAIN=%s\n' "$main_sha" >>"$GITHUB_ENV"
+          go build -p 1 -o "$RUNNER_TEMP/j10-private/j7-media" ./cmd/j7-media
+      - name: Retrieve the reviewed exact-head qualification seal
+        if: inputs.mode == 'measurement'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$J10_QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ && "$J10_QUALIFICATION_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$J10_QUALIFICATION_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$J10_QUALIFICATION_RUN" |
+            jq -e --arg head "$GITHUB_SHA" '
+              .run_attempt == 1 and .event == "workflow_dispatch" and .head_sha == $head
+              and .conclusion == "success" and .path == ".github/workflows/j10.yml"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$J10_QUALIFICATION_ARTIFACT" |
+            jq -e --arg sha "$J10_QUALIFICATION_DIGEST" --argjson run "$J10_QUALIFICATION_RUN" '
+              .digest == $sha and .expired == false and .workflow_run.id == $run
+              and .name == ("j10-qualification-seal-" + ($run|tostring) + "-1")' >/dev/null
+          dir="$RUNNER_TEMP/j10-private"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$J10_QUALIFICATION_ARTIFACT/zip" >"$dir/qualification.zip"
+          printf '%s  %s\n' "${J10_QUALIFICATION_DIGEST#sha256:}" "$dir/qualification.zip" | sha256sum --check --status
+          [[ "$(unzip -Z1 "$dir/qualification.zip")" == qualification.json ]]
+          unzip -p "$dir/qualification.zip" qualification.json >"$dir/qualification.json"
+      - name: Run the owned campaign
+        run: bash deploy/j10/controller live "$RUNNER_TEMP/j10-private/j7-media"
+      - name: Retain the preflight stop if the campaign was never armed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/j10-retained"
+          mkdir -p "$dir"
+          if [[ ! -f "$dir/campaign.json" ]]; then
+            cells='["q-sync","q-async"]'
+            if [[ "$J10_MODE" == measurement ]]; then
+              cells='["s1","a1","s2","a2","s3","a3","stall-s","stall-a","lost-different","lost-same"]'
+            fi
+            jq -n --arg mode "$J10_MODE" --arg revision "$GITHUB_SHA" --argjson cells "$cells" '
+              {schema:"j10.campaign.v1",mode:$mode,revision:$revision,status:"STOPPED",reason:"preflight",
+               cells:($cells|map({id:.,status:"UNPERFORMED"}))}' >"$dir/campaign.json"
+          fi
+      - name: Upload the passing qualification seal
+        if: success() && inputs.mode == 'qualification'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: j10-qualification-seal-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/j10-retained/qualification.json
+          if-no-files-found: error
+      - name: Retain the redacted campaign evidence
+        if: always()
+        id: retain
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: j10-${{ inputs.mode }}-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/j10-retained/
+          if-no-files-found: error
+      - name: Record the retained artifact identity
+        if: always() && steps.retain.outputs.artifact-id != ''
+        env:
+          RID: ${{ steps.retain.outputs.artifact-id }}
+          DIGEST: ${{ steps.retain.outputs.artifact-digest }}
+        run: printf 'J10 run %s attempt 1 retained artifact %s with digest %s\n' "$GITHUB_RUN_ID" "$RID" "$DIGEST" >>"$GITHUB_STEP_SUMMARY"

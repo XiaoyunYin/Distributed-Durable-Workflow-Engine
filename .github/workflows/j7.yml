@@ -65,20 +65,21 @@ jobs:
           bash -n scripts/j7_hosted.sh
           go build -p 1 ./...
           go test -race -p 1 ./cmd/j7-media ./internal/restoreledger ./internal/j7markers ./internal/j7fences ./internal/invariants/k6v1
-      - name: Verify physical backup and WAL tooling with PostgreSQL 18.6
+      - name: Verify physical media and observer privileges with PostgreSQL 18.6
         env:
           CGO_ENABLED: '0'
         run: |
           set -euo pipefail
           install -d -m 0755 "$RUNNER_TEMP/j7-tooling"
           go build -p 1 -o "$RUNNER_TEMP/j7-tooling/j7-media" ./cmd/j7-media
+          bash deploy/j7/controller dry-run "$RUNNER_TEMP/j7-tooling/j7-media" >"$RUNNER_TEMP/j7-tooling/controller-plan.json"
           go test -p 1 -c -o "$RUNNER_TEMP/j7-tooling/media.test" ./cmd/j7-media
           image=$(jq -er .postgres deploy/k8s/tools.lock.json)
           docker run --rm --network none --user postgres \
             --mount "type=bind,source=$RUNNER_TEMP/j7-tooling,target=/j7/tooling,readonly" \
             --env DURABLE_J7_TEST_PG_BIN=/usr/lib/postgresql/18/bin \
             --env DURABLE_J7_TEST_MEDIA_BINARY=/j7/tooling/j7-media \
-            --entrypoint /j7/tooling/media.test "$image" -test.v -test.run '^TestPostgres18Media$'
+            --entrypoint /j7/tooling/media.test "$image" -test.v -test.run '^(TestPostgres18Media|TestPostgresObserverPrivileges)$'
 
   campaign:
     if: github.event.repository.private == false && github.event_name == 'workflow_dispatch' && inputs.mode != 'tooling'

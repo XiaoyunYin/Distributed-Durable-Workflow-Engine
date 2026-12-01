@@ -10,6 +10,8 @@
 *.csv text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
+deploy/j7/controller text eol=lf
+deploy/j10/controller text eol=lf
 
 # Scrape contract fixture is compared as raw bytes.
 internal/telemetry/testdata/k_scrape_a0e065a.prom -text
@@ -28,3 +30,6 @@ experiments/portfolio/k8s-recovery/k3-pilot-v[23]/**/payload/*.tar.xz binary
 # K4 immutable lifecycle evidence uses the same B.4 representation.
 experiments/portfolio/k8s-recovery/k4-v1/** -text
 experiments/portfolio/k8s-recovery/k4-v1/**/payload/*.tar.xz binary
+
+# J7 projected evidence is indexed by the original artifact bytes.
+experiments/portfolio/postgres-restore/j7-*/** -text

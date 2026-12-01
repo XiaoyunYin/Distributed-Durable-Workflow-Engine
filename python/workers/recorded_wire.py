@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Address
+from pathlib import Path
 from typing import Any
 
 ACTIVITY = "j4.recorded-llm"
@@ -20,6 +21,9 @@ MODE = "J4_RECORDED_LLM_ACTIVITY"
 STUB_PORT = 8082
 STUB_PATH = "/v1/recorded-completions"
 CALLER_UID = 65533
+# The provider caller starts with an empty environment. Without a locale the child interpreter
+# runs in the C locale and PEP 538 coercion adds LC_CTYPE itself, so the locale is pinned here.
+CALLER_LOCALE = "C.UTF-8"
 EXPECTED_HASH = "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751"
 MISMATCH = "RECORDED_REQUEST_MISMATCH"
 MAX_BODY = 4096
@@ -173,3 +177,8 @@ def request_once(
             time.sleep((deadline_ns - observed) / 1_000_000_000)
             observed = time.monotonic_ns()
         return ProviderReply(0, observed)
+
+
+def caller_environment(python_path: Path) -> dict[str, str]:
+    """The whole environment of the isolated provider caller, as the inventory approves it."""
+    return {"PYTHONPATH": str(python_path), "LC_CTYPE": CALLER_LOCALE}

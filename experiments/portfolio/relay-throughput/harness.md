@@ -30,6 +30,28 @@ profiling disabled. SQL plans are
 conditional on stage evidence identifying a SQL hotspot. There is no
 tuning candidate in the initial campaign.
 
+For the R480 amendment, `j2-hosted-tools.json` records the reviewed J9a
+Python harness files used for live observation, sender supervision and
+stop evidence. The J2 checkout supplies their other dependencies, the
+pinned sender build, the historical images and the replay tools. The live
+sender runs under an observer-side supervisor. Closing its exec stdin
+requests termination. The harness allows eight seconds for that stream to
+exit, then kills the local client if needed and continues journal capture
+and episode teardown. Closeout attempts the journal, pods/events and
+database probes independently. A retained `stop.json` includes the original
+summary fields plus structured errors with their source, thread and command
+sequence where applicable. See the [runner I/O rule](protocol.md#r480-runner-io-amendment-for-the-next-campaign).
+
+The seeded sampler retains `seed-<index>/runner-io-samples.jsonl` in both
+modes. It reads only `/proc/pressure/io` and the aggregate `/proc/stat` CPU
+line before launching the armed seeded command, every 15 seconds while it
+runs, and again at checked return. The samples bracket the DB-measured
+window. The scored timestamps and the existing seeded DB and Kafka
+instrumentation stay as registered. A crossing stops the local exec and
+retains its available output. The harness tries to read the activation
+file and requests termination of the relay pod, with a five-second client
+timeout for each, before entering the regular stop and teardown path.
+
 ## Offline verification
 
 ```sh
@@ -38,6 +60,8 @@ GOMAXPROCS=2 go test -p 1 ./internal/j9aharness ./cmd/j9a-harness
 ```
 
 Open each reviewed ZIP with `python scripts/j9a_packet.py unpack ZIP DIR`.
+The unpacker checks the sealed equality record and restores every logical
+file before replay. Large JSON files use lossless ZIP LZMA compression.
 Replay measurement using the pinned J2 source and the external SHA-256 of
 each evidence index. Each path below is the packet's inner `evidence`
 directory.
@@ -69,7 +93,12 @@ gh workflow run j9a.yml --ref "$REVIEWED_REF" \
 
 Use an unused campaign ID beginning with `j9a-`. The qualification
 workflow uploads `j9a-qualification-<run>-0`. Review its replay verdict
-and the outer qualification receipt. Measurement subsequently takes the
+and the accompanying `j9a.qualification.json` receipt. To verify the receipt
+against the ZIP while unpacking, pass `--qualification-receipt j9a.qualification.json`.
+The receipt records raw and compressed bytes and projects a two-arm
+packet by adding a full workflow arm and ZIP overhead. Measurement
+requires that projection to fit within 400 MiB (80% of the job cap).
+Measurement subsequently takes the
 same head and campaign, that successful attempt-1 run ID, and the
-reviewed SHA-256 of `qualification.json`. A candidate change requires
+reviewed SHA-256 of `j9a.qualification.json`. A candidate change requires
 fresh qualification.

@@ -16,6 +16,7 @@ const (
 	markerCount       = 15
 	archivedMarkers   = 12
 	markerCadence     = 5 * time.Second
+	sendPrearmMax     = 500 * time.Millisecond
 	sendDeviation     = 100 * time.Millisecond
 	responseLimit     = time.Second
 	ackSyncLimit      = 250 * time.Millisecond

@@ -2,26 +2,349 @@ from __future__ import annotations
 
 import json
 import random
+import subprocess
 import sys
 import time
 import zipfile
 from argparse import Namespace
+from base64 import b64encode
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import j2_integrated_diagnostics as diagnostics  # noqa: E402
+import j2_schedule_rehearsal as rehearsal  # noqa: E402
 import j9a_hosted  # noqa: E402
 import j9a_packet  # noqa: E402
+import j9a_workflow  # noqa: E402
 
 CANDIDATE = "localhost:5001/dur053-runtime@sha256:" + "a" * 64
 BASELINE = "localhost:5001/dur053-runtime@sha256:" + "b" * 64
 WORKER = "localhost:5001/dur053-worker@sha256:" + "c" * 64
 NODES = ("j9a-measure-control-plane", "j9a-measure-worker")
 ADDRESSES = {"192.0.2.1": "192.0.2.10"}
+RUNNER_IO = Path(__file__).with_name("fixtures") / "j9a-runner-io.json"
+
+
+def fixture_samples(name: str) -> list[dict[str, Any]]:
+    return json.loads(RUNNER_IO.read_bytes())[name]
+
+
+def test_runner_io_classifies_pair_1_and_leaves_q3_running() -> None:
+    for name in ("pair_1", "q3"):
+        cancelled = Event()
+        watcher = diagnostics.RunnerIOWatch(cancelled)
+        first, second = fixture_samples(name)
+        assert watcher.observe(first) is None
+        assert not cancelled.is_set()
+        fault = watcher.observe(second)
+        if name == "pair_1":
+            assert fault["some_avg10_percent"] == 16.10
+            assert fault["iowait_percent"] == pytest.approx(11.69997)
+            assert cancelled.is_set()
+            with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault"):
+                watcher.check()
+        else:
+            assert fault is None and not cancelled.is_set()
+            watcher.check()
+
+
+def test_runner_io_does_not_join_samples_across_a_read_gap() -> None:
+    cancelled = Event()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    first, second = fixture_samples("pair_1")
+    watcher.observe(first)
+    watcher.observe(None)
+    assert watcher.observe(second) is None
+    assert not cancelled.is_set()
+
+
+@pytest.mark.parametrize("mode", ["off", "on"])
+def test_workflow_runner_fault_signals_sender_and_keeps_concurrent_main_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    watchers = []
+
+    def samples(driver: Any, *, campaign: bool, runner_io: Any) -> Any:
+        assert campaign
+        watchers.append(runner_io)
+        return nullcontext()
+
+    def drain(driver: Any, schedule: Any, **kwargs: Any) -> None:
+        cancelled = kwargs["cancelled"]
+        assert kwargs["execute"].keywords["cancelled"] is cancelled
+        for row in fixture_samples("pair_1"):
+            watchers[0].observe(row)
+        assert cancelled.is_set()
+        with pytest.raises(diagnostics.RunnerIOFault):
+            kwargs["check_abort"]()
+        raise TimeoutError("command-119-docker-timeout")
+
+    tools = {
+        "j2_step_rehearsal": SimpleNamespace(exercise_drain=drain),
+        "j2_schedule_rehearsal": SimpleNamespace(STEP_JOURNAL="journal", run_precommitted=Mock()),
+        "j2_harness": SimpleNamespace(APP="app"),
+        "j2_integrated_diagnostics": SimpleNamespace(
+            RunnerIOWatch=diagnostics.RunnerIOWatch, attribution_samples=samples
+        ),
+        "j2_drain": SimpleNamespace(DrainExpired=type("DrainExpired", (Exception,), {})),
+    }
+    monkeypatch.setattr(j9a_workflow, "tool", tools.__getitem__)
+    monkeypatch.setattr(j9a_workflow, "install", Mock())
+    driver = SimpleNamespace(
+        pod=lambda *_: {"metadata": {"name": "observer"}},
+        kube=lambda *_: {"items": []},
+        install_checker=Mock(),
+        record_observation_error=Mock(),
+    )
+    with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault") as raised:
+        j9a_workflow.run_episode(
+            driver, tmp_path / "sender", tmp_path / "pin", "campaign", 1, mode, "pair"
+        )
+    assert str(raised.value.__cause__) == "command-119-docker-timeout"
+    driver.record_observation_error.assert_called_once_with(raised.value.__cause__, "main")
+
+
+@pytest.mark.parametrize("stream_stalls", [False, True])
+def test_cancellable_sender_bounds_stop_when_kubectl_stalls(
+    monkeypatch: pytest.MonkeyPatch, stream_stalls: bool
+) -> None:
+    cancelled = Event()
+    process = Mock()
+
+    def running() -> None:
+        cancelled.set()
+
+    process.poll.side_effect = running
+    process.returncode = 1
+    if stream_stalls:
+        process.wait.side_effect = [rehearsal.subprocess.TimeoutExpired("kubectl", 8), 1]
+    popen = MagicMock()
+    popen.return_value.__enter__.return_value = process
+    monkeypatch.setattr(rehearsal.subprocess, "Popen", popen)
+    driver = SimpleNamespace(
+        time_left=lambda seconds: seconds,
+        env={},
+        command_output=Mock(
+            return_value=42,
+        ),
+    )
+    args = ["-n", "app", "exec", "observer", "--"]
+    if stream_stalls:
+        with pytest.raises(TimeoutError, match="command-042-kubectl-timeout"):
+            rehearsal.cancellable_sender(driver, args, ["sender"], 2220, cancelled)
+        process.kill.assert_called_once()
+    else:
+        result = rehearsal.cancellable_sender(driver, args, ["sender"], 2220, cancelled)
+        assert result.returncode == 1
+        process.kill.assert_not_called()
+    assert "-i" in popen.call_args.args[0]
+    process.stdin.close.assert_called_once()
+    assert process.wait.call_args_list[0].kwargs == {"timeout": 8}
+    driver.command_output.assert_called_once()
+
+
+def test_stop_json_retains_all_errors_and_marks_runner_fault_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "evidence"
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: "a" * 40)
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted",
+            "--kind",
+            "pair",
+            "--job",
+            "1",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "a" * 40,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(output),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+
+    def perform(job: j9a_hosted.Job) -> None:
+        job.stage = "workflow-off"
+        monitor = Thread(
+            name="health-test",
+            target=job.record_observation_error,
+            args=(
+                TimeoutError("command-120-kubectl-timeout"),
+                "health-monitor",
+            ),
+        )
+
+        def sample() -> None:
+            for sequence in (118, 121):
+                job.record_observation_error(
+                    TimeoutError(f"command-{sequence}-docker-timeout"),
+                    "attribution-sampler:kafka_groups",
+                )
+
+        sampler = Thread(name="sampler-test", target=sample)
+        for worker in (monitor, sampler):
+            worker.start()
+            worker.join()
+        watcher = diagnostics.RunnerIOWatch(Event())
+        for row in fixture_samples("pair_1"):
+            watcher.observe(row)
+        try:
+            raise TimeoutError("command-119-docker-timeout")
+        except TimeoutError as error:
+            raise watcher.error from error
+
+    def closeout(job: j9a_hosted.Job) -> bool:
+        job.record_observation_error(OSError("command-122-docker-timeout"), "closeout:diagnostics")
+        return True
+
+    monkeypatch.setattr(j9a_hosted.Job, "perform", perform)
+    monkeypatch.setattr(j9a_hosted.Job, "closeout", closeout)
+    assert j9a_hosted.main() == 1
+    stop = j9a_hosted.read(output / "stop.json")
+    assert stop["stage"] == "workflow-off" and stop["unperformed"] == ["off", "on"]
+    assert stop["type"] == "RunnerIOFault" and stop["detail"].startswith("runner-io-fault:")
+    assert stop["runner_io_fault"]["some_avg10_percent"] == 16.10
+    assert j9a_hosted.read(output / "status.json")["status"] == "INVALID"
+    assert j9a_hosted.read(output / "status.json")["classification"] == "runner-io-fault"
+    assert {(row["command_sequence"], row["source"], row["thread"]) for row in stop["errors"]} == {
+        (118, "attribution-sampler:kafka_groups", "sampler-test"),
+        (119, "main", "MainThread"),
+        (120, "health-monitor", "health-test"),
+        (121, "attribution-sampler:kafka_groups", "sampler-test"),
+        (122, "closeout:diagnostics", "MainThread"),
+        (None, "main", "MainThread"),
+    }
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_failed_run_keeps_bounded_redacted_tails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirect: bool, timed_out: bool
+) -> None:
+    token = b"test-github-token-123456789"
+    password = b"test-database-password-123456789"
+    monkeypatch.setenv("GH_TOKEN", token.decode())
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    driver = SimpleNamespace(password=password.decode())
+    # The token starts before the 4 KiB boundary and ends inside it.
+    stdout = b"beginning" + token + b"x" * 4080 + b" out!"
+    stderr = (
+        b"start"
+        + "✦".encode() * 2000
+        + b"\xff "
+        + b64encode(token)
+        + b" "
+        + password
+        + b" "
+        + str(tmp_path).encode()
+        + b"/restore.sh err!"
+    )
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if redirect:
+            kwargs["stdout"].write(stdout)
+        if timed_out:
+            raise subprocess.TimeoutExpired(
+                args, 180, output=None if redirect else stdout, stderr=stderr
+            )
+        return subprocess.CompletedProcess(args, 1, None if redirect else stdout, stderr)
+
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", invoke)
+    with pytest.raises(j9a_hosted.CommandError) as raised:
+        j9a_hosted.run(["bash"], out=tmp_path / "out" if redirect else None, driver=driver)
+    record = raised.value.command
+    assert record["returncode"] == (None if timed_out else 1)
+    for stream, ending in (("stdout_tail", "out!"), ("stderr_tail", "err!")):
+        tail = record[stream]
+        assert isinstance(tail, str) and tail.endswith(ending)
+        assert len(tail.encode("utf-8")) <= 4096
+        assert token[-10:].decode() not in tail
+        assert b64encode(token).decode() not in tail
+        assert password.decode() not in tail and str(tmp_path) not in tail
+    assert "[REDACTED]/restore.sh err!" in str(record["stderr_tail"])
+
+
+@pytest.mark.parametrize("residual", [None, "owned_containers", "owned_nodes", "probe_error"])
+def test_bootstrap_stop_retains_command_and_proves_ownership_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, residual: str | None
+) -> None:
+    output = tmp_path / "evidence"
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: "a" * 40)
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted",
+            "--kind",
+            "bridge",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "a" * 40,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(output),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+
+    def perform(job: j9a_hosted.Job) -> None:
+        job.stage = "bootstrap"
+        job.run(["bash"])
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if args == ["bash"]:
+            return subprocess.CompletedProcess(args, 1, b"restore stdout", b"restore stderr")
+        assert args[:4] == ["docker", "ps", "-aq", "--filter"]
+        if args[4] == "label=j9a.measure=owned":
+            if residual == "probe_error":
+                return subprocess.CompletedProcess(args, 1, b"", b"daemon unavailable")
+            stdout = b"registry\n" if residual == "owned_containers" else b""
+        else:
+            assert args[4] == "label=io.x-k8s.kind.cluster=j9a-measure"
+            stdout = b"node\n" if residual == "owned_nodes" else b""
+        return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+    monkeypatch.setattr(j9a_hosted.Job, "perform", perform)
+    command = Mock(side_effect=invoke)
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", command)
+    assert j9a_hosted.main() == 1
+    assert command.call_count == 3
+    stop = j9a_hosted.read(output / "stop.json")
+    assert stop["command"]["stdout_tail"] == "restore stdout"
+    assert stop["errors"][0]["command"]["stderr_tail"] == "restore stderr"
+    commands = j9a_hosted.read(output / "command-failures.json")
+    assert commands == [row for row in stop["errors"] if "command" in row]
+    status = j9a_hosted.read(output / "status.json")
+    assert status["cleanup_verified"] is (residual is None)
+    cleanup = j9a_hosted.read(output / "profile" / "cleanup.json")
+    assert cleanup["status"] == ("FAIL" if residual else "PASS")
+    if residual == "probe_error":
+        assert cleanup["owned_containers"] is None
+        assert stop["errors"][1]["command"]["stderr_tail"] == "daemon unavailable"
+    elif residual is not None:
+        assert cleanup[residual]
+    else:
+        assert cleanup["owned_containers"] == cleanup["owned_nodes"] == []
 
 
 def candidate_pull(node: str) -> tuple[str, ...]:
@@ -119,9 +442,9 @@ class FakeDriver:
     def transport(self, name: str, *, empty: bool) -> None:
         assert empty
 
-    def retain_stop(self) -> None:
+    def retain_stop(self, *, on_error: Any) -> None:
         self.events.append(("retain-stop",))
-        raise ValueError('relation "engine.workflow_executions" does not exist')
+        on_error(ValueError('relation "engine.workflow_executions" does not exist'), "database")
 
     def remove_episode(self) -> dict[str, object]:
         self.events.append(("remove-episode",))
@@ -190,6 +513,7 @@ def hosted_job(
     monkeypatch.setattr(j9a_hosted, "admission", lambda args: "a" * 40)
     monkeypatch.setattr(j9a_hosted, "run", fake_run)
     monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+    monkeypatch.setattr(j9a_hosted, "load_hosted_tools", lambda _: {})
     monkeypatch.setattr(j9a_hosted, "schedule", lambda *args: {"seed": 1})
     monkeypatch.setattr(j9a_hosted.Job, "accepted_baseline", lambda self: None)
     monkeypatch.setattr(j9a_hosted.Job, "budget", lambda self, completed: None)
@@ -206,9 +530,230 @@ def hosted_job(
             job=0,
             j2_source=tmp_path / "j2-source",
             campaign="j9a-test",
+            reviewed_head="a" * 40,
         )
     )
     return job, driver
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+def test_j2_restore_retries_clean_inputs_and_keeps_each_attempt(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    archives = [job.scratch / f"j2-{kind}.zip" for kind in ("images", "exporter")]
+    layouts = [job.scratch / f"j2-{kind}-layouts" for kind in ("images", "exporter")]
+    sleeps: list[float] = []
+    monkeypatch.setattr(j9a_hosted.time, "sleep", sleeps.append)
+    count = 0
+
+    def run(args: list[str], **kwargs: Any) -> str:
+        nonlocal count
+        if args[:2] == ["docker", "ps"]:
+            return ""
+        assert args[:4] == ["timeout", "--signal=KILL", "480", "bash"]
+        assert args[4] == str(job.args.j2_source / "scripts/j2_restore_images.sh")
+        assert kwargs["cwd"] == job.args.j2_source
+        assert kwargs["env"]["RUNNER_TEMP"] == str(job.scratch)
+        assert not any(path.exists() for path in [*archives, *layouts])
+        for archive, layout in zip(archives, layouts, strict=True):
+            archive.touch()
+            layout.mkdir()
+            (layout / "partial").touch()
+        count += 1
+        if count <= failures:
+            raise j9a_hosted.CommandError("bash exited 1", stderr_tail=f"download failed {count}")
+        return ""
+
+    monkeypatch.setattr(job, "run", run)
+    deadline = time.monotonic() + 1800
+    if failures == 3:
+        with pytest.raises(j9a_hosted.CommandError, match="bash exited 1"):
+            job.restore_j2_images(deadline)
+        assert count == 3 and sleeps == [5, 10]
+        assert not any(path.exists() for path in [*archives, *layouts])
+    else:
+        job.restore_j2_images(deadline)
+        assert count == 2 and sleeps == [5]
+        assert all(path.exists() for path in [*archives, *layouts])
+    attempts = j9a_hosted.read(job.out / "j2-restore-attempts.json")
+    assert [row["attempt"] for row in attempts] == list(range(1, count + 1))
+    assert [row["status"] for row in attempts] == ["FAIL"] * failures + ["PASS"] * (
+        count - failures
+    )
+    assert [row["command"]["stderr_tail"] for row in attempts[:failures]] == [
+        f"download failed {i}" for i in range(1, failures + 1)
+    ]
+
+
+@pytest.mark.parametrize("guard", ["driver", "arm", "cluster", "deadline"])
+def test_j2_restore_refuses_setup_after_the_prearm_boundary(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch, guard: str
+) -> None:
+    job, driver = hosted_job
+    job.stage = "bootstrap"
+    if guard == "driver":
+        job.driver = driver
+    if guard == "arm":
+        job.seed_rows.append({"mode": "off"})
+    run = Mock(return_value="node\n" if guard == "cluster" else "")
+    monkeypatch.setattr(job, "run", run)
+    with pytest.raises(ValueError, match="pre-arm setup|empty ownership inventory|setup deadline"):
+        job.restore_j2_images(time.monotonic() + (1 if guard == "deadline" else 1800))
+    assert run.call_count == (2 if guard == "cluster" else 0)
+    assert not (job.out / "j2-restore-attempts.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["off", "on"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_seeded_runner_io_stops_only_on_crossing(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    crossing: bool,
+) -> None:
+    job, fake = hosted_job
+    namespace, pod = "j2-harness", "relay-name"
+    marker_path = "/j9a-marker/activation.json"
+    marker = {"activation": "2026-12-01T12:00:00Z"}
+    result = {"evidence": {"clock": {**marker, "release_upper": "2026-12-01T12:00:00.001Z"}}}
+    reads = fixture_samples("pair_1" if crossing else "q3")
+    if not crossing:
+        final = {**reads[-1], "upper_mono_ns": reads[-1]["upper_mono_ns"] + 1}
+        reads.append(final)
+    stamps = iter(reads)
+
+    def bracketed(probe: Any) -> tuple[dict[str, str], dict[str, int]]:
+        row = next(stamps)
+        assert probe is j9a_hosted.seeded_runner_io
+        return row["value"], {"upper_mono_ns": row["upper_mono_ns"]}
+
+    tools = {
+        "j2_harness": SimpleNamespace(APP=namespace, DB="db", OTHER="other"),
+        "j2_verify_overlay": SimpleNamespace(apply_app=Mock()),
+        "j2_integrated_diagnostics": diagnostics,
+        "j2_relay_diagnostics": SimpleNamespace(bracketed=bracketed),
+    }
+    monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+
+    process = Mock(returncode=0)
+    process.poll.return_value = None if crossing else 0
+    process.communicate.side_effect = [
+        j9a_hosted.subprocess.TimeoutExpired("kubectl", 15),
+        (b"partial" if crossing else j9a_hosted.json_bytes(result), b""),
+    ]
+    popen = MagicMock()
+    popen.return_value.__enter__.return_value = process
+    monkeypatch.setattr(j9a_hosted.subprocess, "Popen", popen)
+
+    driver = SimpleNamespace(
+        env=fake.env,
+        transport=Mock(return_value={}),
+        pod=Mock(return_value={"metadata": {"name": pod}}),
+        k=Mock(
+            side_effect=[
+                SimpleNamespace(returncode=0),
+                SimpleNamespace(returncode=0, stdout=json.dumps(marker)),
+                SimpleNamespace(returncode=0),
+            ]
+        ),
+        exec_args=Mock(return_value=["kubectl", "exec", "...test..."]),
+        time_left=Mock(return_value=700),
+        command_output=Mock(return_value=1),
+    )
+    job.driver = driver
+    job.kind = "pair"
+    job.args.job = 1 if mode == "off" else 2
+    job.pending = [mode, "on" if mode == "off" else "off"]
+    job.fixture.write_bytes(b"{}")
+    manifest = b"[]\n"
+    (job.out / "manifest.json").write_bytes(manifest)
+    monkeypatch.setattr(job, "configure", Mock())
+    monkeypatch.setattr(job, "arm_identity", Mock(return_value={"mode": mode}))
+
+    if crossing:
+        stop = Mock(return_value=True)
+        workflow = Mock()
+        monkeypatch.setattr(job, "bootstrap", Mock())
+        monkeypatch.setattr(job, "workflow", workflow)
+        monkeypatch.setattr(job, "closeout", stop)
+        monkeypatch.setattr(j9a_hosted, "Job", lambda _: job)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "j9a_hosted",
+                "--kind",
+                "pair",
+                "--campaign",
+                "j9a-test",
+                "--reviewed-head",
+                "unused",
+                "--j2-source",
+                "unused",
+                "--output",
+                str(job.out.parent / "unused-output"),
+                "--scratch",
+                str(job.scratch.parent / "unused-scratch"),
+            ],
+        )
+        assert j9a_hosted.main() == 1
+        stop.assert_called_once_with()
+        workflow.assert_not_called()
+        process.kill.assert_called_once_with()
+        driver.command_output.assert_called_once_with(b"partial", b"")
+        driver.k.assert_called_with(
+            "-n",
+            namespace,
+            "delete",
+            "pod",
+            pod,
+            "--ignore-not-found",
+            "--grace-period=1",
+            "--wait=false",
+            timeout=5,
+        )
+        assert driver.k.call_count == 3
+        assert process.communicate.call_args_list[1] == call()
+        receipt = j9a_hosted.read(job.out / "stop.json")
+        status = j9a_hosted.read(job.out / "status.json")
+        assert status["status"] == "INVALID"
+        assert status["stage"] == receipt["stage"] == f"seeded-{mode}"
+        assert status["classification"] == receipt["classification"] == "runner-io-fault"
+        assert status["unperformed"] == receipt["unperformed"] == job.pending
+        assert status["runner_io_fault"] == receipt["runner_io_fault"]
+        assert [error["type"] for error in receipt["errors"]] == ["RunnerIOFault"]
+        assert not (job.out / "seeded-1.json").exists()
+    else:
+        job.seeded(mode, 1)
+        process.kill.assert_not_called()
+        driver.command_output.assert_not_called()
+        assert process.communicate.call_args_list[1].args == (None,)
+        assert process.communicate.call_args_list[1].kwargs["timeout"] == pytest.approx(15, abs=1)
+        assert driver.k.call_count == 2
+        assert j9a_hosted.read(job.out / "seeded-1.json") == result
+        assert not (job.out / "stop.json").exists()
+
+    driver.exec_args.assert_called_once_with(
+        "/j9a-harness",
+        "seeded",
+        mode,
+        marker_path,
+        pod=pod,
+        stdin=True,
+    )
+    assert process.communicate.call_args_list[0].args == (manifest,)
+    assert process.communicate.call_args_list[0].kwargs["timeout"] == pytest.approx(15, abs=1)
+    assert j9a_hosted.read(job.out / "activation-1.json") == marker
+    path = job.out / "seed-1" / "runner-io-samples.jsonl"
+    retained = [json.loads(line) for line in path.read_bytes().splitlines()]
+    expected = ["armed", "interval"] if crossing else ["armed", "interval", "returned"]
+    assert [row["phase"] for row in retained] == expected
+    if crossing:
+        assert retained[-1]["runner_io_fault"] == status["runner_io_fault"]
+    else:
+        assert all("runner_io_fault" not in row for row in retained)
 
 
 class PollClock:
@@ -416,3 +961,167 @@ def test_j9a_packet_refuses_path_escape(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="unsafe"):
         j9a_packet.unpack(artifact, tmp_path / "out")
     assert not (tmp_path / "outside").exists()
+
+
+@pytest.fixture
+def sealed_packet_source(tmp_path: Path) -> tuple[Path, Path]:
+    source = tmp_path / "source"
+    evidence = source / "evidence"
+    arm = evidence / "profile/workflow-arm-1"
+    j9a_hosted.write(evidence / "status.json", {"status": "PASS"})
+    for name, data in {
+        "snapshot.json": {"ids": ["wf-1", "wf-2"]},
+        "recomputed-snapshot.json": {"ids": ["wf-1", "wf-2"]},
+        "live-checker.json": {"status": "PASS", "ids": ["wf-1", "wf-2"]},
+        "recomputed-checker.json": {"status": "PASS"},
+    }.items():
+        j9a_hosted.write(arm / name, data)
+    j9a_packet.record_equalities(evidence)
+    inputs = {
+        path.relative_to(evidence).as_posix(): j9a_hosted.sha(path)
+        for path in evidence.rglob("*")
+        if path.is_file()
+    }
+    j9a_hosted.write(evidence / "index.json", {"schema": "j9a.bundle.v1", "inputs": inputs})
+    return source, arm
+
+
+def test_j9a_deduplicates_and_replays_verdict(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, arm = sealed_packet_source
+    member = arm.relative_to(source).as_posix()
+    verdict = {"workflow_drain": [{"mode": "on", "checked_episode_path": "profile/workflow-arm-1"}]}
+    j9a_hosted.write(source / "verdict.json", verdict)
+    monkeypatch.setattr(j9a_packet, "LARGE_JSON", 8)
+    packet = tmp_path / "j9a.zip"
+    j9a_packet.pack(source, packet)
+    with zipfile.ZipFile(packet) as archive:
+        assert f"{member}/recomputed-snapshot.json" not in archive.namelist()
+        assert archive.getinfo(f"{member}/snapshot.json").compress_type == zipfile.ZIP_LZMA
+        assert {f"{member}/{kind}-checker.json" for kind in ("live", "recomputed")} <= set(
+            archive.namelist()
+        )
+        equality = json.loads(archive.read("evidence/equalities.json"))
+        assert equality["profile/workflow-arm-1/recomputed-snapshot.json"] == {
+            "sha256": j9a_hosted.sha(arm / "snapshot.json"),
+            "source": "profile/workflow-arm-1/snapshot.json",
+        }
+    unpacked = tmp_path / "unpacked"
+    j9a_packet.unpack(packet, unpacked)
+    for path in arm.iterdir():
+        assert path.read_bytes() == (unpacked / member / path.name).read_bytes()
+
+    def replay(path: Path, mode: str, bundle: Path) -> dict[str, str]:
+        assert (path / "snapshot.json").read_bytes() == (
+            path / "recomputed-snapshot.json"
+        ).read_bytes()
+        return {"mode": mode, "checked_episode_path": path.relative_to(bundle).as_posix()}
+
+    monkeypatch.setattr(j9a_hosted, "run", lambda *args, **kwargs: json.dumps(verdict))
+    monkeypatch.setattr(j9a_hosted, "replay_episode", replay)
+    bundle = unpacked / "evidence"
+    digest = j9a_hosted.sha(bundle / "index.json")
+    outcome = j9a_hosted.verify(Path("synthetic"), bundle, digest, retained=True)
+    assert j9a_hosted.json_bytes(outcome) == (source / "verdict.json").read_bytes()
+    j9a_hosted.write(unpacked / "verdict.json", {"workflow_drain": []})
+    with pytest.raises(ValueError, match="differs from retained verdict"):
+        j9a_hosted.verify(Path("synthetic"), bundle, digest, retained=True)
+
+
+@pytest.mark.parametrize(
+    ("corruption", "diagnostic"),
+    [
+        ("equality", "unbound J9a equality record"),
+        ("anchor", "J9a equality source hash differs"),
+        ("missing", "missing or has extra indexed evidence"),
+    ],
+)
+def test_j9a_unpack_rejects_corrupt_evidence(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    corruption: str,
+    diagnostic: str,
+) -> None:
+    source, arm = sealed_packet_source
+    packet, corrupt = tmp_path / "j9a.zip", tmp_path / "corrupt.zip"
+    j9a_packet.pack(source, packet)
+    member = arm.relative_to(source).as_posix()
+    with zipfile.ZipFile(packet) as good, zipfile.ZipFile(corrupt, "w") as bad:
+        for name in good.namelist():
+            data = good.read(name)
+            if corruption == "missing" and name == f"{member}/recomputed-checker.json":
+                continue
+            if corruption == "equality" and name == "evidence/equalities.json":
+                data = b"{}"
+            if corruption == "anchor" and name == f"{member}/snapshot.json":
+                data = b'{"ids":[]}'
+            bad.writestr(name, data)
+    with pytest.raises(ValueError, match=diagnostic):
+        j9a_packet.unpack(corrupt, tmp_path / "unpacked")
+
+
+def test_j9a_qualification_forecast_and_admission(
+    sealed_packet_source: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, _ = sealed_packet_source
+    draft = {
+        "head": "a" * 40,
+        "campaign": "j9a-synthetic",
+        "status": "PASS",
+        "attempt": 1,
+        "index_sha256": j9a_hosted.sha(source / "evidence/index.json"),
+    }
+    j9a_hosted.write(source / "qualification.json", draft)
+    packet = tmp_path / "j9a.zip"
+    j9a_packet.pack(source, packet)
+    receipt = tmp_path / "j9a.qualification.json"
+    folder = tmp_path / "qualification"
+    j9a_packet.unpack(packet, folder, receipt)
+    report = j9a_hosted.read(folder / "qualification.json")["packet"]
+    compressed = packet.stat().st_size
+    with zipfile.ZipFile(packet) as archive:
+        infos = archive.infolist()
+        overhead = compressed - sum(info.compress_size for info in infos)
+        workflow = sum(
+            info.compress_size
+            for info in infos
+            if info.filename.startswith(j9a_packet.WORKFLOW_ARM)
+        )
+        assert report["raw_bytes"] == sum(info.file_size for info in infos)
+        assert (
+            report["logical_raw_bytes"]
+            == report["raw_bytes"]
+            + archive.getinfo(j9a_packet.WORKFLOW_ARM + "snapshot.json").file_size
+        )
+    assert report["compressed_bytes"] == compressed
+    assert report["projected_pair_compressed_bytes"] == compressed + workflow + overhead
+    assert "evidence/profile/workflow-arm-1: raw=" in capsys.readouterr().out
+    report["sha256"] = "0" * 64
+    j9a_hosted.write(receipt, {**draft, "packet": report})
+    with pytest.raises(ValueError, match="does not bind this J9a packet"):
+        j9a_packet.unpack(packet, tmp_path / "wrong-packet", receipt)
+
+    monkeypatch.setattr(
+        j9a_hosted, "verify", lambda *args, **kwargs: {"meta": {"kind": "qualification"}}
+    )
+    job = object.__new__(j9a_hosted.Job)
+    job.args = Namespace(qualification=folder)
+    job.binary = Path("synthetic")
+    job.head = draft["head"]
+    job.args.campaign = draft["campaign"]
+    for size in (j9a_packet.MEASUREMENT_LIMIT, j9a_packet.MEASUREMENT_LIMIT + 1):
+        report["projected_pair_compressed_bytes"] = size
+        reviewed = folder / "qualification.json"
+        j9a_hosted.write(reviewed, {**draft, "packet": report})
+        job.args.qualification_sha = j9a_hosted.sha(reviewed)
+        if size == j9a_packet.MEASUREMENT_LIMIT:
+            job.load_qualification()
+        else:
+            with pytest.raises(ValueError, match=r"80%"):
+                job.load_qualification()

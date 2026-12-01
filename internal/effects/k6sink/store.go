@@ -133,7 +133,7 @@ func perform(ctx context.Context, tx pgx.Tx, d delivery, check grantRecheck) (re
 		return result{}, errDenied
 	}
 
-	matches, err := bindRequest(ctx, tx, r.RequestID, hash([]byte(d.operation+"\x00"+d.bodyHash)))
+	matches, err := bindRequest(ctx, tx, r.RequestID, requestBindingHash(d.operation, d.bodyHash))
 	if err != nil {
 		return result{}, err
 	}
@@ -228,6 +228,10 @@ func perform(ctx context.Context, tx pgx.Tx, d delivery, check grantRecheck) (re
 	}
 
 	return apply(ctx, tx, d)
+}
+
+func requestBindingHash(operation, bodyHash string) string {
+	return hash([]byte(operation + "\x00" + bodyHash))
 }
 
 func bindRequest(ctx context.Context, tx pgx.Tx, requestID, bodyHash string) (bool, error) {

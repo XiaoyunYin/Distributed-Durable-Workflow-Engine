@@ -27,8 +27,8 @@ def main() -> None:
     require(len(args.pair) == 3, "three unique measured pairs required")
     sys.path.insert(0, str(args.j2_source / "scripts"))
     binary = args.binary.resolve()
-    pairs = [verify(binary, Path(folder), digest) for folder, digest in args.pair]
-    bridge = verify(binary, Path(args.bridge[0]), args.bridge[1])
+    pairs = [verify(binary, Path(folder), digest, retained=True) for folder, digest in args.pair]
+    bridge = verify(binary, Path(args.bridge[0]), args.bridge[1], retained=True)
     result = run(
         [str(binary), "campaign"], data=json.dumps({"pairs": pairs, "bridge": bridge}).encode()
     )

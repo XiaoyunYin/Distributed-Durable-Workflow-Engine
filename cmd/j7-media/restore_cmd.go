@@ -318,6 +318,11 @@ func restoreIsolated(ctx context.Context, in restoreInputs, source mediaSource, 
 	if err != nil {
 		return r, err
 	}
+	// The verified archive stays under the private job directory on
+	// the host. Publish only read access inside its isolated bind mount.
+	if err := grantReplayArchiveRead(in.fault.Archive, in.loss.Inventory); err != nil {
+		return r, fmt.Errorf("make sealed archive readable by isolated PostgreSQL: %w", err)
+	}
 	manifest := filepath.Join(in.config.Evidence, "replay-files.json")
 	m := replayManifest{Files: in.loss.Inventory, Timeline: in.backup.Source.Timeline,
 		Database: in.config.Database, Backup: in.backup.ManifestSHA256}
