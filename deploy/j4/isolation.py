@@ -27,7 +27,14 @@ from workers.recorded_probe import (
     stub_ready,
     udp_reachable,
 )
-from workers.recorded_wire import CALLER_UID, MAX_IPC, DeadlineReader, remaining, strict_json
+from workers.recorded_wire import (
+    CALLER_UID,
+    MAX_IPC,
+    DeadlineReader,
+    caller_environment,
+    remaining,
+    strict_json,
+)
 
 from deploy.j4.redaction import Scan, secret_environment
 
@@ -144,7 +151,7 @@ def startup_caller(
                 str(deadline_ns),
             ],
             cwd=ROOT,
-            env={"PYTHONPATH": str(ROOT / "python")},
+            env=caller_environment(ROOT / "python"),
             user=CALLER_UID,
             group=CALLER_UID,
             extra_groups=(),
@@ -220,7 +227,7 @@ def read_proof(stub: IPv4Address, deadline_ns: int) -> tuple[dict[str, Any], lis
             return proof, attempts
         else:
             issue = "invalid_proof"
-    # The subprocess receives only PYTHONPATH. Also scan the parent's environment for echoes.
+    # The subprocess receives only caller_environment(). Also scan the parent's environment.
     scan = Scan(value for _, value in secret_environment(os.environ))
     safe_attempts = scan.text(json.dumps(attempts, separators=(",", ":")))
     stderr_tail = scan.tail(stderr, limit=STDERR_BYTES)

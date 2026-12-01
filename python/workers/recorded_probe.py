@@ -8,10 +8,11 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from ipaddress import IPv4Address
 from pathlib import Path
 
-from workers.recorded_wire import MODE, STUB_PORT, strict_json
+from workers.recorded_wire import CALLER_LOCALE, MODE, STUB_PORT, strict_json
 
 CASE_ROOT = Path("/etc/j4")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -101,17 +102,25 @@ def clock_sample() -> dict[str, str | int]:
     return {"boot_id": boot, "monotonic_ns": time.monotonic_ns()}
 
 
-def inventory(role: str) -> dict[str, object]:
-    # Record names, mount paths and types only. The single optional GPG_KEY
-    # variable identifies the pinned image's public signing key.
+def check_environment(role: str, environ: Mapping[str, str]) -> set[str]:
     approved = {
         "worker": BASE_ENV | PARENT_ENV,
         "caller": {"PYTHONPATH"},
         "stub": BASE_ENV,
     }[role]
-    names = set(os.environ)
+    if role == "caller" and environ.get("LC_CTYPE") == CALLER_LOCALE:
+        # Only the pinned locale is approved. Any other LC_CTYPE value stays an unexpected name.
+        approved = approved | {"LC_CTYPE"}
+    names = set(environ)
     if names - approved:
         raise RuntimeError(f"unexpected J4 {role} environment names: {sorted(names - approved)}")
+    return names
+
+
+def inventory(role: str) -> dict[str, object]:
+    # Record names, mount paths and types only. The single optional GPG_KEY
+    # variable identifies the pinned image's public signing key.
+    names = check_environment(role, os.environ)
     if sys.platform != "linux":
         raise RuntimeError("J4 credential inventory requires Linux")
     scope = BASE_MOUNTS | {"/etc/j4", "/evidence"}
