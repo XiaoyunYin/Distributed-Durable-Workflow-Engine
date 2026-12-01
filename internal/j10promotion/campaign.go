@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,15 +31,16 @@ type CellResult struct {
 	CleanupSHA  string `json:"cleanup_sha256,omitempty"`
 }
 type CampaignReport struct {
-	Schema          string       `json:"schema"`
-	Identity        RunIdentity  `json:"identity"`
-	Status          string       `json:"status"`
-	Stage           string       `json:"stage"`
-	Cells           []CellResult `json:"cells"`
-	Fencing         string       `json:"fencing"`
-	InitialForecast int          `json:"initial_forecast_minutes"`
-	JobCap          int          `json:"job_cap_minutes"`
-	Cleanup         bool         `json:"cleanup_verified"`
+	Schema           string            `json:"schema"`
+	Identity         RunIdentity       `json:"identity"`
+	Status           string            `json:"status"`
+	Stage            string            `json:"stage"`
+	Cells            []CellResult      `json:"cells"`
+	Fencing          string            `json:"fencing"`
+	InitialForecast  int               `json:"initial_forecast_minutes"`
+	JobCap           int               `json:"job_cap_minutes"`
+	Cleanup          bool              `json:"cleanup_verified"`
+	BootstrapFailure *BootstrapFailure `json:"bootstrap_failure,omitempty"`
 }
 type Qualification struct {
 	Schema   string       `json:"schema"`
@@ -128,7 +130,9 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		} else {
 			report.Status = "STOPPED"
 		}
-		err = errors.Join(err, save())
+		if saveErr := save(); saveErr != nil {
+			err = errors.Join(err, errors.New("J10 campaign status could not be retained"))
+		}
 	}()
 	elapsed := func() (int64, error) {
 		mark, err := now()
@@ -152,7 +156,9 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	err = b.Bootstrap(bootCtx)
 	revoke()
 	if err != nil {
-		return errors.New("J10 bootstrap failed")
+		failure := publicBootstrapError(err)
+		report.BootstrapFailure = &failure.failure
+		return fmt.Errorf("J10 bootstrap failed (%s): %w", failure.failure.Stage, failure)
 	}
 	elapsedBoot, e := elapsed()
 	if e != nil {
