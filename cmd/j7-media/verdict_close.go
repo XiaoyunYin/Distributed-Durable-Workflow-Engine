@@ -245,19 +245,18 @@ func (d drillInputs) checkOrphan() error {
 		record.Mutations != 1 || record.Revision != 1 {
 		return errors.New("orphan reconciliation receipt is incomplete or unbound")
 	}
-	if err := d.witness(orphanSourcePhase, record.SourceSHA, d.ledger.Header.Source, source.DB.Timeline,
-		source.DB.StartedNS, source.CompletedNS, restoreledger.StateProbe); err != nil {
+	if err := d.checkOrphanWitness(orphanSourcePhase, source, record.SourceSHA); err != nil {
 		return err
 	}
-	if err := d.witness(orphanRebindPhase, record.RebindSHA, d.ledger.Header.Target, rebind.DB.Timeline,
-		rebind.DB.StartedNS, rebind.CompletedNS, restoreledger.AuthorityChange); err != nil {
+	if err := d.checkOrphanWitness(orphanRebindPhase, rebind, record.RebindSHA); err != nil {
 		return err
 	}
-	if len(rebind.DB.Attempts) != 1 || rebind.DB.SystemID != d.restore.State.SystemID ||
-		rebind.DB.Timeline != d.restore.State.Timeline || rebind.DB.Address == source.DB.Address ||
-		rebind.DB.Grant != source.DB.Grant || rebind.DB.StartedNS < d.restore.CompletedNS ||
-		rebind.CompletedNS > d.endpoint.OpenNS || source.CompletedNS > d.cut.StartedNS {
+	if rebind.ReopenedTarget == nil || !rebind.ReopenedTarget.valid(record.RestoreSHA, d.binding.Run.Container, d.restore.TargetID) ||
+		len(rebind.DB.Attempts) != 1 || rebind.CompletedNS > d.endpoint.OpenNS || source.CompletedNS > d.cut.StartedNS {
 		return errors.New("unproved E1 grant switchover and held first attempt")
+	}
+	if err := checkOrphanRebindIdentity(rebind.DB, source.DB, d.restore, rebind.ReopenedTarget.KindAddress); err != nil {
+		return err
 	}
 	key, err := hex.DecodeString(d.work.SinkKey)
 	if err != nil {
@@ -294,4 +293,12 @@ func (d drillInputs) checkOrphan() error {
 		return errors.New("independent orphan replay differs from the retained receipt")
 	}
 	return nil
+}
+
+func (d drillInputs) checkOrphanWitness(phase string, sample orphanObservation, sha string) error {
+	want, err := orphanLedgerWitness(d.ledger.Header, phase, sample, sha)
+	if err != nil {
+		return err
+	}
+	return d.matchWitness(phase, func(w restoreledger.Witness) bool { return w == want })
 }

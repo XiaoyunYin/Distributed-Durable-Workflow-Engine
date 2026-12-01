@@ -66,6 +66,11 @@ from dur053_k6_registry import read_registry
 
 ROLE_LABEL = "dur053-f1b-role"
 PREFIX = b"DUR053_K6_OBSERVATION f1b "
+NOWAIT_ATTEMPTS = 3
+NOWAIT_REPROBE_WINDOW_SECONDS = 2.0
+NOWAIT_REPROBE_DELAY_SECONDS = 0.15
+# PostgreSQL usually exposes a tuple waiter and its XID wait, while the row
+# lock itself lives on disk. Follow visible tuple waits to their blockers.
 MONITOR_SQL = r"""
 BEGIN READ WRITE;
 \set probe_epoch -1
@@ -77,6 +82,33 @@ WHERE partition_id = :partition FOR UPDATE NOWAIT \gset
 ROLLBACK;
 \set rollback_state :SQLSTATE
 BEGIN READ ONLY;
+WITH lease_tuple AS (
+    SELECT ctid FROM engine.partition_leases
+    WHERE :'probe_state' = '55P03' AND partition_id = :partition
+), relation_locks AS MATERIALIZED (
+    SELECT pid, locktype, mode, granted, page, tuple FROM pg_locks
+    WHERE :'probe_state' = '55P03'
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND relation = 'engine.partition_leases'::regclass
+      AND pid IS DISTINCT FROM pg_backend_pid()
+), tuple_locks AS MATERIALIZED (
+    SELECT pid, locktype, mode, granted FROM relation_locks JOIN lease_tuple
+        ON lease_tuple.ctid::text = format('(%s,%s)', page, tuple)
+    WHERE locktype = 'tuple'
+), blocker_locks AS (
+    SELECT pid, locktype, mode, granted FROM tuple_locks
+    UNION ALL
+    SELECT blocker.pid, 'blocking_pid', NULL, NULL
+    FROM (SELECT DISTINCT pid FROM tuple_locks WHERE pid IS NOT NULL) AS waiter
+    CROSS JOIN LATERAL unnest(pg_blocking_pids(waiter.pid)) AS blocker(pid)
+    UNION ALL
+    SELECT pid, locktype, mode, granted FROM relation_locks
+    WHERE locktype = 'relation' AND NOT EXISTS (SELECT 1 FROM tuple_locks)
+), blockers AS (
+    SELECT pid, jsonb_agg(jsonb_build_object('type', locktype, 'mode', mode, 'granted', granted)
+        ORDER BY locktype, mode, granted) AS locks
+    FROM blocker_locks GROUP BY pid
+)
 SELECT jsonb_build_object(
     'db_at', clock_timestamp(), 'read_only', current_setting('transaction_read_only'),
     'sqlstate', :'probe_state', 'rollback', :'rollback_state', 'probe_epoch', :probe_epoch,
@@ -86,7 +118,17 @@ SELECT jsonb_build_object(
         FROM pg_stat_activity WHERE datname = current_database() AND pid = :backend),
     'peer_waiters', ARRAY(SELECT pid FROM pg_stat_activity WHERE datname = current_database()
         AND application_name = :'peer_app' AND :backend = ANY(pg_blocking_pids(pid))
-        AND query LIKE '%engine.partition_leases%' ORDER BY pid));
+        AND query LIKE '%engine.partition_leases%' ORDER BY pid),
+    'blocker_scope', CASE WHEN :'probe_state' = '55P03' THEN
+        CASE WHEN EXISTS (SELECT 1 FROM tuple_locks) THEN 'tuple' ELSE 'relation' END END,
+    'blockers', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'pid', blockers.pid, 'application_name', a.application_name,
+        'backend_start', a.backend_start,
+        'start_us', (extract(epoch FROM a.backend_start) * 1000000)::bigint,
+        'state', a.state, 'xact_start', a.xact_start, 'backend_xid', a.backend_xid::text,
+        'locks', blockers.locks) ORDER BY blockers.pid)
+        FROM blockers LEFT JOIN pg_stat_activity a ON a.pid = blockers.pid
+            AND a.datname = current_database()), '[]'::jsonb));
 COMMIT;
 """
 
@@ -180,7 +222,7 @@ class F1bSmoke(F1aSmoke):
         self.monitor_created = True
         self.pg(f"""
             GRANT USAGE ON SCHEMA engine TO {self.monitor_role};
-            GRANT SELECT (partition_id, epoch), UPDATE (epoch)
+            GRANT SELECT (partition_id, epoch, ctid), UPDATE (epoch)
                 ON engine.partition_leases TO {self.monitor_role};
         """)
 
@@ -317,39 +359,70 @@ class F1bSmoke(F1aSmoke):
             require_ready=False,
         )
 
-    def monitor(self, reach: JsonObject, stage: str) -> JsonObject:
+    def monitor(
+        self, reach: JsonObject, stage: str, *, attempt: int = 1, timeout: float = 4
+    ) -> JsonObject:
         fields = reach["fields"]["objects"]
-        started = time.time_ns()
-        data = self.command(
-            "F1B_MONITOR",
-            "docker",
-            "exec",
-            "-i",
-            CLUSTER + "-postgres",
-            "psql",
-            "-XqAt",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-v",
-            f"partition={self.partition}",
-            "-v",
-            f"backend={int(fields['backend_pid'])}",
-            "-v",
-            f"peer_app={PEER_APP}",
-            "-U",
-            self.monitor_role,
-            "-d",
-            self.database,
-            data=MONITOR_SQL.encode(),
-            timeout=4,
-        )
-        sample: JsonObject = json.loads(data)
-        sample.update(stage=stage, started_ns=started, at_ns=time.time_ns())
-        self.monitor_samples.append(sample)
-        self.retain("monitor", self.monitor_samples)
+        sample: JsonObject = {"stage": stage, "attempt": attempt, "started_ns": time.time_ns()}
+        try:
+            data = self.command(
+                "F1B_MONITOR",
+                "docker",
+                "exec",
+                "-i",
+                CLUSTER + "-postgres",
+                "psql",
+                "-XqAt",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-v",
+                f"partition={self.partition}",
+                "-v",
+                f"backend={int(fields['backend_pid'])}",
+                "-v",
+                f"peer_app={PEER_APP}",
+                "-U",
+                self.monitor_role,
+                "-d",
+                self.database,
+                data=MONITOR_SQL.encode(),
+                timeout=timeout,
+            )
+            sample.update(json.loads(data))
+        except SmokeFailure as error:
+            sample["failure"] = str(error)
+            raise
+        finally:
+            sample["at_ns"] = time.time_ns()
+            self.monitor_samples.append(sample)
+            self.retain("monitor", self.monitor_samples)
         expect("F1B_MONITOR_READ_ONLY", sample["read_only"], "on")
         expect("F1B_NOWAIT_ROLLBACK", sample["rollback"], "00000")
         expect("F1B_MONITOR_PROBE_SQLSTATE", sample["sqlstate"] in {"00000", "55P03"}, True)
+        return sample
+
+    def require_monitored_lock(
+        self, reach: JsonObject, sample: JsonObject, deadline: float | None = None
+    ) -> JsonObject:
+        if self.cell_id == "medium-3" and sample["sqlstate"] == "55P03":
+            retry_deadline = time.monotonic() + NOWAIT_REPROBE_WINDOW_SECONDS
+            if deadline is not None:
+                retry_deadline = min(retry_deadline, deadline)
+            for attempt in range(2, NOWAIT_ATTEMPTS + 1):
+                if sample["sqlstate"] == "00000":
+                    break
+                require_lock(self.cell_id, reach, sample, retrying=True)
+                if time.monotonic() + NOWAIT_REPROBE_DELAY_SECONDS >= retry_deadline:
+                    break
+                time.sleep(NOWAIT_REPROBE_DELAY_SECONDS)
+                remaining = retry_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                sample = self.monitor(reach, sample["stage"], attempt=attempt, timeout=remaining)
+                if time.monotonic() >= retry_deadline:
+                    require_lock(self.cell_id, reach, sample, retrying=True)
+                    raise SmokeFailure("F1B_NOWAIT_REPROBE_DEADLINE")
+        require_lock(self.cell_id, reach, sample)
         return sample
 
     def fence_cut(self, stage: str) -> JsonObject:
@@ -413,7 +486,7 @@ class F1bSmoke(F1aSmoke):
         def missing_conditions() -> list[str]:
             return [condition for condition, observed in conditions.items() if not observed]
 
-        def check_lock(sample: JsonObject) -> None:
+        def check_lock(sample: JsonObject) -> JsonObject:
             if locked and sample["backend"] is None:
                 missing = [*missing_conditions(), "live_held_backend"]
                 self.retain("during-injection", {**evidence, "monitor": sample, "missing": missing})
@@ -423,7 +496,7 @@ class F1bSmoke(F1aSmoke):
                     f"idle_timeout_ms={idle_timeout_ms} observed_ns={sample['at_ns']} "
                     f"missing={','.join(missing)}"
                 )
-            require_lock(cell, reach, sample)
+            return self.require_monitored_lock(reach, sample, deadline)
 
         def during() -> JsonObject | None:
             monitor = self.monitor(reach, "while-injected")
@@ -431,7 +504,7 @@ class F1bSmoke(F1aSmoke):
                 conditions["peer_waiter"] = bool(monitor["peer_waiters"])
             # Before reading new signals, a disappeared backend is reported
             # with the most recent observations already in evidence.
-            check_lock(monitor)
+            monitor = check_lock(monitor)
             require(self.held() is not None, "F1B_HOLD_LOST_DURING_INJECTION")
             drops = self.counters(target, chain)
             rows = self.scheduler_rows(target, reach)
@@ -462,8 +535,7 @@ class F1bSmoke(F1aSmoke):
             require_drop_rise(baseline, drops)
             bind(target, self.reobserve(target))
             # A second live backend check brackets the network observations.
-            confirmed = self.monitor(reach, "after-network-confirmation")
-            check_lock(confirmed)
+            confirmed = check_lock(self.monitor(reach, "after-network-confirmation"))
             timing = {
                 "confirmed_ns": confirmed["at_ns"],
                 "hold_ack_to_confirmation_ns": confirmed["at_ns"] - hold_ack_ns,
@@ -545,7 +617,7 @@ class F1bSmoke(F1aSmoke):
         pre = self.fence_cut("before-injection")
         old = require_hold(cell, reach, target, pre)
         expect("F1B_PARTITION_BINDING", old["partition_id"], self.partition)
-        require_lock(cell, reach, self.monitor(reach, "before-injection"))
+        self.require_monitored_lock(reach, self.monitor(reach, "before-injection"))
         self.k(
             "F1B_START_PEER",
             "-n",

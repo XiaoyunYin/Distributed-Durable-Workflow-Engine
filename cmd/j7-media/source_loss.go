@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"durable-agent-execution-engine/internal/j7markers"
 	"durable-agent-execution-engine/internal/restoreledger"
 )
+
+type sourceKillRequestContextKey struct{}
 
 type outageReceipt struct {
 	Schema        string                `json:"schema"`
@@ -183,6 +186,11 @@ func loseSource(ctx context.Context, source mediaSource, docker localDocker, f f
 		return r, errors.New("source kill request missed the M15 deadline")
 	}
 	r.KillNS = requestNS
+	// The hosted sampler can race the Docker kill and cannot wait for the
+	// completed outage receipt. Publish the same validated request stamp.
+	if observation, ok := ctx.Value(sourceKillRequestContextKey{}).(*atomic.Int64); ok {
+		observation.Store(r.KillNS)
+	}
 	confirmCtx, stopConfirm := context.WithTimeout(ctx, confirmWindow)
 	defer stopConfirm()
 	out, err := docker.command(confirmCtx, "container", "kill", "--signal=SIGKILL", f.Container)

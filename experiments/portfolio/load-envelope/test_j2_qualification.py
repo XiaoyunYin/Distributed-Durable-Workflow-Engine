@@ -1,5 +1,8 @@
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,7 +20,40 @@ from j2_qualification_evidence import (  # noqa: E402
     verdict,
     write,
 )
-from j2_qualify_volume import runner_cgroup  # noqa: E402
+from j2_qualify_volume import poll_health, runner_cgroup  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "sequences", "fatal"),
+    [
+        ([118, 119, None, 120, 121, None], [118, 119, 120, 121], None),
+        ([118, 119, 120, None], [118, 119, 120], "J2_HEALTH_POLL_FAILURE_LIMIT"),
+        ([ValueError("pod population changed"), None], [None], "pod population changed"),
+    ],
+)
+def test_health_monitor_tolerates_only_consecutive_transient_errors(
+    tmp_path, outcomes, sequences, fatal
+):
+    health = Mock(
+        side_effect=[
+            TimeoutError(f"command-{outcome}-kubectl-timeout")
+            if isinstance(outcome, int)
+            else outcome
+            for outcome in outcomes
+        ]
+    )
+    wait = Mock(side_effect=[False] * len(outcomes) + [True])
+    driver = SimpleNamespace(output=tmp_path, health=health)
+    errors = []
+    poll_health(driver, {}, SimpleNamespace(wait=wait), errors)
+    assert [str(error) for error in errors] == ([fatal] if fatal is not None else [])
+    rows = [
+        json.loads(line) for line in (tmp_path / "health-errors.jsonl").read_text().splitlines()
+    ]
+    assert [row["command_sequence"] for row in rows] == sequences
+    assert all(row["source"] == "health-monitor" and row["unix_ns"] > 0 for row in rows)
+    assert all(call.args == (15,) for call in wait.call_args_list)
+    assert health.call_count == (len(outcomes) - 1 if fatal else len(outcomes))
 
 
 def test_runner_cgroup_resolves_nested_path_and_mount_root(tmp_path):

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +29,9 @@ func (j *fixtureJournal) Header() restoreledger.Header { return j.report.Header 
 func (j *fixtureJournal) NowNS() (int64, error)        { return j.ns, nil }
 
 func (j *fixtureJournal) RecordSend(op restoreledger.Operation) (int64, error) {
+	recorded := j.ns
 	j.ns += j.sendDelay
-	j.report.Exchanges = append(j.report.Exchanges, restoreledger.Exchange{Operation: op, SendSynced: j.ns})
+	j.report.Exchanges = append(j.report.Exchanges, restoreledger.Exchange{Operation: op, SendRecordedNS: recorded, SendSynced: j.ns})
 	return j.ns, nil
 }
 
@@ -112,7 +115,19 @@ func TestRunMarkersAndReplay(t *testing.T) {
 		_, _ = io.WriteString(w, createdBody(plan.Fixture, marker))
 	}))
 	defer server.Close()
+	var actions []int
 	sender := Sender{
+		AfterMarker: func(ctx context.Context, sequence int, ack int64) error {
+			if ctx.Err() != nil || len(ledger.report.Exchanges) != sequence ||
+				ledger.report.Exchanges[sequence-1].OutcomeSync != ack {
+				t.Fatal("marker hook ran before the fsynced acknowledgment")
+			}
+			if sequence == archivedMarkers && len(ledger.report.Witnesses) != 1 {
+				t.Fatal("M12 hook preceded the durable cut")
+			}
+			actions = append(actions, sequence)
+			return nil
+		},
 		Client: server.Client(), SourceURL: server.URL,
 		BearerToken: func(context.Context) (string, error) { return "fixture", nil },
 		PlaceCut: func(ctx context.Context, ack int64) (restoreledger.Witness, error) {
@@ -129,6 +144,9 @@ func TestRunMarkersAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(actions) != markerCount || actions[11] != 12 || actions[14] != 15 {
+		t.Fatal("marker companion stages changed the schedule")
+	}
 	if lastAck != ledger.report.Exchanges[markerCount-1].OutcomeSync {
 		t.Fatalf("reported outage origin %d differs from the last durable ack", lastAck)
 	}
@@ -139,11 +157,38 @@ func TestRunMarkersAndReplay(t *testing.T) {
 	if len(ledger.report.Exchanges) != 15 {
 		t.Fatalf("marker denominator %d", len(ledger.report.Exchanges))
 	}
+	for _, tc := range []struct {
+		name string
+		edit func(*restoreledger.Exchange)
+	}{
+		{"recorded after send", func(x *restoreledger.Exchange) { x.SendRecordedNS = x.Outcome.SentNS + 1 }},
+		{"recorded before prearm bound", func(x *restoreledger.Exchange) {
+			x.SendRecordedNS = x.Operation.ScheduledNS - int64(sendPrearmMax) - 1
+		}},
+		{"send more than 100ms late", func(x *restoreledger.Exchange) {
+			x.Outcome.SentNS = x.Operation.ScheduledNS + int64(sendDeviation) + 1
+			x.Outcome.CompletedNS = x.Outcome.SentNS
+			x.OutcomeSync = x.Outcome.CompletedNS
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mutant := ledger.report
+			mutant.Exchanges = slices.Clone(mutant.Exchanges)
+			change := &mutant.Exchanges[6]
+			outcome := *change.Outcome
+			change.Outcome = &outcome
+			tc.edit(change)
+			if err := Verify(plan, origin, mutant); err == nil || !strings.Contains(err.Error(), "marker M07") {
+				t.Fatalf("verifier did not reject timing mutation: %v", err)
+			}
+		})
+	}
+	cutRecorded := ledger.report.Witnesses[0].RecordedNS
 	ledger.report.Witnesses[0].RecordedNS = ledger.report.Exchanges[archivedMarkers].Outcome.SentNS
 	if err := Verify(plan, origin, ledger.report); err == nil {
 		t.Fatal("accepted a cut recorded at the first post-cut send")
 	}
-	ledger.report.Witnesses[0].RecordedNS--
+	ledger.report.Witnesses[0].RecordedNS = cutRecorded
 	ledger.report.Exchanges[6].OutcomeSync = 0
 	if err := Verify(plan, origin, ledger.report); err == nil {
 		t.Fatal("accepted a pre-cut acknowledgment without fsync proof")
@@ -173,7 +218,7 @@ func TestMarkerFailuresStopWithoutCatchingUp(t *testing.T) {
 			plan, ledger := markerFixture(t)
 			calls := 0
 			if tc.name == "missed send" {
-				ledger.sendDelay = int64(sendDeviation) + 1
+				ledger.sendDelay = int64(sendPrearmMax+sendDeviation) + 1
 			}
 			if tc.name == "fsync deadline" {
 				ledger.outcomeDelay = int64(ackSyncLimit) + 1
@@ -214,6 +259,14 @@ func TestMarkerFailuresStopWithoutCatchingUp(t *testing.T) {
 			if calls != tc.calls {
 				t.Fatalf("HTTP calls %d, want %d", calls, tc.calls)
 			}
+			if tc.name == "missed send" {
+				var failure *Failure
+				want := SendWindowDiagnostics{PrearmStartOffsetNS: -int64(sendPrearmMax),
+					IntentFsyncNS: ledger.sendDelay, DeviationNS: int64(sendDeviation) + 1}
+				if !errors.As(err, &failure) || failure.SendWindow == nil || *failure.SendWindow != want || !failure.SendWindow.Valid() {
+					t.Fatalf("unexpected missed-window diagnostics: %+v", failure)
+				}
+			}
 			x := ledger.report.Exchanges[len(ledger.report.Exchanges)-1]
 			if x.Disposition() != tc.last || len(ledger.report.Witnesses) != 0 {
 				t.Fatalf("last exchange = %+v, witnesses = %v", x, ledger.report.Witnesses)
@@ -239,5 +292,73 @@ func TestMarkerPlanIsStableAndRejectsPayloadDrift(t *testing.T) {
 	another.Markers[7].Request = json.RawMessage(`{"workflow_id":"another"}`)
 	if _, err := another.Digest(); err == nil {
 		t.Fatal("mutation escaped the plan binding")
+	}
+}
+
+func TestMarkerPrearmAbsorbsFsyncAndFollowsM14Action(t *testing.T) {
+	plan, ledger := markerFixture(t)
+	const origin = int64(time.Second)
+	const tokenDelay = int64(20 * time.Millisecond)
+	ledger.sendDelay = int64(150 * time.Millisecond)
+	calls, completedActions := 0, 0
+	var freezeEnd int64
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		marker := plan.Markers[calls]
+		at := origin + marker.OffsetNS
+		if len(ledger.report.Exchanges) != calls+1 {
+			t.Fatalf("M%02d sent without one durable intent: %+v", marker.Sequence, ledger.report.Exchanges)
+		}
+		x := ledger.report.Exchanges[calls]
+		if x.Operation.RequestID != req.Header.Get("X-Request-ID") || x.Operation.ScheduledNS != at ||
+			x.SendRecordedNS < at-int64(sendPrearmMax) || x.SendSynced-x.SendRecordedNS != ledger.sendDelay ||
+			x.SendSynced > ledger.ns || ledger.ns != at || x.Outcome != nil || calls != completedActions {
+			t.Fatalf("M%02d did not send at its fixed slot after intent sync: %+v at %d", marker.Sequence, x, ledger.ns)
+		}
+		if calls > 0 && x.SendRecordedNS < ledger.report.Exchanges[calls-1].OutcomeSync {
+			t.Fatalf("M%02d overlapped the previous marker", marker.Sequence)
+		}
+		if marker.Sequence == markerCount && x.SendRecordedNS != freezeEnd+tokenDelay {
+			t.Fatalf("M15 pre-armed before M14 completed: intent %d, freeze %d", x.SendRecordedNS, freezeEnd)
+		}
+		calls++
+		return &http.Response{StatusCode: http.StatusCreated,
+			Body: io.NopCloser(strings.NewReader(createdBody(plan.Fixture, marker))), Request: req}, nil
+	})}
+	sender := Sender{Client: client, SourceURL: "http://fixture.example",
+		BearerToken: func(context.Context) (string, error) {
+			at := origin + plan.Markers[calls].OffsetNS
+			if len(ledger.report.Exchanges) != calls || completedActions != calls ||
+				ledger.ns != max(at-int64(sendPrearmMax), freezeEnd) {
+				t.Fatalf("M%02d token fetch began outside its pre-arm slot: %d", calls+1, ledger.ns)
+			}
+			ledger.ns += tokenDelay
+			return "fixture", nil
+		},
+		PlaceCut: func(_ context.Context, ack int64) (restoreledger.Witness, error) {
+			w := cutFixture(plan.Markers[archivedMarkers-1].RequestID, ack)
+			ledger.ns = w.CompletedNS
+			return w, nil
+		},
+		AfterMarker: func(_ context.Context, sequence int, ack int64) error {
+			last := ledger.report.Exchanges[sequence-1]
+			if sequence != calls || len(ledger.report.Exchanges) != calls || !last.Acked() ||
+				last.Outcome.SentNS < last.SendSynced || last.OutcomeSync != ack {
+				t.Fatalf("M%02d hook ran before the send and durable outcome: %+v", sequence, last)
+			}
+			if sequence == markerCount-1 {
+				freezeEnd = origin + plan.Markers[markerCount-1].OffsetNS - int64(250*time.Millisecond)
+				ledger.ns = freezeEnd
+			}
+			completedActions++
+			return nil
+		}}
+	lastAck, err := sender.run(t.Context(), ledger, plan, origin, withVirtualWait)
+	if err != nil || calls != markerCount || completedActions != markerCount ||
+		lastAck != ledger.report.Exchanges[markerCount-1].OutcomeSync {
+		t.Fatalf("prearmed run did not complete: sends=%d actions=%d: %v", calls, completedActions, err)
+	}
+	ledger.report.Sealed = true
+	if err := Verify(plan, origin, ledger.report); err != nil {
+		t.Fatal(err)
 	}
 }

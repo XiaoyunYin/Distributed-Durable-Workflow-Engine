@@ -3,19 +3,37 @@
 from __future__ import annotations
 
 import argparse
-import json
+import re
 import shutil
 import stat
 import zipfile
+from collections import defaultdict
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TypedDict
+
+from j9a_workflow import json_bytes, read, require, sha, write
 
 CAP = 500 << 20
+MEASUREMENT_LIMIT = CAP * 4 // 5
+LARGE_JSON = 64 << 20
+EVIDENCE = "evidence"
+EQUALITIES = "equalities.json"
+INDEX = "index.json"
+STATUS = "evidence/status.json"
+RECEIPT = "qualification.json"
+WORKFLOW_ARM = "evidence/profile/workflow-arm-1/"
+
+
+class Equality(TypedDict):
+    source: str
+    sha256: str
 
 
 def checked_name(name: str) -> PurePosixPath:
     target = PurePosixPath(name)
     if (
-        target.is_absolute()
+        not target.parts
+        or target.is_absolute()
         or PureWindowsPath(name).drive
         or target.as_posix() != name
         or "\\" in name
@@ -25,72 +43,269 @@ def checked_name(name: str) -> PurePosixPath:
     return target
 
 
-def pack(source: Path, output: Path) -> None:
-    retained: list[tuple[Path, str]] = []
-    limited = False
-    status = "evidence/status.json"
-    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as packet:
-        if not (source / "evidence" / "status.json").is_file():
-            packet.writestr(
-                "evidence/status.json",
-                json.dumps(
-                    {"status": "UNPERFORMED", "stop": "preflight", "cleanup_verified": False}
-                ),
+def files_under(root: Path) -> dict[str, Path]:
+    files = {}
+    for member in sorted(root.rglob("*")):
+        if member.is_symlink():
+            raise ValueError("J9a packet contains a symbolic link")
+        if member.is_dir():
+            continue
+        require(member.is_file(), "J9a packet contains a non-regular file")
+        name = checked_name(member.relative_to(root).as_posix()).as_posix()
+        files[name] = member
+    return files
+
+
+def record_equalities(evidence: Path) -> None:
+    """Bind aliases before sealing the full logical inventory."""
+    by_size: dict[int, list[str]] = defaultdict(list)
+    files = files_under(evidence)
+    for name, path in files.items():
+        if name not in {INDEX, EQUALITIES, "status.json"}:
+            by_size[path.stat().st_size].append(name)
+    aliases: dict[str, Equality] = {}
+    for names in by_size.values():
+        if len(names) < 2:
+            continue
+        sources: dict[str, str] = {}
+        for name in sorted(names, key=lambda name: Path(name).name.startswith("recomputed-")):
+            digest = sha(files[name])
+            source = sources.setdefault(digest, name)
+            if source != name:
+                aliases[name] = {"source": source, "sha256": digest}
+    write(evidence / EQUALITIES, aliases)
+
+
+def indexed_equalities(evidence: Path, inventory: set[str], *, packed: bool) -> dict[str, Equality]:
+    if INDEX not in inventory and EQUALITIES not in inventory:
+        return {}  # Stopped and bounded packets do not carry a seal.
+    require(INDEX in inventory, "J9a packet is missing its evidence index")
+    index = read(evidence / INDEX)
+    inputs = index["inputs"]
+    require(
+        index["schema"] == "j9a.bundle.v1" and isinstance(inputs, dict),
+        "invalid J9a packet index",
+    )
+    aliases: dict[str, Equality] = {}
+    if EQUALITIES in inputs:
+        require(
+            EQUALITIES in inventory and sha(evidence / EQUALITIES) == inputs[EQUALITIES],
+            "unbound J9a equality record",
+        )
+        values = read(evidence / EQUALITIES)
+        require(isinstance(values, dict), "invalid J9a equality record")
+        for alias, row in values.items():
+            checked_name(alias)
+            require(isinstance(row, dict), "invalid J9a equality record")
+            source, digest = row.get("source"), row.get("sha256")
+            if not isinstance(source, str) or not isinstance(digest, str):
+                raise ValueError("invalid J9a equality record")
+            checked_name(source)
+            require(
+                alias not in {EQUALITIES, INDEX, "status.json"}
+                and source not in {EQUALITIES, INDEX, "status.json"}
+                and source not in values
+                and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
+                and inputs.get(alias) == inputs.get(source) == digest,
+                "invalid J9a equality record",
             )
+            aliases[alias] = {"source": source, "sha256": digest}
+    expected = {*inputs, INDEX}
+    if packed:
+        expected.difference_update(aliases)
+    require(inventory == expected, "J9a packet is missing or has extra indexed evidence")
+    return aliases
+
+
+def equal_source(evidence: Path, row: Equality, verified: set[str]) -> Path:
+    source = evidence / row["source"]
+    if row["source"] not in verified:
+        require(sha(source) == row["sha256"], "J9a equality source hash differs")
+        verified.add(row["source"])
+    return source
+
+
+def report_sizes(packet: zipfile.ZipFile, aliases: dict[str, Equality]) -> None:
+    sizes: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
+    members = {member.filename: member for member in packet.infolist()}
+    for name, member in members.items():
+        row = sizes[PurePosixPath(name).parent.as_posix()]
+        row[0] += member.file_size
+        row[1] += member.file_size
+        row[2] += member.compress_size
+    for name, equality in aliases.items():
+        source = f"{EVIDENCE}/{equality['source']}"
+        if source in members:
+            directory = PurePosixPath(EVIDENCE, name).parent.as_posix()
+            sizes[directory][0] += members[source].file_size
+    for directory, (raw, stored, compressed) in sorted(sizes.items()):
+        print(f"J9a {directory}: raw={raw} stored_raw={stored} compressed={compressed} bytes")
+
+
+def qualification_sizes(
+    output: Path, members: list[zipfile.ZipInfo], aliases: dict[str, Equality]
+) -> dict[str, int | str]:
+    by_name = {member.filename: member for member in members}
+    workflow_names = {name for name in by_name if name.startswith(WORKFLOW_ARM)}
+    workflow_names.update(
+        f"{EVIDENCE}/{row['source']}"
+        for name, row in aliases.items()
+        if f"{EVIDENCE}/{name}".startswith(WORKFLOW_ARM)
+    )
+    workflow = sum(by_name[name].compress_size for name in workflow_names)
+    require(workflow > 0, "qualification packet is missing its workflow arm")
+    compressed = output.stat().st_size
+    raw = sum(member.file_size for member in members)
+    saved = sum(by_name[f"{EVIDENCE}/{row['source']}"].file_size for row in aliases.values())
+    overhead = compressed - sum(member.compress_size for member in members)
+    return {
+        "raw_bytes": raw,
+        "logical_raw_bytes": raw + saved,
+        "compressed_bytes": compressed,
+        # Keep the entire qualification, including diagnostics and candidate
+        # pins, and budget one more full-volume workflow arm and its ZIP headers.
+        "projected_pair_compressed_bytes": compressed + workflow + overhead,
+        "sha256": sha(output),
+    }
+
+
+def require_measurement_margin(receipt: object) -> None:
+    packet = receipt.get("packet") if isinstance(receipt, dict) else None
+    if not isinstance(packet, dict):
+        raise ValueError("missing J9a qualification size forecast")
+    compressed = packet.get("compressed_bytes")
+    projected = packet.get("projected_pair_compressed_bytes")
+    require(
+        type(compressed) is int
+        and type(projected) is int
+        and 0 < compressed < projected <= MEASUREMENT_LIMIT,
+        f"J9a measurement evidence projection {projected!r} exceeds the "
+        f"{MEASUREMENT_LIMIT}-byte (80%) limit or is invalid",
+    )
+
+
+def pack(source: Path, output: Path) -> None:
+    files = files_under(source)
+    retained: list[tuple[Path, zipfile.ZipInfo]] = []
+    limited = False
+    evidence_names = {
+        name.removeprefix(f"{EVIDENCE}/") for name in files if name.startswith(f"{EVIDENCE}/")
+    }
+    if "verdict.json" in files or RECEIPT in files:
+        require(INDEX in evidence_names, "J9a packet is missing its evidence index")
+    aliases = indexed_equalities(source / EVIDENCE, evidence_names, packed=False)
+    verified: set[str] = set()
+    for alias, row in aliases.items():
+        equal_source(source / EVIDENCE, row, verified)
+        require(sha(source / EVIDENCE / alias) == row["sha256"], "J9a alias hash differs")
+    draft = files.pop(RECEIPT, None)
+    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as packet:
+        if STATUS not in files:
+            packet.writestr(
+                STATUS, '{"status":"UNPERFORMED","stop":"preflight","cleanup_verified":false}'
+            )
+            report_sizes(packet, {})
             return
-        for member in sorted(source.rglob("*")):
-            if member.is_symlink():
-                raise ValueError("J9a packet contains a symbolic link")
-            if member.is_dir():
+        central_bytes = 4096
+        for name, member in files.items():
+            if name.startswith(f"{EVIDENCE}/") and name.removeprefix(f"{EVIDENCE}/") in aliases:
                 continue
-            name = checked_name(member.relative_to(source).as_posix()).as_posix()
-            packet.write(member, name)
-            require_spare = 4096 + sum(len(path.encode()) + 64 for _, path in retained)
+            method = (
+                zipfile.ZIP_LZMA
+                if member.suffix == ".json" and member.stat().st_size >= LARGE_JSON
+                else zipfile.ZIP_DEFLATED
+            )
+            packet.write(member, name, compress_type=method)
+            central_bytes += len(name.encode()) + 80
             assert packet.fp is not None
-            if packet.fp.tell() + require_spare > CAP:
+            if packet.fp.tell() + central_bytes > CAP:
                 limited = True
                 break
-            retained.append((member, name))
+            retained.append((member, packet.getinfo(name)))
+        report_sizes(packet, aliases)
+    receipt_bytes = b""
+    if draft is not None and not limited and output.stat().st_size <= CAP:
+        with zipfile.ZipFile(output) as packet:
+            sizes = qualification_sizes(output, packet.infolist(), aliases)
+        receipt_bytes = json_bytes({**read(draft), "packet": sizes})
+        limited = output.stat().st_size + len(receipt_bytes) > CAP
     if limited or output.stat().st_size > CAP:
         output.unlink()
         with zipfile.ZipFile(
             output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1
         ) as packet:
-            for member, name in retained:
-                if name not in {
-                    status,
-                    "qualification.json",
+            for member, info in retained:
+                if info.filename not in {
+                    STATUS,
                     "verdict.json",
-                    "evidence/index.json",
+                    f"{EVIDENCE}/{INDEX}",
+                    f"{EVIDENCE}/{EQUALITIES}",
                 }:
-                    packet.write(member, name)
+                    packet.write(member, info.filename, compress_type=info.compress_type)
             packet.writestr(
-                status,
-                json.dumps(
-                    {"status": "INVALID", "stop": "compressed evidence byte cap", "bounded": True}
-                ),
+                STATUS, '{"status":"INVALID","stop":"compressed evidence byte cap","bounded":true}'
             )
         if output.stat().st_size > CAP:
             output.unlink()
             raise ValueError("J9a partial packet could not fit the registered byte cap")
+        print(f"J9a bounded diagnostic packet: compressed={output.stat().st_size} bytes")
         raise ValueError("J9a packet exceeds its compressed evidence cap")
+    if receipt_bytes:
+        output.with_suffix(".qualification.json").write_bytes(receipt_bytes)
+    print(f"J9a packet: compressed={output.stat().st_size} bytes including ZIP headers")
 
 
-def unpack(source: Path, directory: Path) -> None:
-    if source.stat().st_size > CAP:
-        raise ValueError("J9a input packet exceeds its registered compressed cap")
+def unpack(source: Path, directory: Path, receipt: Path | None = None) -> None:
+    size = source.stat().st_size
+    if receipt is not None:
+        size += receipt.stat().st_size
+    require(size <= CAP, "J9a input packet exceeds its registered compressed cap")
+    if receipt is not None:
+        report = read(receipt)["packet"]
+        require(
+            report["compressed_bytes"] == source.stat().st_size and report["sha256"] == sha(source),
+            "qualification receipt does not bind this J9a packet",
+        )
     directory.mkdir()
-    with zipfile.ZipFile(source) as packet:
-        available = shutil.disk_usage(directory).free
-        for member in packet.infolist():
-            name = checked_name(member.filename)
-            available -= member.file_size
-            if available < 0 or stat.S_ISLNK(member.external_attr >> 16):
-                raise ValueError("invalid J9a packet size or member")
-            target = directory.joinpath(*name.parts)
+    try:
+        with zipfile.ZipFile(source) as packet:
+            available = shutil.disk_usage(directory).free
+            names: set[str] = set()
+            for member in packet.infolist():
+                name = checked_name(member.filename)
+                available -= member.file_size
+                require(
+                    available >= 0
+                    and not stat.S_ISLNK(member.external_attr >> 16)
+                    and member.filename not in names,
+                    "invalid J9a packet size or member",
+                )
+                names.add(member.filename)
+                target = directory.joinpath(*name.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with packet.open(member) as stream, target.open("xb") as out:
+                    shutil.copyfileobj(stream, out, length=64 << 10)
+        evidence = directory / EVIDENCE
+        inventory = {
+            name.removeprefix(f"{EVIDENCE}/") for name in names if name.startswith(f"{EVIDENCE}/")
+        }
+        if receipt is not None or "verdict.json" in names or RECEIPT in names:
+            require(INDEX in inventory, "J9a packet is missing its evidence index")
+        verified: set[str] = set()
+        for alias, row in indexed_equalities(evidence, inventory, packed=True).items():
+            original = equal_source(evidence, row, verified)
+            available -= original.stat().st_size
+            require(available >= 0, "insufficient space to restore J9a evidence aliases")
+            target = evidence / alias
             target.parent.mkdir(parents=True, exist_ok=True)
-            with packet.open(member) as stream, target.open("xb") as out:
+            with original.open("rb") as stream, target.open("xb") as out:
                 shutil.copyfileobj(stream, out)
+        if receipt is not None:
+            with receipt.open("rb") as stream, (directory / RECEIPT).open("xb") as out:
+                shutil.copyfileobj(stream, out)
+    except Exception:
+        shutil.rmtree(directory)
+        raise
 
 
 def main() -> None:
@@ -98,8 +313,12 @@ def main() -> None:
     parser.add_argument("command", choices=("pack", "unpack"))
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--qualification-receipt", type=Path)
     args = parser.parse_args()
-    (pack if args.command == "pack" else unpack)(args.source, args.destination)
+    if args.command == "pack":
+        pack(args.source, args.destination)
+    else:
+        unpack(args.source, args.destination, args.qualification_receipt)
 
 
 if __name__ == "__main__":

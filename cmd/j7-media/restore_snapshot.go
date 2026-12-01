@@ -24,6 +24,11 @@ type attemptAtCut struct {
 	Deadline   time.Time `json:"heartbeat_deadline"`
 }
 
+func (a attemptAtCut) equal(other attemptAtCut) bool {
+	return a.WorkflowID == other.WorkflowID && a.NodeID == other.NodeID && a.Iteration == other.Iteration &&
+		a.Attempt == other.Attempt && a.ClaimSHA == other.ClaimSHA && a.Deadline.Equal(other.Deadline)
+}
+
 type dispatchAtCut struct {
 	Attempt   attemptAtCut `json:"attempt"`
 	EventID   string       `json:"event_id"`
@@ -50,6 +55,12 @@ type effectAtCut struct {
 	ScopeHash     string       `json:"scope_hash"`
 	GrantSHA      string       `json:"grant_token_sha256"`
 	Fence         int64        `json:"fence"`
+}
+
+func (e effectAtCut) equal(other effectAtCut) bool {
+	return e.Attempt.equal(other.Attempt) && e.Intent == other.Intent && e.Resource == other.Resource &&
+		e.LogicalKey == other.LogicalKey && e.CanonicalHash == other.CanonicalHash && e.ScopeHash == other.ScopeHash &&
+		e.GrantSHA == other.GrantSHA && e.Fence == other.Fence
 }
 
 type cohortsAtCut struct {
@@ -89,6 +100,11 @@ type observedTarget struct {
 	Trace  invariants.Trace `json:"trace"`
 }
 
+// The observer reads data_directory and counts other roles' client
+// backends after reopening. Provisioning and the restriction check share
+// this complete list of inherited predefined roles.
+const observerPredefinedRoles = "pg_read_all_settings,pg_read_all_stats"
+
 const observerSQL = `
 SELECT json_build_object(
     'server_version_num', current_setting('server_version_num')::integer,
@@ -107,7 +123,7 @@ SELECT json_build_object(
         AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname = current_user
             AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
             AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles inherited ON inherited.oid = m.roleid
-                WHERE m.member = r.oid AND (inherited.rolname <> 'pg_read_all_settings' OR m.admin_option)))
+                WHERE m.member = r.oid AND (inherited.rolname::text <> ALL(string_to_array('` + observerPredefinedRoles + `', ',')) OR m.admin_option)))
         AND NOT EXISTS (SELECT FROM pg_tables t WHERE t.schemaname IN ('engine','effects')
             AND has_table_privilege(format('%I.%I', t.schemaname, t.tablename),
                 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER'))

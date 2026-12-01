@@ -10,46 +10,40 @@ from workers.__main__ import run
 from workers.recorded_activity import (
     EGRESS_PROOF,
     ProviderConfig,
-    isolated_caller,
     recorded_provider_modes,
 )
 from workers.recorded_probe import (
     CASE_ROOT,
     clock_sample,
-    connects,
     inventory,
     probe_targets,
-    udp_reachable,
 )
-from workers.recorded_wire import MAX_IPC, DeadlineReader, remaining, strict_json
+from workers.recorded_wire import strict_json
 
 from deploy.j4.install_egress import require_nft_snapshot
+from deploy.j4.isolation import ISOLATION_NS, denied_targets, read_proof
 from deploy.j4.probes import EVIDENCE, append
 
 
 def verify_provider(config: ProviderConfig) -> dict:
+    deadline = time.monotonic_ns() + ISOLATION_NS
     parent = inventory("worker")
     stored_rules = strict_json(EGRESS_PROOF.read_bytes())
     require_nft_snapshot(config.stub_ipv4, stored_rules["effective"])
     targets = probe_targets(config.stub_ipv4)
-    parent_denied = {
-        name: not connects(targets[name])
-        for name in ("stub", "wrong_port", "wrong_pod", "outside", "dns")
-    }
-    parent_denied["dns_udp"] = not udp_reachable(targets["dns"])
-    if not all(parent_denied.values()):
-        raise RuntimeError(f"worker parent reached forbidden J4 targets: {parent_denied}")
-    deadline = time.monotonic_ns() + 5_000_000_000
-    with isolated_caller(config, probe=True) as (sock, process):
-        with DeadlineReader(sock, deadline).makefile("rb") as stream:
-            raw = stream.readline(MAX_IPC + 1)
-        if process.wait(timeout=remaining(deadline)) != 0 or not raw or len(raw) > MAX_IPC:
-            raise RuntimeError("J4 provider-isolation probe failed")
-    proof = strict_json(raw)
+    parent_denied = denied_targets(
+        "worker parent", targets, ("stub", "wrong_port", "wrong_pod", "outside", "dns")
+    )
+    proof, attempts = read_proof(config.stub_ipv4, deadline)
     boot = clock_sample()["boot_id"]
     if proof["boot_id"] != boot or proof["stub"]["boot_id"] != boot:
         raise RuntimeError("J4 provider-isolation probe crossed boot identities")
-    return {"worker": parent, "caller": proof, "parent_denied": parent_denied}
+    return {
+        "worker": parent,
+        "caller": proof,
+        "parent_denied": parent_denied,
+        "attempts": attempts,
+    }
 
 
 def run_worker() -> None:

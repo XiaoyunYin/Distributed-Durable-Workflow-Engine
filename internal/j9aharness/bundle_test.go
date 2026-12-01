@@ -1,6 +1,7 @@
 package j9aharness
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -151,7 +152,14 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 			}{id, "SUCCEEDED"})
 		}
 		put(t, root, path+"/snapshot.json", snap)
+		put(t, root, path+"/recomputed-snapshot.json", snap)
 		put(t, root, path+"/live-checker.json", checker)
+		put(t, root, path+"/recomputed-checker.json", checker)
+		put(t, root, path+"/independent-checker.json", map[string]string{"verdict": "PASS"})
+		put(t, root, path+"/phase-rows.json", []string{})
+		for _, name := range []string{"workflow.prom", "relay-before.prom", "relay-after.prom"} {
+			put(t, root, path+"/"+name, "stage sample")
+		}
 	}
 	used, err := Forecast(kind, 0, 0, nil)
 	if err != nil {
@@ -159,6 +167,49 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 	}
 	put(t, root, "job.json", JobMeta{"j9a-synthetic", strings.Repeat("b", 40), kind,
 		job, 1, arms, true, used})
+}
+
+func TestEqualityRecordPreservesVerdict(t *testing.T) {
+	root := t.TempDir()
+	syntheticJob(t, root, "bridge", 0)
+	before, err := ReplayBundle(root, seal(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const snapshot = "workflow-arm-1/snapshot.json"
+	const alias = "workflow-arm-1/recomputed-snapshot.json"
+	digest, err := fileSHA(filepath.Join(root, snapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := map[string]evidenceEquality{alias: {Source: snapshot, SHA256: digest}}
+	put(t, root, "equalities.json", records)
+	after, err := ReplayBundle(root, seal(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(after)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("replayed verdict changed: %s (%v)", got, err)
+	}
+	records[alias] = evidenceEquality{Source: "workflow-arm-1/live-checker.json", SHA256: digest}
+	put(t, root, "equalities.json", records)
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "invalid J9a equality record") {
+		t.Fatalf("resealed false equality accepted: %v", err)
+	}
+	put(t, root, "equalities.json", map[string]evidenceEquality{})
+	if err := os.Remove(filepath.Join(root, alias)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "missing checked J2 member recomputed-snapshot.json") {
+		t.Fatalf("resealed missing snapshot accepted: %v", err)
+	}
 }
 
 func TestCompleteSyntheticPairAndPerInputMutations(t *testing.T) {

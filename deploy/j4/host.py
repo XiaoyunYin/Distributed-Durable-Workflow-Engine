@@ -19,6 +19,7 @@ from tempfile import TemporaryFile
 
 from deploy.j4.capacity import require_cell_cpu
 from deploy.j4.diagnostics import (
+    FORWARD_RESTART_INTERVAL_NS,
     HEALTH_ROLES,
     MAX_FORWARD_RESTARTS,
     MAX_STARTUP_ATTEMPTS,
@@ -653,6 +654,7 @@ class Topology:
         next_status_poll = 0
         evidence = HealthProbe()
         needs_forward = False
+        next_forward = 0
 
         def check_startup_exit() -> None:
             nonlocal next_status_poll
@@ -680,17 +682,20 @@ class Topology:
                     raise StartupContainerExited(role)
 
         def probe():
-            nonlocal needs_forward
+            nonlocal needs_forward, next_forward
             proc = self.forwards.get(role)
             if proc is not None and proc.poll() is not None:
                 needs_forward = True
             if needs_forward:
                 check_startup_exit()
-                if (
-                    evidence.forward_restarts >= MAX_FORWARD_RESTARTS
-                    or time.monotonic_ns() >= deadline
-                ):
+                now = time.monotonic_ns()
+                if evidence.forward_restarts >= MAX_FORWARD_RESTARTS or now >= deadline:
                     return None
+                if now < next_forward:
+                    # kubectl exits on each refused connection while the role is not yet
+                    # listening. Pace the restarts so the budget lasts for the whole window.
+                    return None
+                next_forward = now + FORWARD_RESTART_INTERVAL_NS
                 evidence.forward_restarts += 1
                 try:
                     self.forward(role, deadline_ns=deadline)

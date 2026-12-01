@@ -127,12 +127,21 @@ def test_stub_timeout_and_429_keep_independent_receipts(stub: Path) -> None:
         lambda _: None,
     )
     assert timeout.status == 0 and timeout.observed_ns >= deadline
-    records = rows(stub)
-    second = next(row for row in records if row.get("call_id") == "call-2")
-    assert any(
-        row["event"] == "withhold" and row["receipt_sequence"] == second["sequence"]
-        for row in records
-    )
+    # The client can time out while the stub is still writing its journal.
+    journal_deadline = time.monotonic() + 3
+    while True:
+        records = rows(stub)
+        second = next((row for row in records if row.get("call_id") == "call-2"), None)
+        withhold_recorded = second is not None and any(
+            row["event"] == "withhold" and row["receipt_sequence"] == second["sequence"]
+            for row in records
+        )
+        remaining = journal_deadline - time.monotonic()
+        if withhold_recorded or remaining <= 0:
+            break
+        time.sleep(min(0.02, remaining))
+    assert second is not None, "missing receipt for call-2"
+    assert withhold_recorded, "missing withhold row for call-2"
     assert not any(
         row["event"] == "response" and row["receipt_sequence"] == second["sequence"]
         for row in records

@@ -127,6 +127,25 @@ func checkedFinalRecord(dump string, point anchor, end uint64) (string, error) {
 	return last[2], nil
 }
 
+// The runner's UID owns the archive with private modes. The receiver is
+// postgres in a separate UID, and the read-only bind exposes the archive
+// directory directly. Grant read and search on the verified mount only.
+func grantReplayArchiveRead(archive string, files []archivedFile) error {
+	for _, entry := range files {
+		if _, err := archiveSizeLimit(entry.Name); err != nil {
+			return err
+		}
+		f, err := openRegular(filepath.Join(archive, entry.Name), os.O_RDONLY)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(f.Chmod(0o644), f.Close()); err != nil {
+			return err
+		}
+	}
+	return os.Chmod(archive, 0o755)
+}
+
 var errWALAbsent = errors.New("WAL is outside the sealed archive")
 
 func replayWAL(archive, name, dest string, manifest replayManifest) error {

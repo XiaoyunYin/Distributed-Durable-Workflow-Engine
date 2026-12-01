@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -84,6 +85,8 @@ func checkedEvidenceDir(dir string) error {
 	return nil
 }
 
+var optionalEvidenceNames = []string{stageFailureFile, controllerFailureFile}
+
 func openBundle(dir, expected string) (evidenceBundle, error) {
 	b := evidenceBundle{dir: dir, files: map[string]evidenceEntry{}}
 	if err := checkedEvidenceDir(dir); err != nil {
@@ -104,7 +107,7 @@ func openBundle(dir, expected string) (evidenceBundle, error) {
 		return b, errors.New("index has no candidate, run or drill binding")
 	}
 	for _, e := range b.index.Files {
-		if !slices.Contains(evidenceNames, e.Name) || e.Bytes <= 0 || e.Bytes > evidenceLimit ||
+		if (!slices.Contains(optionalEvidenceNames, e.Name) && !slices.Contains(evidenceNames, e.Name)) || e.Bytes <= 0 || e.Bytes > evidenceLimit ||
 			!restoreledger.IsSHA256(e.SHA) || (e.Original != "" &&
 			(!b.index.Projection || !isEngineTrace(e.Name) || !restoreledger.IsSHA256(e.Original))) ||
 			b.files[e.Name].Name != "" {
@@ -120,7 +123,7 @@ func openBundle(dir, expected string) (evidenceBundle, error) {
 		return b, errors.New("evidence index does not list the exact missing artifacts")
 	}
 	for i, name := range b.index.Withheld {
-		if !b.index.Projection || !slices.Contains(missing, name) || slices.Contains(b.index.Withheld[:i], name) {
+		if !b.index.Projection || (!slices.Contains(missing, name) && (!slices.Contains(optionalEvidenceNames, name) || b.files[name].Name != "")) || slices.Contains(b.index.Withheld[:i], name) {
 			return b, errors.New("unaccounted withheld evidence")
 		}
 	}
@@ -135,6 +138,13 @@ func missingEvidence(files map[string]evidenceEntry) []string {
 		}
 	}
 	return missing
+}
+
+func (b evidenceBundle) readControllerFailure() ([]byte, error) {
+	if _, exists := b.files[controllerFailureFile]; !exists {
+		return nil, os.ErrNotExist
+	}
+	return b.read(controllerFailureFile)
 }
 
 func (b evidenceBundle) read(name string) ([]byte, error) {
@@ -285,7 +295,7 @@ func fileSHA(dir, name string) (string, error) {
 func captureIndex(dir string, idx evidenceIndex) (evidenceIndex, string, error) {
 	idx.Schema = "j7.evidence-index.v1"
 	entries := map[string]evidenceEntry{}
-	for _, name := range evidenceNames {
+	for _, name := range append(slices.Clone(evidenceNames), optionalEvidenceNames...) {
 		data, err := evidenceFile(dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -301,7 +311,7 @@ func captureIndex(dir string, idx evidenceIndex) (evidenceIndex, string, error) 
 		idx.Files = append(idx.Files, e)
 	}
 	idx.Missing = missingEvidence(entries)
-	sha, err := savePrivateJSON(filepath.Join(dir, "index.json"), idx)
+	sha, err := saveEvidenceIndex(dir, idx)
 	return idx, sha, err
 }
 
@@ -315,6 +325,16 @@ func publishBundle(src evidenceBundle, dest string) (string, error) {
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		return "", err
 	}
+	idx, err := projectBundle(src, func(name string, data []byte) error {
+		return writeEvidenceBytes(filepath.Join(dest, name), data)
+	})
+	if err != nil {
+		return "", err
+	}
+	return saveEvidenceIndex(dest, idx)
+}
+
+func projectBundle(src evidenceBundle, write func(string, []byte) error) (evidenceIndex, error) {
 	idx := src.index
 	idx.Projection = true
 	idx.Files = nil
@@ -331,14 +351,14 @@ func publishBundle(src evidenceBundle, dest string) (string, error) {
 		}
 		// Publish only the fixed evidence inventory. Deployment settings in
 		// topology/consumers are the redacted records, never the live overlays.
-		if err := writeEvidenceBytes(filepath.Join(dest, e.Name), data); err != nil {
-			return "", err
+		if err := write(e.Name, data); err != nil {
+			return idx, err
 		}
 		idx.Files = append(idx.Files, e)
 		kept[e.Name] = e
 	}
 	idx.Missing = missingEvidence(kept)
-	return savePrivateJSON(filepath.Join(dest, "index.json"), idx)
+	return idx, nil
 }
 
 func publicEvidence(src evidenceBundle, e evidenceEntry) ([]byte, error) {
@@ -349,6 +369,20 @@ func publicEvidence(src evidenceBundle, e evidenceEntry) ([]byte, error) {
 	if isEngineTrace(e.Name) {
 		data, err = redactTrace(data)
 		if err != nil {
+			return nil, err
+		}
+	}
+	switch e.Name {
+	case stageFailureFile:
+		var receipt stageFailure
+		if err := evidenceJSON(data, &receipt); err != nil || validateStageFailure(receipt) != nil {
+			return nil, errors.New("unpublishable stage failure receipt")
+		}
+		if _, err := linkedControllerFailure(receipt, src.readControllerFailure); err != nil {
+			return nil, err
+		}
+	case controllerFailureFile:
+		if err := checkedControllerFailure(data); err != nil {
 			return nil, err
 		}
 	}
@@ -416,13 +450,34 @@ func safeEvidenceValue(v any) bool {
 	return true
 }
 
+func saveEvidenceIndex(dir string, idx evidenceIndex) (string, error) {
+	raw, err := json.Marshal(idx)
+	if err != nil {
+		return "", err
+	}
+	raw = append(raw, '\n')
+	return restoreledger.SHA256(raw), writeEvidenceBytes(filepath.Join(dir, "index.json"), raw)
+}
+
 func writeEvidenceBytes(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	_, writeErr := f.Write(data)
-	return errors.Join(writeErr, f.Sync(), f.Close(), syncDirectory(filepath.Dir(path)))
+	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return syncEvidenceDirectory(filepath.Dir(path))
+}
+
+func syncEvidenceDirectory(path string) error {
+	// Windows supports offline evidence projection but cannot fsync opened
+	// directories. Hosted publication runs on Linux and syncs the parent.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return syncDirectory(path)
 }
 
 func runEvidence(args []string, out, diagnostics io.Writer) error {

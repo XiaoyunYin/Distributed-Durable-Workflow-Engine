@@ -1,0 +1,25 @@
+{
+  "schema": "j7.campaign.v1",
+  "mode": "measurement",
+  "revision": "9f4dd639fcfb78db672b4a5ea80a0e4c91ab4834",
+  "status": "passed",
+  "reason": "complete",
+  "cleanup_verified": true,
+  "drills": [
+    {
+      "drill": "r1",
+      "status": "passed",
+      "minutes": 5
+    },
+    {
+      "drill": "r2",
+      "status": "passed",
+      "minutes": 5
+    },
+    {
+      "drill": "r3",
+      "status": "passed",
+      "minutes": 5
+    }
+  ]
+}

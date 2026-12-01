@@ -47,6 +47,20 @@ type Call struct {
 	ObservedAt     time.Time `json:"observed_at"`
 }
 
+// Equal compares the recorded fields and compares the observation time by instant.
+func (a Call) Equal(b Call) bool {
+	return a.CallID == b.CallID && a.Operation == b.Operation && a.WorkflowID == b.WorkflowID &&
+		a.LogicalKey == b.LogicalKey && a.IntentID == b.IntentID && a.ResourceID == b.ResourceID &&
+		a.MessageID == b.MessageID && a.Attempt == b.Attempt && a.RequestID == b.RequestID &&
+		a.BodyHash == b.BodyHash && a.ConnectionHash == b.ConnectionHash && a.Outcome == b.Outcome &&
+		sameOptionalString(a.ApplicationID, b.ApplicationID) && sameOptionalString(a.ResponseHash, b.ResponseHash) &&
+		a.ObservedAt.Equal(b.ObservedAt)
+}
+
+func sameOptionalString(a, b *string) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
 type Allocation struct {
 	IntentID   string `json:"intent_id"`
 	GrantHash  string `json:"grant_hash"`
@@ -58,6 +72,12 @@ type Allocation struct {
 type RequestBinding struct {
 	RequestID string `json:"request_id"`
 	BodyHash  string `json:"body_hash"`
+}
+
+// MatchesCall joins the stored request binding to a call. The binding
+// includes the operation, while a call's BodyHash covers only the wire body.
+func (b RequestBinding) MatchesCall(call Call) bool {
+	return b.RequestID == call.RequestID && b.BodyHash == requestBindingHash(call.Operation, call.BodyHash)
 }
 
 type RelationDigest struct {

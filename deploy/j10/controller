@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  dry-run|reseal|check-candidate)
+    [[ $# == 1 ]]
+    root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+    exec go -C "$root" run -p 1 ./cmd/j10-promotion "$1" --root "$root"
+    ;;
+  live)
+    [[ $# == 2 && -x $2 ]]
+    exec "$2" hosted-promotion
+    ;;
+  *)
+    printf '%s\n' 'usage: controller dry-run|reseal|check-candidate|live /path/to/j7-media' >&2
+    exit 2
+    ;;
+esac

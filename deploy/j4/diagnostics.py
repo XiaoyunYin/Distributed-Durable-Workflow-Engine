@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
@@ -12,17 +11,17 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypedDict
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 
 from deploy.j4.capacity import CellCpuUnschedulable
 from deploy.j4.evidence import write_json
-from scripts.dur053_k6_b_evidence import CREDENTIAL_PATTERN
+from deploy.j4.redaction import REDACTED as REDACTED
+from deploy.j4.redaction import TAIL_BYTES, secret_environment
+from deploy.j4.redaction import Scan as Scan
 
-REDACTED = "<redacted>"
-TAIL_BYTES = 4096
 HEALTH_MESSAGE_BYTES = 256
 FORWARD_LOG_BYTES = 128 * 1024
 HEALTH_ROLES = {
@@ -31,7 +30,11 @@ HEALTH_ROLES = {
     "worker": (8081, "/healthz"),
 }
 MAX_HEALTH_ATTEMPTS = 1001  # The 25-second wait polls no faster than every 25 ms.
-MAX_FORWARD_RESTARTS = 20
+# A failed port-forward is restarted no sooner than this after the previous start, so a role
+# that binds its port late (the worker proves its isolation first) still has restarts left.
+FORWARD_RESTART_INTERVAL_NS = 1_000_000_000
+# One start per interval fits at most 25 restarts before the 25-second health deadline.
+MAX_FORWARD_RESTARTS = 25
 MAX_STARTUP_ATTEMPTS = 32
 SERVICE_LOG_LINES = 40
 SERVICE_LOG_BYTES = 8 * 1024
@@ -73,18 +76,6 @@ CONTENT_FLAGS = {
     "--docker-password",
     "--docker-username",
 }
-PRIVATE_KEY = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
-    re.DOTALL,
-)
-ASSIGNMENT = re.compile(
-    r"(?i)\b(?:authorization|password|passwd|token|client[-_]secret|api[-_]key)"
-    r"\s*[:=]\s*(?:bearer\s+|basic\s+)?(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)"
-)
-SECRET_ENV_KEY = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL|AUTH|DSN|COOKIE|SESSION")
-PUBLIC_ENV_KEYS = {"PATH", "KUBECONFIG", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_SHA"}
-# Match explicit path syntax on both the Linux runner and Windows.
-FILESYSTEM_PATH = re.compile(r"^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~[\\/])")
 
 
 def redact_argv(args: list[str]) -> tuple[list[str], set[str]]:
@@ -142,28 +133,20 @@ def redact_argv(args: list[str]) -> tuple[list[str], set[str]]:
 
 
 def environment_values(env: Mapping[str, str]) -> Iterable[str]:
-    for name, value in env.items():
-        key = name.upper()
-        if not value or key in PUBLIC_ENV_KEYS:
-            continue
-        if (
-            key in {"GH_TOKEN", "GITHUB_TOKEN"}
-            or SECRET_ENV_KEY.search(key)
-            or (len(value) >= 16 and not FILESYSTEM_PATH.match(value))
-        ):
-            yield value
-            # Drivers can echo just the password rather than the full connection string.
-            if "DSN" in key or value.startswith(("postgres://", "postgresql://")):
+    for key, value in secret_environment(env):
+        yield value
+        # Drivers can echo just the password rather than the full connection string.
+        if "DSN" in key or value.startswith(("postgres://", "postgresql://")):
+            try:
+                password = conninfo_to_dict(value).get("password")
+            except ProgrammingError:
                 try:
-                    password = conninfo_to_dict(value).get("password")
-                except ProgrammingError:
-                    try:
-                        encoded = urlsplit(value).password
-                    except ValueError:
-                        encoded = None
-                    password = unquote(encoded) if encoded else None
-                if isinstance(password, str) and password:
-                    yield password
+                    encoded = urlsplit(value).password
+                except ValueError:
+                    encoded = None
+                password = unquote(encoded) if encoded else None
+            if isinstance(password, str) and password:
+                yield password
 
 
 def json_values(value: Any) -> Iterable[str]:
@@ -175,62 +158,6 @@ def json_values(value: Any) -> Iterable[str]:
     elif isinstance(value, dict):
         for item in value.values():
             yield from json_values(item)
-
-
-class Scan:
-    def __init__(self, values: Iterable[str] = ()) -> None:
-        self.values = tuple(values)
-        private: set[str] = set()
-        for value in self.values:
-            if value:
-                private.update((value, base64.b64encode(value.encode()).decode()))
-                private.add(quote(value, safe=""))
-                private.add(json.dumps(value)[1:-1])
-                private.update(line for line in value.splitlines() if line.strip())
-        tokens = sorted(private, key=lambda value: (-len(value), value))
-        self.echoes = (
-            re.compile(
-                "|".join(
-                    re.escape(token)
-                    if len(token) >= 8
-                    else r"(?<![\w-])" + re.escape(token) + r"(?![\w-])"
-                    for token in tokens
-                )
-            )
-            if tokens
-            else None
-        )
-
-    def text(self, value: str) -> str:
-        value = PRIVATE_KEY.sub(REDACTED, value)
-        if self.echoes:
-            value = self.echoes.sub(REDACTED, value)
-        value = ASSIGNMENT.sub(REDACTED, value)
-        return "".join(
-            REDACTED + ("\n" if line.endswith("\n") else "")
-            if CREDENTIAL_PATTERN.search(line.encode())
-            else line
-            for line in value.splitlines(keepends=True)
-        )
-
-    def tail(
-        self, value: str | bytes | None, *, limit: int = TAIL_BYTES, lines: int | None = None
-    ) -> str:
-        if isinstance(value, bytes):
-            value = value.decode("utf-8", errors="replace")
-        safe = self.text(value or "")
-        if lines is not None:
-            safe = "".join(safe.splitlines(keepends=True)[-lines:])
-        return safe.encode()[-limit:].decode("utf-8", errors="ignore")
-
-    def json(self, value: Any) -> Any:
-        if isinstance(value, str):
-            return self.text(value)
-        if isinstance(value, list):
-            return [self.json(item) for item in value]
-        if isinstance(value, dict):
-            return {key: self.json(item) for key, item in value.items()}
-        return value
 
 
 @dataclass(frozen=True)
