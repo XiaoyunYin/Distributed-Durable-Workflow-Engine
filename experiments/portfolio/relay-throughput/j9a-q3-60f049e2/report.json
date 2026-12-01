@@ -1,0 +1,289 @@
+{
+  "campaign": "j9a-q3-60f049e2",
+  "campaign_disposition": {
+    "bridge": "valid",
+    "gain_claim": "WITHHELD",
+    "not_checked_by_this_tool": [
+      "qualification controls and independent checker replay",
+      "J2 sender, checker and drain recomputation (verdict.json values are used)",
+      "seeded release bracket, batch order and wakeup-count replay"
+    ],
+    "pairs": [
+      {
+        "detail": "command-119-docker-timeout",
+        "job": 1,
+        "state": "invalid"
+      },
+      {
+        "detail": "per-pair ratio meets the floor",
+        "job": 2,
+        "state": "valid_passing"
+      },
+      {
+        "detail": "per-pair ratio meets the floor",
+        "job": 3,
+        "state": "valid_passing"
+      }
+    ],
+    "withheld_reasons": [
+      "pair 1 is invalid: command-119-docker-timeout"
+    ]
+  },
+  "max_member_bytes": 67108864,
+  "packets": [
+    {
+      "bytes": 12979744,
+      "campaign_verified": false,
+      "classification": "invalid",
+      "detail": {
+        "status": {
+          "cleanup_verified": true,
+          "stage": "workflow-off",
+          "status": "STOPPED",
+          "unperformed": [
+            "off",
+            "on"
+          ]
+        },
+        "stop": {
+          "detail": "command-119-docker-timeout",
+          "stage": "workflow-off",
+          "type": "TimeoutError",
+          "unperformed": [
+            "off",
+            "on"
+          ]
+        }
+      },
+      "job": 1,
+      "note": "No verdict.json: the harness did not seal a verdict for this packet.",
+      "packet": "j9a-pair-46598462265-1/j9a.zip",
+      "passing": false,
+      "sha256": "19a96b26f50aa0178fa1f8884fd6f5b10fe634729f59dd5c2077e08e6ec2c0bf",
+      "valid": false
+    },
+    {
+      "arms": [
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 43827377000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 43787643000,
+          "index": 1,
+          "mode": "on",
+          "poll_wakeups": 0,
+          "residual": 0,
+          "rows_per_active_second": 82.14043929665242,
+          "rows_per_first_to_last_second": 82.21497558112456
+        },
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 359255015000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 359233294000,
+          "index": 2,
+          "mode": "off",
+          "poll_wakeups": 359,
+          "residual": 0,
+          "rows_per_active_second": 10.020736940860797,
+          "rows_per_first_to_last_second": 10.021342843572846
+        }
+      ],
+      "bytes": 324875741,
+      "campaign_verified": true,
+      "classification": "pair",
+      "cleanup_verified": true,
+      "head": "60f049e276bd2a3d0f226ac54055ae9ef68e9596",
+      "job": 2,
+      "on_to_off_rate_ratio": 8.197045764340405,
+      "order": [
+        "on",
+        "off"
+      ],
+      "packet": "j9a-pair-46598462265-2/j9a.zip",
+      "passing": true,
+      "problems": [],
+      "ratio_floor": 3,
+      "ratio_meets_floor": true,
+      "recomputed_matches_verdict": true,
+      "sha256": "536ad2d0744e1ffadacba031472454d455847d10a8908a0981039126b6144c42",
+      "status": "PASS",
+      "valid": true,
+      "verdict_ratio": 8.197045764340404,
+      "workflow_drain": [
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "pass",
+          "drain_ns": 564823916381,
+          "mode": "on",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 32270150109,
+          "run_id": "j9a-j9a-q3-60f049e2-2-on",
+          "seed": 1777972877,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 0
+        },
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "drain_failure",
+          "drain_ns": 600000000000,
+          "mode": "off",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 0,
+          "run_id": "j9a-j9a-q3-60f049e2-2-off",
+          "seed": 1777972877,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 7725
+        }
+      ]
+    },
+    {
+      "arms": [
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 359251311000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 359223271000,
+          "index": 1,
+          "mode": "off",
+          "poll_wakeups": 359,
+          "residual": 0,
+          "rows_per_active_second": 10.020840257977515,
+          "rows_per_first_to_last_second": 10.02162245774996
+        },
+        {
+          "activation_marker_cross_checked": true,
+          "active_duration_ns": 40316817000,
+          "broker_copies": 3600,
+          "completed": true,
+          "diagnostics": {
+            "pending_residual": 0,
+            "published_after_cutoff": 0
+          },
+          "distinct_published": 3600,
+          "duplicate_broker_copies": 0,
+          "final_active_claims": 0,
+          "first_to_last_ns": 40296132000,
+          "index": 2,
+          "mode": "on",
+          "poll_wakeups": 0,
+          "residual": 0,
+          "rows_per_active_second": 89.29276336472694,
+          "rows_per_first_to_last_second": 89.33859954598124
+        }
+      ],
+      "bytes": 343940499,
+      "campaign_verified": true,
+      "classification": "pair",
+      "cleanup_verified": true,
+      "head": "60f049e276bd2a3d0f226ac54055ae9ef68e9596",
+      "job": 3,
+      "on_to_off_rate_ratio": 8.910706194886366,
+      "order": [
+        "off",
+        "on"
+      ],
+      "packet": "j9a-pair-46598462265-3/j9a.zip",
+      "passing": true,
+      "problems": [],
+      "ratio_floor": 3,
+      "ratio_meets_floor": true,
+      "recomputed_matches_verdict": true,
+      "sha256": "3e5d236c4246a85983224ba6bb5795fd2365a26953f8ff46fe2bb9da72a7579c",
+      "status": "PASS",
+      "valid": true,
+      "verdict_ratio": 8.910706194886368,
+      "workflow_drain": [
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "drain_failure",
+          "drain_ns": 600000000000,
+          "mode": "off",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 0,
+          "run_id": "j9a-j9a-q3-60f049e2-3-off",
+          "seed": 1015116335,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 14808
+        },
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "pass",
+          "drain_ns": 484656468166,
+          "mode": "on",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 31794895891,
+          "run_id": "j9a-j9a-q3-60f049e2-3-on",
+          "seed": 1015116335,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 0
+        }
+      ]
+    },
+    {
+      "bytes": 171623017,
+      "campaign_verified": true,
+      "classification": "bridge",
+      "cleanup_verified": true,
+      "head": "60f049e276bd2a3d0f226ac54055ae9ef68e9596",
+      "job": 0,
+      "note": "The bridge is context for legacy drain, outside the same-runner gain criterion.",
+      "packet": "j9a-bridge-46598462265-0/j9a.zip",
+      "passing": false,
+      "problems": [],
+      "sha256": "3844c66ea700c018d674a86c44b98eca24a378d3bafca45c81feeee906f4558e",
+      "status": "PASS",
+      "valid": true,
+      "workflow_drain": [
+        {
+          "active_claims": 0,
+          "admitted": 21002,
+          "drain": "drain_failure",
+          "drain_ns": 600000000000,
+          "mode": "off",
+          "normalized_slots_sha256": "bd075b210d335517ecfd6ff3f75fdf83f27a0bb12b616f47031bd905d5b2beb9",
+          "quiet_ns": 0,
+          "run_id": "j9a-j9a-q3-60f049e2-1-off-bridge",
+          "seed": 1753899534,
+          "step_verdict": "failed_gate",
+          "succeeded": 21002,
+          "unpublished": 13054
+        }
+      ]
+    }
+  ],
+  "schema": "j9a.report.v1",
+  "tolerance": 1e-09
+}

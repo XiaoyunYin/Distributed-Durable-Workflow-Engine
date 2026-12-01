@@ -268,9 +268,9 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | `j9a-q1-196a7995` | `46282237863`, attempt 1 | `196a799533fc0f1a4428b870be5451a462129902` | Qualification 0 | Invalid setup. The migration pod reported `ErrImageNeverPull`. | 6 min 46 s | Both seeded arms and the qualification workflow episode |
 | `j9a-q3-60f049e2` | `46588220857`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Qualification 0 | PASS | 67 min 39 s | None |
 | `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 1 | INVALID / UNPERFORMED. `workflow-off` stopped on `command-119-docker-timeout` with evidence of a hosted I/O stall and invalid sender delivery. | 52 min 38 s | Off workflow verdict and both on episodes |
-| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 2 | Completed. Results pending report. | 116 min 5 s (packet clock) | None |
-| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 3 | Completed. Results pending report. | 112 min 10 s (packet clock) | None |
-| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Bridge 0 | Completed. Results pending report. | 55 min 39 s (packet clock) | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 2 | Completed. Valid pair, on/off 8.20×; see [results](j9a-q3-60f049e2/results.md). | 116 min 5 s (packet clock) | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Pair 3 | Completed. Valid pair, on/off 8.91×; see [results](j9a-q3-60f049e2/results.md). | 112 min 10 s (packet clock) | None |
+| `j9a-q3-60f049e2` | `46598462265`, attempt 1 | `60f049e276bd2a3d0f226ac54055ae9ef68e9596` | Bridge 0 | Completed. Valid bridge, checked 600 s drain expiry; see [results](j9a-q3-60f049e2/results.md). | 55 min 39 s (packet clock) | None |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
