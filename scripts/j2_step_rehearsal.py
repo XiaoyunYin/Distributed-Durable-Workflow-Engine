@@ -42,6 +42,7 @@ from j2_drain import (
     state_read_binding,
 )
 from j2_harness import APP, DB, Harness, hosted_dispatch, run
+from j2_observation_errors import error_record, report_error
 from j2_offline import SECOND, clock_bounds, utc_ns
 from j2_qualification_evidence import DRAIN_SECONDS, file_record, read, require, write
 from j2_qualification_resources import (
@@ -82,6 +83,8 @@ WORK_MINUTES = 75
 # The longest completed full-clock expiry took 80.994 s after the drain cut.
 EXPIRY_HANDOFF_SECONDS = 10
 EXPIRY_EXPORT_SECONDS = 120
+TERMINAL_POLL_SECONDS = 4
+TERMINAL_POLL_GAP_SECONDS = 30
 TERMINAL_SQL = (
     "SELECT workflow_id FROM engine.workflow_executions "
     "WHERE state IN ('SUCCEEDED','FAILED','CANCELED','REJECTED','ABANDONED') ORDER BY 1;"
@@ -139,6 +142,10 @@ class StateDatabaseError(OSError):
     def __init__(self, returncode, stderr):
         super().__init__(f"psql exited {returncode}: {stderr.strip()}")
         self.timed_out = "canceling statement due to statement timeout" in stderr.lower()
+
+
+class TerminalPollGap(IntegrityError):
+    pass
 
 
 class DrainHarness(ObserverEvidence, Harness):
@@ -311,6 +318,7 @@ def observation(driver, polls, reads, phase):
     reads.count += 1
     record = {**bracket, "read_id": reads.count, "phase": phase, "db_duration_ns": db_duration}
     if error is not None:
+        report_error(driver, error, f"{phase}-state-read:{source}")
         timed_out = isinstance(error, TimeoutError) or getattr(error, "timed_out", False)
         record.update(
             status="error",
@@ -467,22 +475,90 @@ def retain_stop_reads(stop, done, observe, retain, *, now=time.monotonic_ns, sle
             sleep(delay)
 
 
+def retain_terminal_polls(stop, observe, keep_poll, keep_error, check, *, now, wait):
+    last_success = now()
+    last_error = None
+    gap = TERMINAL_POLL_GAP_SECONDS * SECOND
+
+    def check_gap(at):
+        if at - last_success > gap:
+            raise TerminalPollGap(
+                f"J2_TERMINAL_POLL_GAP: no successful terminal poll within "
+                f"{TERMINAL_POLL_GAP_SECONDS} s"
+            ) from last_error
+
+    while now() < stop:
+        check()
+        check_gap(now())
+        try:
+            ids, bracket = observe()
+        except OSError as error:
+            last_error = error
+            keep_error(error, now())
+            check_gap(now())
+        else:
+            keep_poll(ids, bracket)
+            check_gap(bracket["upper_mono_ns"])
+            last_success = bracket["upper_mono_ns"]
+            last_error = None
+        delay = min(TERMINAL_POLL_SECONDS, (stop - now()) / SECOND)
+        if delay > 0:
+            wait(delay)
+    check()
+    check_gap(now())
+
+
 def retain_sender(
-    driver, schedule, stop_mono, polls, errors, reads, retain, *, stepped, execute=None
+    driver,
+    schedule,
+    stop_mono,
+    polls,
+    errors,
+    reads,
+    retain,
+    *,
+    stepped,
+    execute=None,
+    cancelled=None,
+    check_abort=None,
 ):
     if execute is None:
         execute = run_continuous if stepped else run_stock
-    cancelled = Event()
+    if cancelled is None:
+        cancelled = Event()
+
+    def background(source, work, *args, **kwargs):
+        try:
+            return work(*args, **kwargs)
+        except Exception as error:
+            report_error(driver, error, source)
+            raise
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        sender = pool.submit(copy_context().run, execute, driver, schedule, partial=False)
+        sender = pool.submit(
+            copy_context().run, background, "sender", execute, driver, schedule, partial=False
+        )
         if stepped:
             step_mono = stop_mono - (schedule["stop_ns"] - schedule["hold_end_ns"])
             carry = pool.submit(
-                copy_context().run, carry_probe, driver, schedule, step_mono, cancelled
+                copy_context().run,
+                background,
+                "step-carry-probe",
+                carry_probe,
+                driver,
+                schedule,
+                step_mono,
+                cancelled,
             )
-        try:
-            while time.monotonic_ns() < stop_mono:
-                check_monitor(errors)
+
+        def check():
+            check_monitor(errors)
+            if check_abort is not None:
+                check_abort()
+
+        def check_before_stop():
+            check()
+            if time.monotonic_ns() < stop_mono:
                 if sender.done():
                     outcome = sender.result()
                     if (
@@ -502,18 +578,35 @@ def retain_sender(
                         )
                 if stepped and carry.done():
                     carry.result()
-                ids, bracket = bracketed(lambda: driver.read_database(TERMINAL_SQL).splitlines())
-                polls.retain(ids, bracket)
-                time.sleep(max(0, min(4, (stop_mono - time.monotonic_ns()) / SECOND)))
+
+        def keep_error(error, at):
+            report_error(driver, error, "terminal-poll")
+            record = {"event": "read-error", "at_ns": at, **error_record(error, "terminal-poll")}
+            with (driver.output / "terminal-poll-errors.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(record) + "\n")
+
+        try:
+            retain_terminal_polls(
+                stop_mono,
+                lambda: bracketed(lambda: driver.read_database(TERMINAL_SQL).splitlines()),
+                polls.retain,
+                keep_error,
+                check_before_stop,
+                now=time.monotonic_ns,
+                wait=cancelled.wait,
+            )
 
             def stop_observe():
-                check_monitor(errors)
+                check()
                 return observation(driver, polls, reads, "sender")
 
             retain_stop_reads(stop_mono, sender.done, stop_observe, retain)
             result = sender.result()
             if stepped:
                 carry.result()
+        except Exception as error:
+            report_error(driver, error, "main")
+            raise
         finally:
             cancelled.set()
     write(
@@ -530,7 +623,7 @@ def retain_sender(
     )
 
 
-def capture_checker(driver, expected_pods, errors, *, terminal):
+def capture_checker(driver, expected_pods, errors, *, terminal, check_abort=None):
     pod = f"{APP}/{driver.observer}"
     uid = expected_pods[pod]["uid"]
     leaf = driver.container_groups.get((pod, uid))
@@ -551,6 +644,7 @@ def capture_checker(driver, expected_pods, errors, *, terminal):
                     DRAIN_SECONDS,
                     stdout="live-checker.json",
                     monitor_errors=errors,
+                    **({"check_abort": check_abort} if check_abort is not None else {}),
                 )
             )
     except OSError as error:
@@ -646,7 +740,16 @@ def checked_expiry_export(driver, deadline, export, *, now=time.monotonic_ns):
         write(driver.output / "expiry-export-budget.json", record)
 
 
-def exercise_drain(driver, build_schedule, *, stepped=False, execute=None, visibility_delay=0):
+def exercise_drain(
+    driver,
+    build_schedule,
+    *,
+    stepped=False,
+    execute=None,
+    visibility_delay=0,
+    cancelled=None,
+    check_abort=None,
+):
     output = driver.output
     polls = Polls(output)
     work_deadline = driver.deadline
@@ -699,6 +802,8 @@ def exercise_drain(driver, build_schedule, *, stepped=False, execute=None, visib
 
         expired = None
         try:
+            if check_abort is not None:
+                check_abort()
             retain_sender(
                 driver,
                 schedule,
@@ -709,6 +814,8 @@ def exercise_drain(driver, build_schedule, *, stepped=False, execute=None, visib
                 retain,
                 stepped=stepped,
                 execute=execute,
+                cancelled=cancelled,
+                check_abort=check_abort,
             )
             binding = file_record(output / "schedule.json")
             require(read(output / "schedule.json") == schedule, "schedule changed after launch")
@@ -718,13 +825,17 @@ def exercise_drain(driver, build_schedule, *, stepped=False, execute=None, visib
 
             def observe(phase="drain"):
                 check_monitor(errors)
+                if check_abort is not None:
+                    check_abort()
                 if visibility_delay and time.monotonic_ns() < stop_mono + visibility_delay * SECOND:
                     raise TimeoutError("engineering fixture delays the qualifying quiet read")
                 return observation(driver, polls, reads, phase)
 
             def check(state):
                 driver.witness(state["witness"], upload=False)
-                report, _, sampling = capture_checker(driver, pods, errors, terminal=True)
+                report, _, sampling = capture_checker(
+                    driver, pods, errors, terminal=True, check_abort=check_abort
+                )
                 checked_results(
                     report,
                     arrivals,
@@ -745,7 +856,9 @@ def exercise_drain(driver, build_schedule, *, stepped=False, execute=None, visib
             def export_expiry():
                 # The locked checker selects and checks the same repeatable-read cut.
                 # This export uses closeout time and cannot turn expiry into a pass.
-                report, bracket, sampling = capture_checker(driver, pods, errors, terminal=False)
+                report, bracket, sampling = capture_checker(
+                    driver, pods, errors, terminal=False, check_abort=check_abort
+                )
                 inventories = sorted(driver.witness_inventories(), key=lambda row: row["pod_uid"])
                 state = checked_cut(report, bracket, inventories)
                 write(output / "final.json", state)

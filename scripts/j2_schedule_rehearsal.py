@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager, suppress
@@ -55,6 +56,19 @@ with subprocess.Popen(sys.argv[2:]) as sender:
             print(stop.read_text(),flush=True)
             sys.exit(1)
         time.sleep(0.1)
+    sys.exit(sender.returncode if sender.returncode >= 0 else 128-sender.returncode)
+"""
+# kubectl exec -i forwards stdin EOF to this supervisor on cancellation.
+STDIN_SUPERVISOR = """import select,subprocess,sys
+with subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL) as sender:
+    while sender.poll() is None:
+        if select.select([sys.stdin], [], [], 0.25)[0]:
+            sender.terminate()
+            try:
+                sender.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                sender.kill()
+            sys.exit(1)
     sys.exit(sender.returncode if sender.returncode >= 0 else 128-sender.returncode)
 """
 LEAD_SECONDS = 8
@@ -406,9 +420,13 @@ def run_continuous(driver, schedule, *, partial, peer_stop=None):
     )
 
 
-def run_precommitted(driver, schedule, *, partial, peer_stop=None, url="http://api:8080"):
+def run_precommitted(
+    driver, schedule, *, partial, peer_stop=None, url="http://api:8080", cancelled=None
+):
     path = driver.output / "schedule.json"
     write(path, schedule)
+    if cancelled is not None and cancelled.is_set():
+        raise RuntimeError("J9A_SENDER_CANCELLED_BEFORE_LAUNCH")
     digest = file_record(path)["sha256"]
     result = driver.k(
         "-n",
@@ -446,17 +464,85 @@ def run_precommitted(driver, schedule, *, partial, peer_stop=None, url="http://a
         partial=partial,
         peer_stop=peer_stop,
         lead=PRECOMMIT_LEAD_SECONDS,
+        cancelled=cancelled,
     )
 
 
+def cancellable_sender(driver, args, loadgen, timeout, cancelled):
+    command = [
+        "kubectl",
+        "--context",
+        f"kind-{kind.CLUSTER}",
+        *args[:3],
+        "-i",
+        *args[3:],
+        "python",
+        "-c",
+        STDIN_SUPERVISOR,
+        *loadgen,
+    ]
+    deadline = time.monotonic() + driver.time_left(timeout)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=out, stderr=err, env=driver.env
+        ) as process:
+            assert process.stdin is not None
+            try:
+                while process.poll() is None and not cancelled.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    cancelled.wait(min(0.25, remaining))
+                process.stdin.close()
+                process.wait(timeout=8)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                process.kill()
+                process.wait()
+                out.seek(0)
+                err.seek(0)
+                sequence = driver.command_output(out.read(), err.read())
+                if isinstance(error, subprocess.TimeoutExpired):
+                    raise TimeoutError(f"command-{sequence:03d}-kubectl-timeout") from error
+                raise OSError(f"command-{sequence:03d}-kubectl: {error}") from error
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode("utf-8", errors="replace")
+        stderr = err.read().decode("utf-8", errors="replace")
+    driver.command_output(stdout, stderr)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def execute_sender(
-    driver, schedule, args, loadgen, journal, *, partial, peer_stop=None, lead=LEAD_SECONDS
+    driver,
+    schedule,
+    args,
+    loadgen,
+    journal,
+    *,
+    partial,
+    peer_stop=None,
+    lead=LEAD_SECONDS,
+    cancelled=None,
 ):
     try:
         if partial:
             return driver.interrupted_load(args, loadgen)
         duration = (schedule["stop_ns"] - schedule["origin_ns"]) // SECOND
         timeout = duration + lead + 30
+        if cancelled is not None:
+            if cancelled.is_set():
+                raise RuntimeError("J9A_SENDER_CANCELLED_BEFORE_LAUNCH")
+            result = cancellable_sender(driver, args, loadgen, timeout, cancelled)
+            if cancelled.is_set():
+                write(
+                    driver.output / "sender-exit.json",
+                    {
+                        "exec_exit": result.returncode,
+                        "returned_with_journal_unix_ns": time.time_ns(),
+                    },
+                )
+                (driver.output / "sender-events.jsonl").write_text(result.stdout, encoding="utf-8")
+            return result
         if peer_stop is None:
             return driver.k(*args, *loadgen, allowed=True, timeout=timeout)
         with ThreadPoolExecutor(max_workers=1) as pool:

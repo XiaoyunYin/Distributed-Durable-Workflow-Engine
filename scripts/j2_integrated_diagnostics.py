@@ -6,10 +6,77 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Thread
 
+from j2_observation_errors import report_error
 from j2_qualification_evidence import write
 from j2_relay_diagnostics import bracketed
 
 INTERVAL_SECONDS = 15
+IO_PRESSURE_PERCENT = 10.0
+IOWAIT_PERCENT = 10.0
+
+
+class RunnerIOFault(RuntimeError):
+    classification = "runner-io-fault"
+
+    def __init__(self, pressure, iowait, evidence):
+        super().__init__(f"runner-io-fault: I/O some avg10={pressure:.2f}%, iowait={iowait:.2f}%")
+        self.evidence = evidence
+
+
+class RunnerIOWatch:
+    """Classify a joint crossing on adjacent, valid runner samples."""
+
+    def __init__(self, cancelled):
+        self.cancelled = cancelled
+        self.previous = None
+        self.fault = None
+        self.error = None
+        self.sampler_error = None
+
+    def observe(self, runner):
+        previous, self.previous = self.previous, None
+        if runner is None:
+            return
+        value = runner["value"]
+        stamp = runner["upper_mono_ns"]
+        (cpu,) = [line.split() for line in value["stat"].splitlines() if line.startswith("cpu ")]
+        ticks = tuple(map(int, cpu[1:9]))  # guest fields are already included in user/nice
+        (some,) = [
+            line.split()[1:]
+            for line in value["pressure/io"].splitlines()
+            if line.startswith("some ")
+        ]
+        pressure = float(dict(part.split("=", 1) for part in some)["avg10"])
+        if len(ticks) != 8 or min(ticks) < 0 or not 0 <= pressure <= 100:
+            raise ValueError("invalid runner CPU counters or I/O pressure")
+        self.previous = (stamp, ticks)
+        if previous is None or self.error is not None:
+            return
+        first_stamp, first_ticks = previous
+        change = tuple(end - start for start, end in zip(first_ticks, ticks, strict=True))
+        total = sum(change)
+        if stamp <= first_stamp or min(change) < 0 or total <= 0:
+            return
+        iowait = 100 * change[4] / total
+        if pressure >= IO_PRESSURE_PERCENT and iowait >= IOWAIT_PERCENT:
+            self.fault = {
+                "previous_upper_mono_ns": first_stamp,
+                "upper_mono_ns": stamp,
+                "some_avg10_percent": pressure,
+                "iowait_percent": iowait,
+                "some_avg10_threshold_percent": IO_PRESSURE_PERCENT,
+                "iowait_threshold_percent": IOWAIT_PERCENT,
+            }
+            self.error = RunnerIOFault(pressure, iowait, self.fault)
+            self.cancelled.set()
+            return self.fault
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+        if self.sampler_error is not None:
+            raise RuntimeError("J9A_ATTRIBUTION_SAMPLER_FAILED") from self.sampler_error
+
 
 # Projection from J3 R405's pg_stat_activity/pg_locks diagnostic (94f5373).
 # DrainHarness.read_database supplies the read-only transaction and 2 s timeout.
@@ -32,7 +99,7 @@ PG_DATABASE_COUNTERS = """
 
 
 @contextmanager
-def attribution_samples(driver, *, campaign=False):
+def attribution_samples(driver, *, campaign=False, runner_io=None):
     output = driver.output
     done = Event()
     query = PG_SNAPSHOT
@@ -48,7 +115,7 @@ def attribution_samples(driver, *, campaign=False):
         },
     )
 
-    def sample():
+    def sample_rows():
         target = time.monotonic()
         with (output / "attribution-samples.jsonl").open("a", encoding="utf-8") as stream:
             while not done.wait(max(0, target - time.monotonic())):
@@ -77,20 +144,40 @@ def attribution_samples(driver, *, campaign=False):
                         )
                     },
                 }
+                # Publish a stop signal promptly even when the DB or broker probe is slow.
+                if runner_io is not None:
+                    sources = {"runner": sources.pop("runner"), **sources}
                 for name, probe in sources.items():
-                    if done.is_set():
+                    if done.is_set() and "runner_io_fault" not in row:
                         break
                     try:
                         value, bounds = bracketed(probe)
                         row[name] = {**bounds, "value": value}
+                        if name == "runner" and runner_io is not None:
+                            fault = runner_io.observe(row[name])
+                            if fault is not None:
+                                row["runner_io_fault"] = fault
                     except (OSError, ValueError, KeyError) as error:
                         row["errors"][name] = str(error)
+                        report_error(driver, error, f"attribution-sampler:{name}")
+                        if name == "runner" and runner_io is not None:
+                            runner_io.observe(None)
                 row["wall_ns"] = time.monotonic_ns() - started
                 stream.write(json.dumps(row) + "\n")
                 stream.flush()
                 target = max(time.monotonic(), target + INTERVAL_SECONDS)
 
-    thread = Thread(target=sample, daemon=True)
+    def sample():
+        try:
+            sample_rows()
+        except Exception as error:
+            if runner_io is None:
+                raise
+            runner_io.sampler_error = error
+            report_error(driver, error, "attribution-sampler")
+            runner_io.cancelled.set()
+
+    thread = Thread(target=sample, name="j2-attribution-sampler", daemon=True)
     thread.start()
     try:
         yield
@@ -98,4 +185,6 @@ def attribution_samples(driver, *, campaign=False):
         done.set()
         thread.join(15)
         if thread.is_alive():
-            raise TimeoutError("bounded attribution sampler did not exit")
+            error = TimeoutError("bounded attribution sampler did not exit")
+            report_error(driver, error, "attribution-sampler")
+            raise error
