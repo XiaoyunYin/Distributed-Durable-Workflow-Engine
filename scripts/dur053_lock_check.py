@@ -49,11 +49,11 @@ def is_transient(error: BaseException) -> bool:
     return isinstance(error, (URLError, TimeoutError))
 
 
-def fetch_with_retry(
-    fetch: Callable[[], bytes],
+def fetch_with_retry[T](
+    fetch: Callable[[], T],
     sleep: Callable[[float], object] = time.sleep,
     attempts: int = MAX_ATTEMPTS,
-) -> tuple[bytes, int]:
+) -> tuple[T, int]:
     """Run `fetch` (which re-requests the original URL), retrying transient errors only."""
     for attempt in range(1, attempts + 1):
         try:
@@ -134,6 +134,29 @@ class RegistryClient:
             raise ValueError(f"registry returned no anonymous pull token for {host}")
         return token
 
+    def _head_once(self, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+        """Send one manifest HEAD; transient errors propagate, other HTTP statuses return."""
+        try:
+            response = self._open(Request(url, method="HEAD", headers=headers))
+        except HTTPError as error:
+            if is_transient(error):
+                raise
+            return error.code, dict(error.headers.items())
+        return response.status, dict(response.headers.items())  # type: ignore[attr-defined]
+
+    def _head_with_retry(
+        self, registry: str, repository: str, url: str, headers: dict[str, str]
+    ) -> tuple[int, dict[str, str]]:
+        try:
+            result, _ = fetch_with_retry(lambda: self._head_once(url, headers), self.sleep)
+        except FetchError as error:
+            raise FetchError(
+                f"registry manifest request failed for {registry}/{repository} "
+                f"after {error.attempts} attempt(s): {error}",
+                error.attempts,
+            ) from error
+        return result
+
     def head(self, registry: str, repository: str, reference: str) -> tuple[int, dict[str, str]]:
         url = f"https://{registry}/v2/{repository}/manifests/{reference}"
         headers = {"Accept": ACCEPT}
@@ -141,24 +164,16 @@ class RegistryClient:
         token = self.tokens.get(token_key)
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        try:
-            response = self._open(Request(url, method="HEAD", headers=headers))
-        except HTTPError as error:
-            if error.code == 401 and "www-authenticate" in error.headers:
-                token = self._token(registry, error.headers["www-authenticate"], repository)
-                self.tokens[token_key] = token
-                headers["Authorization"] = f"Bearer {token}"
-                try:
-                    response = self._open(Request(url, method="HEAD", headers=headers))
-                except HTTPError as retry_error:
-                    return retry_error.code, dict(retry_error.headers.items())
-            else:
-                return error.code, dict(error.headers.items())
-        except URLError as error:
-            raise RuntimeError(
-                f"registry request failed for {registry}/{repository}: {error}"
-            ) from error
-        return response.status, dict(response.headers.items())  # type: ignore[attr-defined]
+        status, response_headers = self._head_with_retry(registry, repository, url, headers)
+        challenge = {key.lower(): value for key, value in response_headers.items()}.get(
+            "www-authenticate"
+        )
+        if status == 401 and challenge:
+            token = self._token(registry, challenge, repository)
+            self.tokens[token_key] = token
+            headers["Authorization"] = f"Bearer {token}"
+            status, response_headers = self._head_with_retry(registry, repository, url, headers)
+        return status, response_headers
 
 
 def locked_references(lock: dict[str, object]) -> list[tuple[str, str]]:
@@ -250,12 +265,15 @@ def main() -> int:
     try:
         lock = json.loads(args.lock.read_text(encoding="utf-8"))
         results = verify(lock, RegistryClient()) + verify_archives(lock)
-    except (OSError, json.JSONDecodeError, ValueError, RuntimeError, tarfile.TarError) as error:
-        failure: dict[str, object] = {"status": "FAIL", "error": str(error)}
+    except Exception as error:  # any failure must still leave a FAIL report for CI artifacts
+        failure: dict[str, object] = {
+            "status": "FAIL",
+            "error": str(error) or type(error).__name__,
+        }
         if isinstance(error, FetchError):
             failure["attempts"] = error.attempts
-        write_report(args.output, failure)
         print(json.dumps(failure, indent=2), file=sys.stderr)
+        write_report(args.output, failure)
         return 1
     report = {
         "status": "PASS" if all(row["ok"] for row in results) else "FAIL",
