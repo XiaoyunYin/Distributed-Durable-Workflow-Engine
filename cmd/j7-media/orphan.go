@@ -56,16 +56,7 @@ type orphanVerdict struct {
 }
 
 func sameSinkCall(a, b k6sink.Call) bool {
-	return a.CallID == b.CallID && a.Operation == b.Operation && a.WorkflowID == b.WorkflowID &&
-		a.LogicalKey == b.LogicalKey && a.IntentID == b.IntentID && a.ResourceID == b.ResourceID &&
-		a.MessageID == b.MessageID && a.Attempt == b.Attempt && a.RequestID == b.RequestID &&
-		a.BodyHash == b.BodyHash && a.ConnectionHash == b.ConnectionHash && a.Outcome == b.Outcome &&
-		sameOptionalString(a.ApplicationID, b.ApplicationID) && sameOptionalString(a.ResponseHash, b.ResponseHash) &&
-		a.ObservedAt.Equal(b.ObservedAt)
-}
-
-func sameOptionalString(a, b *string) bool {
-	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+	return a.Equal(b)
 }
 
 func checkIngress(rows []k6ingress.Record, hold effectAtCut, original, lookup k6sink.Call,

@@ -69,7 +69,7 @@ type drillPaths struct {
 }
 
 func ownedDrillPaths(h fixtureHost, id, evidence string) (drillPaths, error) {
-	if !validControllerDrill(id) || evidence != filepath.Join(h.private, id) {
+	if !h.validCell(id) || evidence != filepath.Join(h.private, id) {
 		return drillPaths{}, errors.New("J7 requires the exact owned drill evidence directory")
 	}
 	secret := filepath.Join(h.private, id+"-private")

@@ -82,6 +82,10 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 		return nil
 	case "stage-command":
 		return runStageCommand(ctx, args[1:], out, diagnostics)
+	case "hosted-promotion":
+		return runHostedPromotion(ctx, args, out)
+	case "j10-scheduler-agent":
+		return runPromotionScheduler(ctx, args, os.Stdin, out)
 	case "hosted-controller":
 		return runHostedController(ctx, args, out)
 	case "hosted-gate":

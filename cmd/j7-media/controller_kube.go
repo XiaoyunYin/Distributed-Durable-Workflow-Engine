@@ -271,7 +271,11 @@ func (p *heldProcess) stop() {
 	}
 }
 func (h fixtureHost) portForward(ctx context.Context, ns, pod string, local, remote int) (*heldProcess, error) {
-	run, stop := context.WithCancel(ctx)
+	return h.portForwardWithLifetime(ctx, ctx, ns, pod, local, remote)
+}
+
+func (h fixtureHost) portForwardWithLifetime(ctx, lifetime context.Context, ns, pod string, local, remote int) (*heldProcess, error) {
+	run, stop := context.WithCancel(lifetime)
 	args := []string{"--kubeconfig", h.kubeconfig, "--context", "kind-" + h.cluster, "-n", ns,
 		"port-forward", "--address=127.0.0.1", "pod/" + pod, fmt.Sprintf("%d:%d", local, remote)}
 	program := filepath.Join(h.private, "bin", "kubectl")

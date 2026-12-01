@@ -24,21 +24,23 @@ type quota struct {
 }
 
 type resourceSample struct {
-	AtNS              int64    `json:"monotonic_ns"`
-	Phase             string   `json:"phase,omitempty"`
-	FreeKiB           int64    `json:"free_kib"`
-	AvailableKiB      int64    `json:"available_memory_kib"`
-	SwapKiB           int64    `json:"swap_used_kib"`
-	EngineSessions    int      `json:"engine_sessions"`
-	SinkSessions      int      `json:"sink_sessions"`
-	UnexpectedKills   int      `json:"unexpected_terminations"`
-	OOM               int      `json:"oom_events"`
-	CPUThrottledNS    int64    `json:"cpu_throttled_ns"`
-	CPUUsageNS        int64    `json:"cpu_usage_ns"`
-	WorkingSetBytes   int64    `json:"working_set_bytes"`
-	IOReadBytes       int64    `json:"io_read_bytes"`
-	IOWrittenBytes    int64    `json:"io_written_bytes"`
-	EndedDuringSample []string `json:"ended_during_sample,omitempty"`
+	AtNS              int64                           `json:"monotonic_ns"`
+	Phase             string                          `json:"phase,omitempty"`
+	FreeKiB           int64                           `json:"free_kib"`
+	AvailableKiB      int64                           `json:"available_memory_kib"`
+	SwapKiB           int64                           `json:"swap_used_kib"`
+	EngineSessions    int                             `json:"engine_sessions"`
+	SinkSessions      int                             `json:"sink_sessions"`
+	UnexpectedKills   int                             `json:"unexpected_terminations"`
+	OOM               int                             `json:"oom_events"`
+	CPUThrottledNS    int64                           `json:"cpu_throttled_ns"`
+	CPUUsageNS        int64                           `json:"cpu_usage_ns"`
+	WorkingSetBytes   int64                           `json:"working_set_bytes"`
+	IOReadBytes       int64                           `json:"io_read_bytes"`
+	IOWrittenBytes    int64                           `json:"io_written_bytes"`
+	EndedDuringSample []string                        `json:"ended_during_sample,omitempty"`
+	PromotionVolumes  map[string]promotionVolumeUsage `json:"promotion_volumes,omitempty"`
+	PrivateBytes      int64                           `json:"private_bytes,omitempty"`
 }
 
 var j7RoleLimits = map[string]quota{

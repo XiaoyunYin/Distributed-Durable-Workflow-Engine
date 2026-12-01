@@ -102,8 +102,10 @@ func (d *liveDrill) sampleCgroups(ctx context.Context, root string, active map[s
 
 func (d *liveDrill) dockerRetirementArmed(id, role string) bool {
 	switch role {
-	case sourceRole, sourceKafkaRole:
+	case sourceRole:
 		return d.sourceKillRequestedNS.Load() > 0
+	case sourceKafkaRole:
+		return !d.h.promotion && d.sourceKillRequestedNS.Load() > 0
 	case "target-backup-stage":
 		return d.targetBackupStaging.Load()
 	case targetRole:
@@ -171,6 +173,8 @@ func (d *liveDrill) podRetirementArmed(resource sampledResource) bool {
 	switch resource.podName {
 	case "source-api":
 		return resource.role == "api" && d.sourceAPIRetiring.Load()
+	case "cut-api":
+		return d.h.promotion && resource.role == "api" && d.sourceAPIRetiring.Load()
 	case "j7-sink":
 		retiring := d.retiringSinkPod.Load()
 		return resource.role == "sink" && retiring != nil && *retiring == resource.podUID

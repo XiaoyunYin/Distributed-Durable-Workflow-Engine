@@ -44,6 +44,9 @@ type liveApps struct {
 	forwards                                              []*heldProcess
 	sinkForward                                           *heldProcess
 	imageDigest                                           string
+	markerNamespace                                       string
+	promotionHeld                                         []string
+	processContext                                        context.Context
 }
 
 func fixtureClientTransport(root []byte) (*http.Transport, error) {
@@ -52,6 +55,14 @@ func fixtureClientTransport(root []byte) (*http.Transport, error) {
 		return nil, errors.New("J7 fixture TLS CA is unavailable")
 	}
 	return &http.Transport{TLSClientConfig: &tls.Config{RootCAs: ca, MinVersion: tls.VersionTLS13}}, nil
+}
+
+func (a *liveApps) forward(ctx context.Context, pod string, local, remote int) (*heldProcess, error) {
+	lifetime := a.processContext
+	if lifetime == nil {
+		lifetime = ctx
+	}
+	return a.h.portForwardWithLifetime(ctx, lifetime, a.ns, pod, local, remote)
 }
 
 func (a *liveApps) stopForwards() {
@@ -85,7 +96,11 @@ func (a *liveApps) ownedAliases(ctx context.Context, target bool) (map[string]st
 	pairs := map[string]string{d.sink.Endpoint: d.ids[d.sink.Role]}
 	if target {
 		pairs[d.target.Endpoint] = d.ids[targetRole]
-		pairs[d.fresh.Endpoint] = d.ids[targetKafkaRole]
+		if a.h.promotion {
+			pairs[d.broker.Endpoint] = d.ids[sourceKafkaRole]
+		} else {
+			pairs[d.fresh.Endpoint] = d.ids[targetKafkaRole]
+		}
 	} else {
 		pairs[d.source.Endpoint] = d.ids[sourceRole]
 		pairs[d.broker.Endpoint] = d.ids[sourceKafkaRole]
@@ -200,7 +215,7 @@ func (a *liveApps) startSink(ctx context.Context, target bool, retiring func(str
 	if err := a.h.waitPod(ctx, a.ns, "j7-sink"); err != nil {
 		return err
 	}
-	a.sinkForward, err = a.h.portForward(ctx, a.ns, "j7-sink", 18444, 8443)
+	a.sinkForward, err = a.forward(ctx, "j7-sink", 18444, 8443)
 	return err
 }
 
@@ -248,6 +263,9 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	dep, kafka, login, phase := d.source, d.broker, d.sourceWriter, "source"
 	if target {
 		dep, kafka, login, phase = d.target, d.fresh, d.targetWriter, "target"
+		if a.h.promotion {
+			kafka = d.broker
+		}
 	}
 	api := a.runtimeSpec("api", "api", phase, dep, kafka, aliases, login)
 	configureFixtureAuth(&api, fixtureSubmitSA, submitAudience)
@@ -267,16 +285,23 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	control.private["control.json"] = string(conf)
 	control.env["DUR053_K6_WORKER_CONTROL_FILE"] = "/private/control.json"
 	scheduler := a.runtimeSpec("scheduler", "scheduler,ingestor", phase, dep, kafka, aliases, login)
+	if a.h.promotion {
+		scheduler.env["RUNTIME_NAMESPACE"] = a.markerNamespace
+	}
 	plan, err := json.Marshal(struct {
 		Namespace  string               `json:"namespace"`
 		Operations []engine.K6Operation `json:"operations"`
-	}{a.ns, []engine.K6Operation{a.work.effect}})
+	}{scheduler.env["RUNTIME_NAMESPACE"], []engine.K6Operation{a.work.effect}})
 	if err != nil {
 		return err
 	}
-	scheduler.private["plan.json"] = string(plan)
-	scheduler.env["DUR053_K6_PLAN_FILE"] = "/private/plan.json"
-	scheduler.env["DUR053_K6_PLAN_SHA256"] = restoreledger.SHA256(plan)
+	if !a.h.promotion {
+		scheduler.private["plan.json"] = string(plan)
+		scheduler.env["DUR053_K6_PLAN_FILE"] = "/private/plan.json"
+		scheduler.env["DUR053_K6_PLAN_SHA256"] = restoreledger.SHA256(plan)
+	} else {
+		delete(scheduler.env, "DUR053_K6_ACTIVITY")
+	}
 	relay := a.runtimeSpec("relay", "relay", phase, dep, kafka, aliases, login)
 	objects := []fixtureObject{}
 	for _, s := range []podFixture{api, control, scheduler, relay} {
@@ -286,6 +311,9 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	if !target {
 		held = append(held, a.work.submission("d1").ID, a.work.submission("d2").ID)
 	}
+	if a.h.promotion {
+		held = a.promotionHeld
+	}
 	for _, role := range []string{"worker-1", "worker-2"} {
 		conf, err := json.Marshal(workerFixtureConfig{ControlOrigin: "https://" + control.name + ":8080",
 			Broker: net.JoinHostPort(kafka.Endpoint, "19092"), CA: string(a.ca.pem), Held: held})
@@ -293,14 +321,14 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 			return err
 		}
 		workerEnv := map[string]string{"KAFKA_BOOTSTRAP_SERVERS": net.JoinHostPort(kafka.Endpoint, "19092")}
-		if target {
+		if target && !a.h.promotion {
 			workerEnv["RUNTIME_KAFKA_GENERATION"] = a.h.plan.Target.Environment["RUNTIME_KAFKA_GENERATION"]
 		}
 		s := podFixture{name: phase + "-" + role, namespace: a.ns, role: role, account: fixtureWorkerSA, command: []string{"/j7", "fixture-worker", "/private/worker.json"},
 			limits: a.h.plan.Work.Roles[role], private: map[string]string{"worker.json": string(conf)}, aliases: aliases, env: workerEnv, workerTokens: true}
 		objects = append(objects, fixturePod(fixtureImage(a.h), s)...)
 	}
-	if target {
+	if target && !a.h.promotion {
 		var generation []renderedConsumer
 		for _, obj := range objects {
 			if obj["kind"] != "Pod" {
@@ -369,7 +397,7 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 		pod  string
 		port int
 	}{{api.name, 18080}, {control.name, 18443}} {
-		proc, err := a.h.portForward(ctx, a.ns, f.pod, f.port, 8080)
+		proc, err := a.forward(ctx, f.pod, f.port, 8080)
 		if err != nil {
 			return err
 		}
