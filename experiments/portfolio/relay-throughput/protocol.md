@@ -276,6 +276,7 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 2 | INVALID. `runner-io-fault` at `workflow-on` with 21.08% I/O PSI and 16.35% interval iowait; see [results](j9a-q4-7bf9b515/results.md). | 14 min 31 s (hosted job clock) | On workflow verdict and both off episodes |
 | `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 3 | Completed. Valid pair, on/off 8.73×; see [results](j9a-q4-7bf9b515/results.md). | 126 min 23 s (hosted job clock) | None |
 | `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Bridge 0 | UNPERFORMED. Bootstrap stopped on `bash exited 1`; see [results](j9a-q4-7bf9b515/results.md). | 1 min 55 s (hosted job clock) | Legacy off arm |
+| `j9a-q5-8f83fbba` | `46756571277`, attempt 1 | `8f83fbba456b1bf97d846bafea9c91fc25d2663c` | Qualification 0 | INVALID. `runner-io-fault` at `workflow-on` on the first joint crossing, with 10.62% I/O PSI `some avg10` and 11.42% interval iowait against the 10.0% floors. Cleanup passed. | 24 min 13 s (hosted job clock) | Both seeded arms |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
@@ -393,3 +394,66 @@ expired setup budget or exhausted restore attempts stops the job with its
 remaining arms unperformed. This setup retry may never run once any cluster
 or measured arm exists. The no-measurement-retry and no-selective-repeat
 rules still apply to every measured job and arm.
+
+### q6 hosted budget and runner I/O amendment
+
+Claude approved this amendment in `REVIEW.md`, Round 956. It applies to q6
+only.
+
+Charge q5 qualification 46756571277, attempt 1, INVALID at workflow-on,
+24 min 13 s. Prior charges of 623 min 37 s bring the ledger to 647 min 50 s.
+Authorize q6 only at $0 on public hosted runners. Forecast 820 min and
+reserve 900 min, giving 1,547 min 50 s against a new 1,548-minute cap.
+Retain existing per-job caps, storage limits and remaining-stage forecasts.
+Require a fresh campaign ID and passing qualification at the exact reviewed
+head before measurement. q7 and conditional tuning require separate review.
+The q1, q3, q4 and q5 outcomes stay in the ledger. The three-pair gain claim
+stays withheld until a campaign completes it.
+
+Once per job, at bootstrap entry before builds, restore or cluster creation,
+read the two R480 proc sources at 0, 15, 30, 45 and 60 s with no active probe.
+Charge this minute to setup. Stop on confirmed pressure or incomplete screen
+coverage. Record the reason, retain samples and mark every arm unperformed.
+No rescreen, runner replacement or transfer of screen history into an arm.
+Complete coverage is five valid readings whose four adjacent intervals each
+span at least 14 s and less than 30 s. The typed stop reasons are
+`J9A_RUNNER_SCREEN_PRESSURE` and `J9A_RUNNER_SCREEN_INCOMPLETE`. The screen
+stops at the confirming reading, so a confirmed crossing takes precedence
+over incomplete coverage. Otherwise it attempts every slot once and decides
+after the last. It retains every reading, isolated crossing and interval span
+in `runner-screen.json` and `stop.json`. The ownership proof and cleanup
+receipt are those of R485.
+
+Use the R480 joint thresholds and iowait calculation throughout q6.
+A crossing requires both some avg10 >= 10.00% and interval iowait >= 10.00%.
+Confirm on two consecutive crossings from three adjacent valid readings.
+For confirmation each interval must span at least 14 s and less than 30 s
+by the upper monotonic brackets, allowing cadence jitter but no skipped poll.
+A noncrossing or ineligible interval breaks the streak. A missing or malformed
+read breaks adjacency. Start fresh for each seeded window and workflow episode.
+Retain the seeded return/deadline read even when its interval is too short.
+Record all readings and isolated crossings. Include all elapsed service time.
+
+Apply identically to qualification, both modes and orders, and the bridge.
+On confirmation in an active arm, apply R480 runner-io-fault INVALID closeout.
+Retain both crossing intervals and all three brackets. Independent sender,
+integrity, coverage and drain gates retain their registered dispositions.
+Publish every planned cell. Zero measurement retries or cross-campaign pooling.
+
+Short seeded windows have limited coverage under this rule, in both modes and
+orders. With the 15 s cadence a seeded window of about 41 s yields the armed
+reading, one reading near 15 s, one near 30 s and a return reading about 11 s
+after the last, so it holds at most two eligible intervals (the return interval
+is shorter than 14 s). A seeded-window fault confirms only if both of those
+intervals cross. A shorter stall is retained as an isolated crossing and does
+not invalidate the arm.
+
+This replaces R480's first-sample trip for q6 and leaves the other R480 text
+(thresholds, iowait definition, closeout and the q3 floors) unchanged. The
+rule lives in `scripts/j9a_runner_io.py`, which `j2_integrated_diagnostics`
+re-exports. Only J9a uses it. J2's registered campaign code does not reach
+`RunnerIOWatch`. q3, q4 and q5 are disclosed only as motivation. q4 pair 2
+and q5 each stopped at their first crossing, and their retained sender
+outcomes were all accepted, so persistence in q4 is unknown. q3 pair 1
+showed a sustained stall with 78 joint crossings. The rule is frozen before
+any q6 dispatch and is not tuned on q6 data.

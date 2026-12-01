@@ -19,6 +19,7 @@ from typing import Any
 
 from j2_observation_errors import error_record
 from j9a_packet import record_equalities, require_measurement_margin
+from j9a_runner_io import MAX_INTERVAL_NS, MIN_INTERVAL_NS, RunnerIOWatch
 from j9a_workflow import (
     J2_HEAD,
     json_bytes,
@@ -41,6 +42,7 @@ KIND_LABEL = f"io.x-k8s.kind.cluster={CLUSTER}"
 COMMAND_TAIL_BYTES = 4 << 10
 RESTORE_BACKOFF_SECONDS = (5, 10)
 RESTORE_TIMEOUT_SECONDS = 480
+SCREEN_OFFSETS_SECONDS = (0, 15, 30, 45, 60)
 SEED_URL = (
     "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/"
     "j2-load-envelope-v1-evidence/"
@@ -59,6 +61,15 @@ def seeded_runner_io() -> dict[str, str]:
     with Path("/proc/stat").open(encoding="ascii") as stream:
         stat = stream.readline()
     return {"stat": stat, "pressure/io": Path("/proc/pressure/io").read_text(encoding="ascii")}
+
+
+class RunnerScreenStop(RuntimeError):
+    """The once-per-job pre-arm runner screen stopped the job before any setup."""
+
+    def __init__(self, reason: str, detail: str, evidence: dict[str, Any]) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
+        self.evidence = evidence
 
 
 def never_images(manifest: Any) -> Iterator[object]:
@@ -269,6 +280,9 @@ class Job:
         }
         if isinstance(error, CommandError):
             record["command"] = error.command
+        if isinstance(error, RunnerScreenStop):
+            record["reason"] = error.reason
+            record["runner_screen"] = error.evidence
         with self.error_lock:
             write(self.out / "stop.json", {**record, "errors": self.errors})
             commands = [row for row in self.errors if "command" in row]
@@ -310,8 +324,82 @@ class Job:
             },
         )
 
+    def screen_runner(self) -> None:
+        """Read the R480 runner sources once at 0, 15, 30, 45 and 60 s, with no probe.
+
+        Runs at bootstrap entry, before any build, restore or cluster exists.
+        Stops on the registered two-consecutive-crossing rule or on incomplete
+        coverage. There is no rescreen, and no screen history reaches an arm.
+        """
+        require(
+            self.stage == "bootstrap" and self.driver is None and not self.seed_rows,
+            "runner screen is pre-arm setup only",
+        )
+        watcher = RunnerIOWatch(Event())
+        readings: list[dict[str, Any]] = []
+        valid: list[int] = []  # upper monotonic stamp of each valid reading, else -1
+        start = time.monotonic()
+        for offset in SCREEN_OFFSETS_SECONDS:
+            time.sleep(max(0.0, start + offset - time.monotonic()))
+            row: dict[str, Any] = {"offset_seconds": offset}
+            try:
+                lower_mono, lower_unix = time.monotonic_ns(), time.time_ns()
+                value = seeded_runner_io()
+                row["runner"] = {
+                    "lower_mono_ns": lower_mono,
+                    "lower_unix_ns": lower_unix,
+                    "upper_unix_ns": time.time_ns(),
+                    "upper_mono_ns": time.monotonic_ns(),
+                    "value": value,
+                }
+                watcher.observe(row["runner"])
+                valid.append(row["runner"]["upper_mono_ns"])
+            except (OSError, ValueError, KeyError) as error:
+                row["error"] = str(error)
+                self.record_observation_error(error, "runner-screen")
+                watcher.observe(None)
+                valid.append(-1)
+            if watcher.crossing is not None:
+                row["runner_io_crossing"] = watcher.crossing
+            if watcher.fault is not None:
+                row["runner_io_fault"] = watcher.fault
+            readings.append(row)
+            if watcher.fault is not None:
+                break
+        spans = [
+            end - begin if begin >= 0 and end >= 0 else None
+            for begin, end in zip(valid, valid[1:], strict=False)
+        ]
+        complete = len(valid) == len(SCREEN_OFFSETS_SECONDS) and all(
+            span is not None and MIN_INTERVAL_NS <= span < MAX_INTERVAL_NS for span in spans
+        )
+        outcome = "pressure" if watcher.fault is not None else "pass" if complete else "incomplete"
+        evidence = {
+            "offsets_seconds": list(SCREEN_OFFSETS_SECONDS),
+            "outcome": outcome,
+            "complete_coverage": complete,
+            "interval_spans_ns": spans,
+            "crossings": watcher.crossings,
+            "runner_io_fault": watcher.fault,
+            "readings": readings,
+        }
+        write(self.out / "runner-screen.json", evidence)
+        if outcome == "pressure":
+            raise RunnerScreenStop(
+                "J9A_RUNNER_SCREEN_PRESSURE",
+                "two consecutive joint I/O crossings before setup",
+                evidence,
+            )
+        if outcome == "incomplete":
+            raise RunnerScreenStop(
+                "J9A_RUNNER_SCREEN_INCOMPLETE",
+                "the pre-arm runner screen did not cover five adjacent valid readings",
+                evidence,
+            )
+
     def bootstrap(self) -> None:
         self.stage = "bootstrap"
+        self.screen_runner()
         for package, output in (
             ("j9a-harness", self.binary),
             ("j9a-stage-histograms", self.histogram),
@@ -710,6 +798,7 @@ class Job:
         driver = self.driver
         diagnostics = tool("j2_integrated_diagnostics")
         bracketed = tool("j2_relay_diagnostics").bracketed
+        # A fresh watcher per seeded window: no streak crosses windows or episodes.
         watcher = diagnostics.RunnerIOWatch(Event())
         interval = diagnostics.INTERVAL_SECONDS
         args = driver.exec_args("/j9a-harness", verb, mode, marker, pod=pod, stdin=True)
@@ -723,6 +812,8 @@ class Job:
                     value, bounds = bracketed(seeded_runner_io)
                     row["runner"] = {**bounds, "value": value}
                     fault = watcher.observe(row["runner"])
+                    if watcher.crossing is not None:
+                        row["runner_io_crossing"] = watcher.crossing
                     if fault is not None:
                         row["runner_io_fault"] = fault
                 except (OSError, ValueError, KeyError) as error:

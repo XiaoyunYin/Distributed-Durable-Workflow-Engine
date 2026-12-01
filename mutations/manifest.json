@@ -11703,6 +11703,22 @@
       "requires_database": false
     },
     {
+      "id": "j9a-runner-io-persistence",
+      "kind": "behavioral",
+      "file": "scripts/j9a_runner_io.py",
+      "old": "if streak is None or streak[\"upper_mono_ns\"] != first_stamp:",
+      "new": "if False:  # mutation: a single joint crossing confirms the fault",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j9a_harness.py::test_runner_io_requires_two_consecutive_crossings_on_pair_1_and_leaves_q3_running"
+      ],
+      "expected": "J9A_MUT_SINGLE_CROSSING",
+      "requires_database": false
+    },
+    {
       "id": "k4b1-witness-fail-open",
       "kind": "behavioral",
       "file": "python/workers/k4_witness.py",
