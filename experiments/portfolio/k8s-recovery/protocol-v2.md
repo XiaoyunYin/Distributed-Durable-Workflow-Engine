@@ -1838,6 +1838,92 @@ publishing a decision from the retained defective `busy_removals` field.
    adding this amendment registers the K6 cell bindings, identity/grant
    contract and per-arm I-label expectations before any K6 data.
 
+### B.9 K6 CI reliability disclosure for R432 and R433 (pending review)
+
+- Phase C can attribute a vanished startup to a registered write-denial probe
+  when the backend started within the recorded probe window and its runner-side
+  address and port match the probe's single TCP connection. The probe records
+  the configured role and application and must receive `28P01` on that connection.
+  The sampler continues to count starting backends against the connection budget
+  and rejects unexplained vanishes.
+- The Kafka fresh-topic reads in setup may retry exit 1 or a subprocess timeout
+  up to two times before fault injection. Every direct-read attempt records its
+  stderr and exit status, subject to the credential scan. Reads used as verdict
+  evidence are single-shot.
+
+These CI reliability changes preserve the registered K values, verdict rules,
+and evidence semantics apart from the precise Phase C attribution above.
+
+### B.10 Phase C rollout startup disclosure (pending review)
+
+During `f-sink-rollout-surge`, an engine backend in `starting` can publish
+`dur053-k6-sink-grant-reader` before its role appears in `pg_stat_activity`.
+The harness follows that specific partial identity only within the recorded
+rollout window. The socket must map to a registered sink pod by pod address
+or by a matching conntrack tuple. Both pending and authenticated grant-reader
+connections count against the registered client and total connection budgets.
+The same backend must resolve to `k6_sink_grant_reader` with that application
+within the existing sample bounds or satisfy the existing rules for a vanished
+startup. Missing source or terminal proof and unrelated identities fail the
+guard. This CI reliability change preserves registered K values and verdict
+rules, with evidence semantics extended only for this specific attribution.
+
+### B.11 Phase G post-drain broker convergence (R383, pending review)
+
+After the writer fence, the collector allows one 10-second convergence window
+for the observed membership disagreements on the unchanged registered topics.
+The window starts at the first eligible failure after drain and matches the Kafka
+worker session timeout. Eligibility requires two successful matching group
+descriptions, two readable callback states, and a departure signal from the
+empty callback map, an empty group, or a joined group with extra file entries.
+The collector publishes only a successful broker bracket, which clears the
+convergence timer. Persistent failures still fail the phase. The non-drained
+collection rules and the checker's 5-second maximum sample gap and 30-second
+quiet window retain their registered values.
+
+Post-fence broker failures retain the first two and last two distinct attempts
+per error code, with a count. The episode artifact includes member-file bytes
+and hashes, coordinator observations, and both group descriptions when reached.
+Individual payloads are capped at 16 KiB. The retained-output credential scan
+also checks the decoded member bytes. The diagnostics are outside the checker
+bundle. This CI reliability change preserves registered K values and verdict rules.
+
+### J9a runtime switch disclosure (2026-11-28, pending review)
+
+The [runtime registry](../../../deploy/runtime-switches.json) records
+`RUNTIME_RELAY_FULL_BATCH_LOOP`. K5, K6 and J5 profiles require absent or
+literal `0` under the existing rendered and running environment checks.
+Unset and `0` select one pass per wakeup. Literal `1` enables the
+[J9a relay loop](../relay-throughput/protocol.md) for registered J
+profiles outside the K campaign ledger. The existing K manifests,
+database migrations, routes and scrape contract receive no change in
+this slice. Review this disclosure before running registered K profiles
+from the changed checkout.
+
+### J9a stage timing disclosure (2026-11-28, pending review)
+
+The [runtime registry](../../../deploy/runtime-switches.json) registers
+`RUNTIME_J9A_STAGE_TIMINGS` separately from the relay loop. K5, K6 and J5
+require absence or literal `0`. The disabled setting preserves the
+legacy Prometheus response bytes. The J9a comparison enables literal `1`
+in both candidate arms. The registered K overlays continue to use their
+existing settings. Review this disclosure before running registered K
+profiles from the changed checkout.
+
+### B.12 Phase C sink rollout startup attribution (R432, pending review)
+
+Each vanished-startup rejection retains the missing backend's last activity row
+and the timestamps of that observation and its disappearance. The collector can
+resolve an otherwise unexplained sink startup only during the witnessed sink
+rollout. Its TCP peer must match a unique sink pod by pod address or an exact
+conntrack tuple. Pod observations must establish that this pod was created or
+its sink container terminated within the rollout window. The backend must still
+be starting with the registered sink application and role wherever visible.
+Anonymous startups count conservatively against the sink application's pool cap
+when evaluating this attribution. Connection and sampling limits and the
+existing authenticated and denial-probe witnesses continue to apply. This CI
+reliability change preserves registered K values and verdict rules.
+
 ### D037 disclosure - J12 public API authentication
 
 Pending independent review before use by a registered K job. J12 introduces
@@ -1846,3 +1932,26 @@ and J5 select the legacy routes and credentials, with the switch absent or a
 witnessed literal `0` and the J12 migration excluded. J12 JWT trust settings
 are outside the K6 control inventory. The registry lists the profile and links
 to the [J12 listener and credential matrix](../public-api-auth/protocol.md).
+
+#### J12 hosted qualification status (2026-11-29)
+
+The complete reviewed J12 qualification passed at
+`caf962f5c65317797a98a883663d2041583a05c1` on the registered single-host
+fixture, identities and routes. K5/K6 and J5 select the legacy routes and
+credentials under the disclosure above. [Run-bound results](../public-api-auth/46307787503/results.md)
+· [Actions run 46307787503, attempt 1](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/46307787503/attempts/1)
+
+### B.13 Phase C trace-host pre-authentication exits (R445, pending review)
+
+Phase C enables PostgreSQL receipt, authentication, and authorization logging.
+A vanished-startup rejection retains redacted server log lines for the exact
+session and TCP peer, together with the log high-water timestamp when available.
+For an anonymous starting backend from the trace host, Phase C permits
+`pre_auth_exit` only when its exact session and peer have a connection receipt,
+the session has no authentication or authorization evidence, and a server log
+line is strictly later than the disappearance sample. Phase C continues to
+reject unexplained vanishes and to apply the two-vanish limit within each
+startup sampling window. Starting backends count toward the total connection
+budget, and the existing pod, authenticated-client and denial-probe witnesses
+continue to apply. This CI reliability change preserves the registered K values
+and measurement verdict rules.

@@ -1,0 +1,418 @@
+from __future__ import annotations
+
+import json
+import random
+import sys
+import time
+import zipfile
+from argparse import Namespace
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import j9a_hosted  # noqa: E402
+import j9a_packet  # noqa: E402
+
+CANDIDATE = "localhost:5001/dur053-runtime@sha256:" + "a" * 64
+BASELINE = "localhost:5001/dur053-runtime@sha256:" + "b" * 64
+WORKER = "localhost:5001/dur053-worker@sha256:" + "c" * 64
+NODES = ("j9a-measure-control-plane", "j9a-measure-worker")
+ADDRESSES = {"192.0.2.1": "192.0.2.10"}
+
+
+def candidate_pull(node: str) -> tuple[str, ...]:
+    return (
+        "docker",
+        "exec",
+        node,
+        "ctr",
+        "--namespace",
+        "k8s.io",
+        "images",
+        "pull",
+        "--hosts-dir",
+        "/etc/containerd/certs.d",
+        CANDIDATE,
+    )
+
+
+class FirstApply(Exception):
+    pass
+
+
+class FakeDriver:
+    def __init__(self, output: Path) -> None:
+        self.output = self.evidence = output
+        self.env: dict[str, str] = {}
+        self.images = {"runtime": BASELINE, "worker": WORKER}
+        self.events: list[tuple[str, ...]] = []
+        self.pulled: set[tuple[str, str]] = set()
+        self.registration_delays: dict[tuple[str, str], int] = {}
+        self.mismatches: set[tuple[str, str]] = set()
+        self.inspection_attempts: Counter[tuple[str, str]] = Counter()
+        self.cluster_started = True
+        self.residuals = False
+        self.app_extra: list[dict[str, Any]] = []
+        self.overlay: list[dict[str, Any]] = []
+
+    def command(
+        self, args: list[str], *, timeout: float = 180, allowed: bool = False
+    ) -> SimpleNamespace:
+        self.events.append(tuple(args))
+        returncode = 0
+        if args == ["kind", "get", "nodes", "--name", "j9a-measure"]:
+            stdout = "\n".join(NODES)
+        elif args[3] == "ctr":
+            node = args[2]
+            assert node in NODES and tuple(args) == candidate_pull(node)
+            assert timeout == 180 and not allowed
+            self.pulled.add((node, CANDIDATE))
+            stdout = f"pulled {CANDIDATE}"
+        else:
+            docker, exec_, node, crictl, inspecti, image = args
+            assert (docker, exec_, crictl, inspecti) == ("docker", "exec", "crictl", "inspecti")
+            assert node in NODES
+            assert image in {BASELINE, WORKER} or (node, image) in self.pulled
+            assert allowed and 0 < timeout <= 30
+            key = (node, image)
+            self.inspection_attempts[key] += 1
+            if self.inspection_attempts[key] <= self.registration_delays.get(key, 0):
+                returncode, stdout = 1, "image not yet registered"
+            else:
+                digest = image[:-1] + "0" if key in self.mismatches else image
+                stdout = json.dumps({"status": {"repoDigests": [digest]}})
+        (self.output / f"command-{len(self.events):03d}.txt").write_text(stdout, encoding="utf-8")
+        return SimpleNamespace(stdout=stdout, returncode=returncode)
+
+    def render(self, arm: str, endpoints: dict[str, str]) -> tuple[None, list[dict[str, Any]]]:
+        self.events.append(("render",))
+        assert arm == "kind" and endpoints == ADDRESSES
+        image = {"image": self.images["runtime"], "imagePullPolicy": "Never", "env": []}
+        worker = {"image": WORKER, "imagePullPolicy": "Never"}
+        return None, [
+            {
+                "kind": "Deployment",
+                "metadata": {"name": "relay"},
+                "spec": {"template": {"spec": {"containers": [image], "initContainers": [worker]}}},
+            },
+            *self.app_extra,
+        ]
+
+    def apply(self, manifest: Any) -> None:
+        self.events.append(("apply",))
+        raise FirstApply
+
+    def apply_app(self, driver: FakeDriver, endpoints: dict[str, str], *args: str) -> None:
+        assert driver is self
+        _, rendered = driver.render("kind", endpoints)
+        driver.apply({"kind": "List", "items": rendered})
+
+    def fresh_episode(
+        self, name: str, endpoints: dict[str, str], exporter: str, previous: Any
+    ) -> None:
+        self.apply_app(self, endpoints)
+
+    def transport(self, name: str, *, empty: bool) -> None:
+        assert empty
+
+    def retain_stop(self) -> None:
+        self.events.append(("retain-stop",))
+        raise ValueError('relation "engine.workflow_executions" does not exist')
+
+    def remove_episode(self) -> dict[str, object]:
+        self.events.append(("remove-episode",))
+        return {"database_absent": "j2_harness"}
+
+    def cleanup(self) -> dict[str, object]:
+        self.events.append(("cleanup",))
+        return {
+            "status": "FAIL" if self.residuals else "PASS",
+            "clusters": [],
+            "owned_containers": ["j9a-measure-registry"] if self.residuals else [],
+            "owned_nodes": [],
+            "databases_remaining": [],
+        }
+
+
+@pytest.fixture
+def hosted_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[j9a_hosted.Job, FakeDriver]:
+    output = tmp_path / "evidence"
+    output.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    driver = FakeDriver(output / "profile")
+
+    def start_profile(*args: Any) -> tuple[dict[str, str], str]:
+        driver.events.append(("start_profile",))
+        return ADDRESSES, "exporter"
+
+    def restore(layout: Path, reference: str) -> None:
+        assert reference == CANDIDATE
+        driver.events.append(("restore",))
+
+    def fake_run(args: list[str], *, out: Path | None = None, **kwargs: Any) -> str:
+        if args[:2] == ["git", "rev-parse"]:
+            return j9a_hosted.J2_HEAD
+        if args[:2] == ["go", "build"]:
+            Path(args[args.index("-o") + 1]).touch()
+        if args[:2] == ["docker", "push"]:
+            driver.events.append(("push",))
+        if args[:2] == ["docker", "inspect"]:
+            return json.dumps([CANDIDATE])
+        if out is not None:
+            out.write_text('{"ordered_manifest": []}', encoding="utf-8")
+        return ""
+
+    tools = {
+        "j2_build_sender": SimpleNamespace(build=lambda *args, **kwargs: None),
+        "j2_checker": SimpleNamespace(build=lambda *args: None),
+        "j2_harness": SimpleNamespace(
+            kind=SimpleNamespace(), APP="j2-harness", DB="db", OTHER="other"
+        ),
+        "j2_step_rehearsal": SimpleNamespace(DrainHarness=lambda *args: driver),
+        "j2_verify_overlay": SimpleNamespace(
+            start_profile=start_profile,
+            apply_app=driver.apply_app,
+            NS="j2-telemetry",
+            render=lambda *args: {"kind": "List", "items": driver.overlay},
+        ),
+        "j2_oci": SimpleNamespace(restore=restore, retain=lambda *args: None),
+    }
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(j9a_hosted, "admission", lambda args: "a" * 40)
+    monkeypatch.setattr(j9a_hosted, "run", fake_run)
+    monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+    monkeypatch.setattr(j9a_hosted, "schedule", lambda *args: {"seed": 1})
+    monkeypatch.setattr(j9a_hosted.Job, "accepted_baseline", lambda self: None)
+    monkeypatch.setattr(j9a_hosted.Job, "budget", lambda self, completed: None)
+    monkeypatch.setattr(
+        j9a_hosted.Job,
+        "load_qualification",
+        lambda self: self.qualification.update(runtime_reference=CANDIDATE),
+    )
+    job = j9a_hosted.Job(
+        Namespace(
+            output=output,
+            scratch=scratch,
+            kind="qualification",
+            job=0,
+            j2_source=tmp_path / "j2-source",
+            campaign="j9a-test",
+        )
+    )
+    return job, driver
+
+
+class PollClock:
+    def __init__(self) -> None:
+        self.elapsed = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        assert 0 < seconds <= 1
+        self.elapsed += seconds
+
+    def monotonic(self) -> float:
+        return self.elapsed
+
+
+@pytest.fixture
+def poll_clock(monkeypatch: pytest.MonkeyPatch) -> PollClock:
+    clock = PollClock()
+    monotonic_time = SimpleNamespace(time=time.time, monotonic=clock.monotonic, sleep=clock.sleep)
+    monkeypatch.setattr(j9a_hosted, "time", monotonic_time)
+    return clock
+
+
+@pytest.mark.parametrize(
+    ("kind", "registry_step"), [("qualification", "push"), ("pair", "restore")]
+)
+def test_candidate_is_pulled_and_inspected_on_every_node_before_apply(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    kind: str,
+    registry_step: str,
+    poll_clock: PollClock,
+) -> None:
+    job, driver = hosted_job
+    job.args.kind = job.kind = kind
+    job.args.job = 1 if kind == "pair" else 0
+    driver.registration_delays = {(NODES[0], CANDIDATE): 2, (NODES[1], WORKER): 1}
+    with pytest.raises(FirstApply):
+        job.perform()
+    assert driver.images["runtime"] == CANDIDATE
+    events = driver.events
+    start, published = events.index(("start_profile",)), events.index((registry_step,))
+    render, apply = events.index(("render",)), events.index(("apply",))
+    for node in NODES:
+        cri = ("docker", "exec", node, "crictl")
+        pull = events.index(candidate_pull(node))
+        inspect = (*cri, "inspecti", CANDIDATE)
+        inspections = [i for i, event in enumerate(events) if event == inspect]
+        assert start < published < pull < inspections[0] <= inspections[-1] < render < apply
+        assert (*cri, "inspecti", WORKER) in events[published:render]
+        for index in (pull, inspections[-1]):
+            log = job.out / "profile" / f"command-{index + 1:03d}.txt"
+            assert CANDIDATE in log.read_text(encoding="utf-8")
+    assert driver.inspection_attempts[(NODES[0], CANDIDATE)] == 3
+    assert driver.inspection_attempts[(NODES[1], WORKER)] == 2
+    assert poll_clock.elapsed == 3
+
+
+def test_bridge_inspects_the_locked_runtime_before_apply(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+) -> None:
+    job, driver = hosted_job
+    job.args.kind = job.kind = "bridge"
+    with pytest.raises(FirstApply):
+        job.perform()
+    assert not driver.pulled
+    assert driver.images["runtime"] == BASELINE
+    assert job.inspected_images == {BASELINE, WORKER}
+
+
+@pytest.mark.parametrize("target", ["application", "overlay", "apply"])
+def test_uninspected_never_image_stops_before_apply(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], target: str
+) -> None:
+    job, driver = hosted_job
+    doc = {
+        "kind": "Job",
+        "metadata": {"name": "unverified"},
+        "spec": {
+            "template": {
+                "spec": {
+                    "initContainers": [
+                        {"image": BASELINE, "imagePullPolicy": "Never"},
+                    ]
+                }
+            }
+        },
+    }
+    job.bootstrap()
+    with pytest.raises(ValueError, match="J9A_IMAGE_NOT_ON_NODE.*unverified Never-policy image"):
+        if target == "application":
+            driver.app_extra.append(doc)
+            job.seeded("off", 1)
+        elif target == "overlay":
+            driver.overlay.append(doc)
+            job.workflow("off", 1, 1)
+        else:
+            driver.apply({"kind": "List", "items": [doc]})
+    assert ("apply",) not in driver.events
+
+
+@pytest.mark.parametrize(
+    ("image", "reason"),
+    [(CANDIDATE, "J9A_CANDIDATE_NOT_ON_NODE"), (WORKER, "J9A_IMAGE_NOT_ON_NODE")],
+)
+def test_repo_digest_mismatch_times_out_before_render(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    image: str,
+    reason: str,
+    poll_clock: PollClock,
+) -> None:
+    job, driver = hosted_job
+    driver.mismatches.add((NODES[1], image))
+    with pytest.raises(ValueError, match=f"^{reason}: {NODES[1]}: .*repoDigests after 30 s$"):
+        job.perform()
+    assert driver.inspection_attempts[(NODES[1], image)] == 30
+    assert poll_clock.elapsed == 30
+    assert ("render",) not in driver.events
+    assert ("apply",) not in driver.events
+
+
+@pytest.mark.parametrize("residuals", [False, True])
+def test_stop_diagnostics_gap_does_not_decide_cleanup_status(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch, residuals: bool
+) -> None:
+    job, driver = hosted_job
+    driver.residuals = residuals
+    job.bootstrap()
+    driver.output = job.out / "seed-1"
+    driver.output.mkdir()
+
+    def failed_migration() -> None:
+        raise ValueError("migration failed")
+
+    monkeypatch.setattr(job, "perform", failed_migration)
+    monkeypatch.setattr(j9a_hosted, "Job", lambda args: job)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted.py",
+            "--kind",
+            "qualification",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "unused",
+            "--j2-source",
+            "unused",
+            "--output",
+            str(job.out.parent / "unused-output"),
+            "--scratch",
+            str(job.out.parent / "unused-scratch"),
+        ],
+    )
+    assert j9a_hosted.main() == 1
+    assert driver.events[-3:] == [("retain-stop",), ("remove-episode",), ("cleanup",)]
+    cleanup = j9a_hosted.read(driver.evidence / "cleanup.json")
+    assert cleanup["diagnostics_gap"] == 'relation "engine.workflow_executions" does not exist'
+    assert cleanup["errors"] == {}
+    assert cleanup["status"] == ("FAIL" if residuals else "PASS")
+    status = j9a_hosted.read(job.out / "status.json")
+    assert status["status"] == "STOPPED"
+    assert status["cleanup_verified"] is (not residuals)
+
+
+def test_j9a_packet_round_trip_and_no_duplicate_extract(tmp_path: Path) -> None:
+    source = tmp_path / "input"
+    files = source / "evidence"
+    files.mkdir(parents=True)
+    (files / "status.json").write_text('{"status":"PASS"}', encoding="utf-8")
+    (files / "job.json").write_text("witness", encoding="utf-8")
+    packet = tmp_path / "result.zip"
+    j9a_packet.pack(source, packet)
+    target = tmp_path / "output"
+    j9a_packet.unpack(packet, target)
+    assert (target / "evidence" / "job.json").read_text(encoding="utf-8") == "witness"
+    with pytest.raises(FileExistsError):
+        j9a_packet.unpack(packet, target)
+
+
+def test_j9a_over_budget_retains_prior_witness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(j9a_packet, "CAP", 32 << 10)
+    source = tmp_path / "input"
+    files = source / "evidence"
+    files.mkdir(parents=True)
+    (files / "status.json").write_text('{"status":"PASS"}', encoding="utf-8")
+    (files / "a.json").write_text("witness", encoding="utf-8")
+    (files / "z.bin").write_bytes(random.Random(41).randbytes(64 << 10))
+    packet = tmp_path / "result.zip"
+    with pytest.raises(ValueError, match="compressed evidence cap"):
+        j9a_packet.pack(source, packet)
+    assert packet.stat().st_size <= j9a_packet.CAP
+    with zipfile.ZipFile(packet) as artifact:
+        assert json.loads(artifact.read("evidence/status.json"))["status"] == "INVALID"
+        assert artifact.read("evidence/a.json") == b"witness"
+        assert "evidence/z.bin" not in artifact.namelist()
+
+
+@pytest.mark.parametrize("name", ("../outside", "C:outside", r"evidence\..\outside"))
+def test_j9a_packet_refuses_path_escape(tmp_path: Path, name: str) -> None:
+    artifact = tmp_path / "invalid.zip"
+    with zipfile.ZipFile(artifact, "w") as packet:
+        packet.writestr(name, "data")
+    with pytest.raises(ValueError, match="unsafe"):
+        j9a_packet.unpack(artifact, tmp_path / "out")
+    assert not (tmp_path / "outside").exists()

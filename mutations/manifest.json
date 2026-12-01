@@ -1531,8 +1531,8 @@
       "id": "k2-operator-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesOperator {",
-      "new": "if s.routes == RoutesCombined || s.routes == RoutesOperator || s.routes == RoutesWorkerControl {",
+      "old": "if legacyCombined || s.routes == RoutesOperator {",
+      "new": "if legacyCombined || s.routes == RoutesOperator || s.routes == RoutesWorkerControl {",
       "command": [
         "go",
         "test",
@@ -1549,7 +1549,7 @@
       "id": "k2-worker-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesWorkerControl {",
+      "old": "if legacyCombined || s.routes == RoutesWorkerControl {",
       "new": "if true {",
       "command": [
         "go",
@@ -1567,7 +1567,7 @@
       "id": "k2-public-routes",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesPublic || s.routes == RoutesOperator {",
+      "old": "if s.routes == RoutesPublic || legacyCombined || legacyOperator {",
       "new": "if true {",
       "command": [
         "go",
@@ -2033,7 +2033,7 @@
       "id": "k2-actor-workflow-create",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "\tif identity := authenticatedIdentity(r.Context()); identity != \"\" {\n\t\trequest.ActorID = identity\n\t}\n\tif request.ActorID == \"\" {",
+      "old": "\tif tenant == nil {\n\t\tif identity := authenticatedIdentity(r.Context()); identity != \"\" {\n\t\t\trequest.ActorID = identity\n\t\t}\n\t}\n\tif request.ActorID == \"\" {",
       "new": "\tif request.ActorID == \"\" {",
       "command": [
         "go",
@@ -2375,8 +2375,8 @@
       "id": "k2b-demand-submission-denied",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesCombined || s.routes == RoutesPublic || s.routes == RoutesOperator {",
-      "new": "if s.routes != RoutesWorkerControl && s.routes != RoutesNone {",
+      "old": "if s.routes == RoutesPublic || legacyCombined || legacyOperator {",
+      "new": "if s.routes == RoutesPublic || legacyCombined || legacyOperator || s.routes == RoutesDemand {",
       "command": [
         "go",
         "test",
@@ -2393,8 +2393,8 @@
       "id": "k2b-demand-auth",
       "kind": "behavioral",
       "file": "internal/api/server.go",
-      "old": "if s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler)\n\t\t}",
-      "new": "if false && s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler)\n\t\t}",
+      "old": "} else if s.routes == RoutesDemand {\n\t\tif s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler, false)\n\t\t}",
+      "new": "} else if s.routes == RoutesDemand {\n\t\tif false && s.demandAuth != nil {\n\t\t\thandler = s.demandAuth.middleware(handler, false)\n\t\t}",
       "command": [
         "go",
         "test",
@@ -2405,6 +2405,78 @@
         "-v"
       ],
       "expected": "demand bearer guard bypassed",
+      "requires_database": false
+    },
+    {
+      "id": "j12-legacy-combined-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "legacyCombined := s.routes == RoutesCombined && !s.publicAPIAuth",
+      "new": "legacyCombined := s.routes == RoutesCombined",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows returned 401, want 404",
+      "requires_database": false
+    },
+    {
+      "id": "j12-legacy-operator-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "legacyOperator := s.routes == RoutesOperator && !s.publicAPIAuth",
+      "new": "legacyOperator := s.routes == RoutesOperator",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows returned 401, want 404",
+      "requires_database": false
+    },
+    {
+      "id": "j12-tenant-decision-and-cancel-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "if legacyCombined || legacyOperator || (s.publicAPIAuth && s.routes == RoutesPublic) {",
+      "new": "if legacyCombined || legacyOperator {",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12MethodListenerCredentialMatrix$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "POST /v1/workflows/own/cancel-request returned 404, want 202",
+      "requires_database": false
+    },
+    {
+      "id": "j12-tenant-workflow-actor",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "\t\trequest.Namespace = tenant.Namespace\n\t\trequest.ActorID = tenant.Subject\n",
+      "new": "\t\trequest.Namespace = tenant.Namespace\n",
+      "command": [
+        "go",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestJ12TenantRouteBindings$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "submit did not pass the verified binding",
       "requires_database": false
     },
     {
@@ -21554,8 +21626,8 @@
       "id": "k6c-r371-auth-peer",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "log_session != session or log_peer != peer",
-      "new": "log_session != session",
+      "old": "            if line[\"peer\"] != peer:\n                continue\n",
+      "new": "",
       "command": [
         "python",
         "-m",
@@ -21571,8 +21643,8 @@
       "id": "k6c-r371-auth-session",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "log_session != session or log_peer != peer",
-      "new": "log_peer != peer",
+      "old": "                outcome = self.logged_startup(\n                    server, backend, logs_by_session.get(backend[\"startup_log\"][\"session\"], [])\n                )",
+      "new": "                outcome = self.logged_startup(\n                    server, backend, [line for lines in logs_by_session.values() for line in lines]\n                )",
       "command": [
         "python",
         "-m",
@@ -21605,16 +21677,16 @@
       "id": "k6c-r371-auth-probe-window",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "and first <= float(timestamp) <= last",
-      "new": "",
+      "old": "backend_us <= witness[\"ended_us\"] <= start_us + DENIAL_PROBE_SECONDS * 1_000_000",
+      "new": "witness[\"ended_us\"] <= start_us + DENIAL_PROBE_SECONDS * 1_000_000",
       "command": [
         "python",
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[outside_probe]"
+        "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-after_window]"
       ],
-      "expected": "accepted invalid startup authorization evidence",
+      "expected": "accepted invalid denial-probe startup evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },
@@ -21622,16 +21694,16 @@
       "id": "k6c-r371-auth-probe-host",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "and addr == self.smoke.trace_host",
-      "new": "",
+      "old": "            probe is None\n            or not addr\n            or addr != self.smoke.trace_host\n",
+      "new": "            probe is None\n            or not addr\n",
       "command": [
         "python",
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_host]"
+        "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-wrong_host]"
       ],
-      "expected": "accepted invalid startup authorization evidence",
+      "expected": "accepted invalid denial-probe startup evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },
@@ -21639,16 +21711,16 @@
       "id": "k6c-r371-auth-probe-role",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "and r == role and first",
-      "new": "and first",
+      "old": "            and connection[\"role\"] == role\n",
+      "new": "",
       "command": [
         "python",
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_role]"
+        "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-wrong_role]"
       ],
-      "expected": "accepted invalid startup authorization evidence",
+      "expected": "accepted invalid denial-probe startup evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },
@@ -21656,16 +21728,16 @@
       "id": "k6c-r371-auth-probe-sqlstate",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "code == \"28P01\"\n                and rejection",
-      "new": "rejection",
+      "old": "            and witness[\"sqlstate\"] == \"28P01\"\n",
+      "new": "",
       "command": [
         "python",
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_sqlstate]"
+        "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-wrong_sqlstate]"
       ],
-      "expected": "accepted invalid startup authorization evidence",
+      "expected": "accepted invalid denial-probe startup evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },
@@ -21673,16 +21745,288 @@
       "id": "k6c-r371-auth-probe-server",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_c_smoke.py",
-      "old": "s == server and r == role and first",
-      "new": "r == role and first",
+      "old": "probe = self.denial_probes.get(server)",
+      "new": "probe = next(iter(self.denial_probes.values()), None)",
       "command": [
         "python",
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_server]"
+        "tests/test_k6_phase_c.py::test_phase_c_vanished_denial_probe_requires_witness[engine-wrong_server]"
       ],
-      "expected": "accepted invalid startup authorization evidence",
+      "expected": "accepted invalid denial-probe startup evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-host",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            not addr\n            or addr != self.smoke.trace_host\n",
+      "new": "            False\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[wrong_host]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-port",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not 0 < (port or 0) <= 65535\n            or backend[\"state\"] != \"starting\"\n",
+      "new": "            or backend[\"state\"] != \"starting\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[invalid_port]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-state",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or backend[\"state\"] != \"starting\"\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[not_starting]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-null-role",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not is_starting(backend[\"usename\"], backend[\"application_name\"])\n",
+      "new": "            or backend[\"application_name\"] != \"\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[named_role]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-empty-application",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            or not is_starting(backend[\"usename\"], backend[\"application_name\"])\n",
+      "new": "            or backend[\"usename\"] is not None\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_exit_rejects_ineligible_backend[named_app]"
+      ],
+      "expected": "accepted an ineligible pre-auth startup",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-high-water",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "or witness[\"high_water_us\"] <= vanished_at",
+      "new": "or witness[\"high_water_us\"] < vanished_at",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[stale_log-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-session",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            elif source is None and self.pre_auth_exit(\n                backend, logs_by_session.get(backend[\"startup_log\"][\"session\"], [])\n            ):",
+      "new": "            elif source is None and self.pre_auth_exit(\n                backend, [line for lines in logs_by_session.values() for line in lines]\n            ):",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[missing_session-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-peer",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            line[\"peer\"] == witness[\"peer\"]\n            and line[\"sqlstate\"] == \"00000\"\n",
+      "new": "            line[\"sqlstate\"] == \"00000\"\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_peer-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-time",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            and self.log_timestamp_us(line) <= vanished_at\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[late_receipt-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-host",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port={port}\")",
+      "new": "receipt = re.compile(rf\"LOG:\\s+connection received: host=\\S+ port={port}\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_host-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-port",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port={port}\")",
+      "new": "receipt = re.compile(rf\"LOG:\\s+connection received: host={re.escape(addr)} port=\\d+\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_port-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-receipt-sqlstate",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            and line[\"sqlstate\"] == \"00000\"\n",
+      "new": "",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[wrong_receipt_sqlstate-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authentication-failure",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            line[\"sqlstate\"].startswith(\"28\")\n            or AUTHENTICATION_OR_AUTHORIZATION.match(line[\"message\"])\n",
+      "new": "            AUTHENTICATION_OR_AUTHORIZATION.match(line[\"message\"])\n",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authentication_failed-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authenticated",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "(?:authenticated|authorized):",
+      "new": "authorized:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authenticated-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-authorized",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "(?:authenticated|authorized):",
+      "new": "authenticated:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[authorization_without_app-DB_STARTUP_VANISHED_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
+      "requires_database": false,
+      "ci_shard": "with-k6-b"
+    },
+    {
+      "id": "k6c-r445-pre-auth-vanish-budget",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_c_smoke.py",
+      "old": "            len(unresolved) <= STARTUP_VANISH_LIMIT, \"DB_STARTUP_VANISH_BUDGET_\" + server.upper()",
+      "new": "            sum(\n                not self.pre_auth_exit(b, logs_by_session.get(b[\"startup_log\"][\"session\"], []))\n                for b in unresolved\n            ) <= STARTUP_VANISH_LIMIT,\n            \"DB_STARTUP_VANISH_BUDGET_\" + server.upper()",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[over_budget-DB_STARTUP_VANISH_BUDGET_ENGINE]"
+      ],
+      "expected": "accepted invalid pre-auth exit evidence",
       "requires_database": false,
       "ci_shard": "with-k6-b"
     },

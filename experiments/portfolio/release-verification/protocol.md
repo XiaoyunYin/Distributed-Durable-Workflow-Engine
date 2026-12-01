@@ -28,8 +28,8 @@ release SHA, its reproduction package and its claims.
 | Row | Tier requirement | Reviewed evidence and scope |
 | --- | --- | --- |
 | T1 | Core Engine MVP deployment, transport and bounded throughput smoke | M5/DUR-025, `REVIEW.md:1012` (Round 23 at `acb28ba`), covers the [real dependency outages](../../m5/outage-recovery.json) and [four-workflow two-owner smoke](../../../internal/engine/m5_smoke_test.go). `PLAN.md:1593–1606` and `REVIEW.md:1844` (DUR-032, Round 49) record the two-scheduler deployed Python/Kafka validation. The separately reviewed [DUR-048 pilot](../../m8/dur042-pilot/) covers a pure deployed path on one host (`REVIEW.md:11981`, Round 75). |
-| T2 | Core Engine MVP durable correctness | The [M5 case manifest and checker evidence](../../m5/README.md#L3-L12) cover 48 F01–F11 cases, including retries, checkpoints, fencing, both effect classes and approval boundaries. `REVIEW.md:1880` (Round 50) verified the corrected snapshots at `0002e75`. The [approval and effect integration fixture](../../../internal/incident/production_integration_test.go) is DUR-033A (`REVIEW.md:1718`, Round 45), with a synthetic incident and a sandbox action. |
-| T3 | Portfolio MVP deterministic incident, tool and retrieval paths | `PLAN.md:1244–1259` and [M6's fixture and benchmark scope](../../m6/README.md#L3-L26) record the deterministic workflow, frozen gates and separate retrieval benchmark accepted in Round 26 at `1048ad0`. [DUR-055's PostgreSQL FTS/pgvector and official SDK MCP integration](../../m8/dur055-applied-ai-upgrade/README.md#L122-L131) supplies the real retrieval and tool evidence. `REVIEW.md:23411–23433,23470–23471` records DUR-055 acceptance (Round 132 at `f18b210`). Preserve the distinction between M6's SQLite continuity fixture and the PostgreSQL integration. |
+| T2 | Core Engine MVP durable correctness | The [M5 case manifest and checker evidence](../../m5/README.md?plain=1#L3-L12) cover 48 F01–F11 cases, including retries, checkpoints, fencing, both effect classes and approval boundaries. `REVIEW.md:1880` (Round 50) verified the corrected snapshots at `0002e75`. The [approval and effect integration fixture](../../../internal/incident/production_integration_test.go) is DUR-033A (`REVIEW.md:1718`, Round 45), with a synthetic incident and a sandbox action. |
+| T3 | Portfolio MVP deterministic incident, tool and retrieval paths | `PLAN.md:1244–1259` and [M6's fixture and benchmark scope](../../m6/README.md?plain=1#L3-L26) record the deterministic workflow, frozen gates and separate retrieval benchmark accepted in Round 26 at `1048ad0`. [DUR-055's PostgreSQL FTS/pgvector and official SDK MCP integration](../../m8/dur055-applied-ai-upgrade/README.md?plain=1#L122-L131) supplies the real retrieval and tool evidence. `REVIEW.md:23411–23433,23470–23471` records DUR-055 acceptance (Round 132 at `f18b210`). Preserve the distinction between M6's SQLite continuity fixture and the PostgreSQL integration. |
 | T4 | Portfolio MVP approval walkthrough, F12, adversarial controls and observability | `REVIEW.md:1110` (Round 26) covers [continuity and F12](../../m6/continuity.json), [adversarial/redaction](../../m6/adversarial.json), [citation checks](../../m6/citation-check.json) and the [M6 model-behavior dashboard](../../m6/dashboard.json). Use the deterministic approval walkthrough and the separate DUR-033A integration from T2. |
 | T5 | Full v1 frozen engine studies | `PLAN.md:1350–1435` records the separately reviewed M7 [scheduler throughput](../../m7/dur026/results.json), [safeguard cost](../../m7/dur034/results.json), [dispatch decomposition](../../m7/dur035/results.json), [lease recovery](../../m7/dur027/results.json) and [checkpoint tradeoff](../../m7/dur028/results.json). Preserve the unresolved safeguard effect, unresolved dispatch increment and historical topology limits. |
 | T6 | Full v1 retrieval and bounded live/adversarial studies | `PLAN.md:1444–1465` and `REVIEW.md:1685` (DUR-029, Round 44 at `5b9d65c`) cover [development-frozen held-out retrieval](../../m7/dur029/retrieval-final.json), [live retrieval with the document-dependent subset](../../m7/dur029/live-evaluation.json) and the [defended-versus-plain ablation](../../m7/dur029/live-adversarial.json). Use the recorded model, workload and sample limits on all three arms. |
@@ -49,9 +49,9 @@ including passing restored baselines and named mutation detections, fuzz,
 property and reference-model coverage and the existing vulnerability check.
 Required integration skips and substitutions invalidate admission. Require
 reviewed J12 qualification and J19 evidence, the merged J9a reader, and the
-applicable merge order before accepting the J8 release candidate. At slice 0,
-the J12 implementation and harness have a nonblocking review (Round 681).
-The current checkout lacks the J9a reader and registry row. The existing
+applicable merge order before accepting the J8 release candidate. The J8
+restack includes the J12 implementation and hosted qualification evidence,
+the J19 timeout policy, and the J9a reader and registry row from main. The existing
 `v0.1.0` tag at `7e4137d` is a historical fixture source. This registration
 chooses no tag value and supplies no publication authority.
 
@@ -100,15 +100,16 @@ Kafka using the `postgres` and `kafka` entries in the candidate's
 
 | Release setting | Registered value or inventory |
 | --- | --- |
-| J12 public authentication | `RUNTIME_PUBLIC_API_AUTH=1` on all Go runtimes. Separate public and worker-control listeners in drain mode. Operator and demand roles remain private and receive only their registered credentials when enabled. |
+| J12 public authentication | Select the registered `J12` profile with `RUNTIME_PUBLIC_API_AUTH=1` on all Go runtimes. Separate public and worker-control listeners in drain mode. Operator and demand roles remain private and receive only their registered credentials when enabled. |
 | J19 expiry handling | `RUNTIME_TIMEOUT_RETRY_POLICY=1`, already permitted for `J8`. |
 | J9a relay | `RUNTIME_RELAY_FULL_BATCH_LOOP=1`, after the unique J9a registry entry and production reader are present and permit `J8`. |
 | Other runtime opt-ins | Off, including J4 activity/resilience, J9a stage timings, J7 drill mode, K6 capture and fault hooks. Admission limits are off in the release and quickstart. Two separate contract-only checks explicitly turn them on. |
 | Engine database | Exactly base `migrations/000001` through `000023` up files and `migrations/j12/000026_j12_workflow_requesters.up.sql`, in that order. Expect ledger versions `1..23,26` and the J12 requester table. Run the profile migrator before definition seeding or listener startup. |
 | Separate databases | Quickstart provisions PostgreSQL for the engine only. K6 capture 000024, J4 B2 000025, separate DUR-055/DUR-056 retrieval inventories and sink migrations are outside the J8 profile. |
 
-The implementation slice must register `J8` as inheriting the J12 migration
-profile and permitting J12 auth in the single switch registry. The J12 file
+J8 composes the registered `J12` authentication and migration profile with
+the J19 and J9a switch entries that permit `J8`. The release migrator reads
+the `J12` inventory directly from the shared registry, and the J12 file
 stays outside the base migrator's existing top-level glob. Check the reviewed
 file list and hashes, rendered settings, running process modes, route
 inventory and actual schema ledger. Reject omissions, additions, misleading

@@ -41,13 +41,11 @@ class FixtureDeployment(deployment.Deployment):
         return b'{"items":[]}'
 
     @contextmanager
-    def trace_session(
-        self, server: str, role: str, query: str
-    ) -> Iterator[Callable[[float], bytes]]:
-        with super().trace_session(server, role, query) as read:
+    def trace_session(self, server: str, role: str) -> Iterator[Callable[[float, str], bytes]]:
+        with super().trace_session(server, role) as read:
 
-            def signal_first_sample(timeout: float) -> bytes:
-                data = read(timeout)
+            def signal_first_sample(timeout: float, query: str) -> bytes:
+                data = read(timeout, query)
                 self.first_sample.set()
                 return data
 

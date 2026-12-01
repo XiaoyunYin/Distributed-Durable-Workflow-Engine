@@ -13,10 +13,12 @@ disposition. Add reviewed, digest-bound disposition rows to
 [dispositions.json](dispositions.json) and review the exact candidate again
 after a remediation or dependency change. A scanner failure is invalid.
 
-Before qualification, merge the J12 implementation and J9a reader and
-registry into the candidate. Confirm J19 and the green exact-candidate DUR-046
-CI, accepted J12 hosted qualification, and the private vulnerability reporting
-route. Check the dependency upkeep for pinned image references in
+The release selects the registered J12 authentication and migration profile,
+plus the J19 timeout policy and J9a repaired relay permitted for J8. Before
+qualification, confirm the candidate contains these implementations and that
+the exact-candidate DUR-046 CI, J12 hosted qualification, J19 evidence and the
+private vulnerability reporting route meet the protocol. Check dependency
+upkeep for pinned image references in
 [the tools lock](../k8s/tools.lock.json), Kustomize descriptors and
 [release Compose](compose.yaml) when reviewing Docker updates.
 
@@ -73,7 +75,7 @@ runner results and public readback.
 Download `j8-release-linux-amd64.tar.gz` and `release-evidence.json` from the
 reviewed release. Verify that the archive SHA-256 matches the filename entry
 under `candidate.Files` in the evidence. The archive contains the release
-Compose file, the selected image digests, the J8 migration inventory, and
+Compose file, the selected image digests, the J12 migration inventory, and
 the checked Linux helpers. Prerequisites are Bash, Docker Engine with Compose,
 `sudo`, `jq`, `curl`, OpenSSL and ordinary GNU core utilities. The timing
 harness owns an isolated Docker image store, project and volumes. Use a

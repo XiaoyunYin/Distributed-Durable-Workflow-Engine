@@ -33,7 +33,7 @@ func (c j4ClaimRequest) claim(r *http.Request) (state.ProviderClaim, bool) {
 		Attempt: c.Attempt, ClaimToken: c.Token, BootID: c.BootID}, ok
 }
 
-func (s *Server) registerJ4Routes(mux routeRegistrar) {
+func (s *Server) registerJ4Routes(mux *http.ServeMux) {
 	const base = "POST /v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/provider-attempts/"
 	mux.HandleFunc(base+"reserve", s.reserveJ4Provider)
 	mux.HandleFunc(base+"outcome", s.outcomeJ4Provider)

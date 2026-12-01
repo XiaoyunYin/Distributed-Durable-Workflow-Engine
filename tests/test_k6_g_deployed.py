@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import sys
@@ -28,9 +29,33 @@ from dur053_k6_g_bundle import (  # noqa: E402
     write_fence,
 )
 from dur053_k6_g_registration import AUDIENCE, bind_registration, observe_runtime  # noqa: E402
-from dur053_k6_g_smoke import Episode  # noqa: E402
+from dur053_k6_g_smoke import Episode, PhaseGEvidence  # noqa: E402
 from dur053_k6_g_stale import COMPANION, StaleDriver  # noqa: E402
 from dur053_k6_registry import read_registry  # noqa: E402
+
+
+@pytest.mark.parametrize("contaminated", [False, True])
+def test_broker_diagnostics_scan_decoded_member_bytes(tmp_path: Path, contaminated: bool) -> None:
+    evidence = PhaseGEvidence(tmp_path)
+    secret = "restricted-broker-test-credential"
+    evidence.secret(secret)
+    member = f"x{secret}".encode() if contaminated else b'{"generation":4,"members":{}}\n'
+    capture = {"bytes": base64.b64encode(member).decode(), "sha256": sha(member)}
+    raw = canonical(
+        {
+            "K6_BROKER_DESCRIBE": {"first": [{"member_file_reads": [capture]}], "last": []},
+        }
+    )
+    evidence.check(raw)  # Encoding the whole file can hide a credential substring from this scan.
+    output = tmp_path / "broker-snapshot-diagnostics.json"
+    if contaminated:
+        with pytest.raises(SmokeFailure, match="^CREDENTIAL_SCAN_FAILED$"):
+            evidence.retain_broker_diagnostics(raw)
+        assert not output.exists()
+    else:
+        evidence.retain_broker_diagnostics(raw)
+        evidence.scan()
+        assert output.read_bytes() == raw
 
 
 def test_k6_j4_modes_require_literal_legacy_evidence() -> None:
@@ -54,6 +79,20 @@ def test_k6_j4_modes_require_literal_legacy_evidence() -> None:
             legacy_env({"initContainers": [{"env": [entry]}]})
     with pytest.raises(SmokeFailure, match="K6_LEGACY_OPAQUE_ENV"):
         legacy_env({"containers": [{"envFrom": [{"configMapRef": {"name": "mode"}}]}]})
+
+
+@pytest.mark.parametrize("field", ["containers", "initContainers", "ephemeralContainers"])
+@pytest.mark.parametrize("name", ["RUNTIME_RELAY_FULL_BATCH_LOOP", "RUNTIME_J9A_STAGE_TIMINGS"])
+def test_k6_j9a_mode_requires_literal_legacy_evidence(field: str, name: str) -> None:
+    assert legacy_env({field: [{"env": []}]}) == {}
+    assert legacy_env({field: [{"env": [{"name": name, "value": "0"}]}]}) == {name: "0"}
+    for entry in (
+        {"name": name, "value": "1"},
+        {"name": name, "value": ""},
+        {"name": name, "valueFrom": {"secretKeyRef": {"name": "mode", "key": "mode"}}},
+    ):
+        with pytest.raises(SmokeFailure, match="K6_LEGACY_ENV_VALUE"):
+            legacy_env({field: [{"env": [entry]}]})
 
 
 def test_stale_call_and_continuity_use_predecessor_after_peer_registration(tmp_path: Path) -> None:
@@ -344,6 +383,30 @@ def test_k6_creation_requires_legacy_timeout_retry(
         with pytest.raises(SmokeFailure, match="K6_LEGACY_ENV_VALUE"):
             smoke.create("test", manifest)
         create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"value": "j7-restore"},
+        {"value": ""},
+        {"valueFrom": {"secretKeyRef": {"name": "settings", "key": "generation"}}},
+    ],
+)
+def test_k6_creation_requires_kafka_generation_unset(
+    monkeypatch: pytest.MonkeyPatch, entry: dict
+) -> None:
+    smoke = object.__new__(Smoke)
+    create = Mock()
+    monkeypatch.setattr(smoke, "k", create)
+    env = [{"name": "RUNTIME_KAFKA_GENERATION", **entry}]
+    manifest = {
+        "kind": "Deployment",
+        "spec": {"template": {"spec": {"containers": [{"name": "worker", "env": env}]}}},
+    }
+    with pytest.raises(SmokeFailure, match="K6_KAFKA_GENERATION"):
+        smoke.create("test", manifest)
+    create.assert_not_called()
 
 
 def test_fence_requires_all_admission_stops(tmp_path: Path) -> None:

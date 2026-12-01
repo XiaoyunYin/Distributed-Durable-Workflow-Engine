@@ -7,9 +7,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
+from collections import Counter
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
@@ -35,29 +38,42 @@ from dur053_k6_join import digest, identity, load_records, receipt_bytes, verify
 NETWORK_DENIAL = {"TCP_DIAL_TIMEOUT", "TCP_CONNECTION_REFUSED", "TCP_UNREACHABLE"}
 DENIED = digest(b"K6_AUTH_DENIED\n")
 PARALLEL = 6
+SINK_ROLLOUT = "f-sink-rollout-surge"
+GRANT_READER = ("k6_sink_grant_reader", "dur053-k6-sink-grant-reader")
+SINK_CLIENT = (SINK_ROLE, "dur053-k6-sink")
 ENGINE_CLIENTS = {
     ("durable", "dur053-k6-c-admin"): 5,
     ("durable", "dur053-k6-c-monitor"): 2,
     ("durable", "dur053-k6-c-fixture"): 2,
     ("durable", "dur053-migrate"): 2,
-    ("k6_sink_grant_reader", "dur053-k6-sink-grant-reader"): 4,
+    GRANT_READER: 4,
     ("k6_decision_writer", "dur053-k6-c-decision"): 2,
 }
 SINK_CLIENTS = {
     (SINK_ADMIN, "dur053-k6-c-admin"): 3,
     (SINK_ADMIN, "dur053-k6-c-migrate"): 2,
     (SINK_ADMIN, "dur053-k6-c-checker"): 2,
-    (SINK_ROLE, "dur053-k6-sink"): 8,
+    SINK_CLIENT: 8,
     (EXPORTER, "dur053-k6-sink-exporter"): 1,
 }
 STARTUP_SECONDS = 2
 STARTUP_GAP_US = 200_000
 STARTUP_INTERVAL = 0.1
 STARTUP_VANISH_LIMIT = 2
+DENIAL_PROBES = {
+    "engine": (SINK_ROLE, "dur053-k6-c-sink-writer-on-engine"),
+    "sink": ("durable", "dur053-k6-c-engine-writer-on-sink"),
+}
+DENIAL_PROBE_SECONDS = 3
 AUTHORIZATION = re.compile(
     r"LOG:\s+connection authorized: user=([\w-]+) database=\S+ application_name=([\w.-]+)(?:\s|$)"
 )
-PASSWORD_REJECTION = re.compile(r'FATAL:\s+password authentication failed for user "([\w-]+)"$')
+STARTUP_LOG = re.compile(
+    r"dur053-k6 (?P<session>[0-9a-f]+\.[0-9a-f]+) (?P<peer>\S*) "
+    r"(?P<sqlstate>[0-9A-Z]{5}) (?P<seconds>\d+)\.(?P<millis>\d{3})\|(?P<message>.*)"
+)
+AUTHENTICATION_OR_AUTHORIZATION = re.compile(r"LOG:\s+connection (?:authenticated|authorized):")
+TRACE_LOG_CHECKPOINT = "DO $$ BEGIN RAISE LOG 'dur053-k6 startup trace checkpoint'; END; $$;\n"
 
 # Group counts and backend details from one activity snapshot.
 TRACE = """
@@ -93,7 +109,14 @@ class PhaseCEvidence(Evidence):
         super().__init__(root)
         self.write(
             TRACE_FILE,
-            {"samples": [], "peaks": {"engine": 0, "sink": 0}, "rejections": [], "startups": []},
+            {
+                "samples": [],
+                "peaks": {"engine": 0, "sink": 0},
+                "rejections": [],
+                "startups": [],
+                "denial_probes": [],
+                "sink_rollout_window_us": None,
+            },
         )
 
 
@@ -101,20 +124,32 @@ def is_starting(user: str | None, application: str | None) -> bool:
     return user is None and application == ""
 
 
-def trace_count(server: str, sample: dict[str, Any]) -> int:
+def trace_count(server: str, sample: dict[str, Any], rollout_clients: int = 0) -> int:
     sink = server == "sink"
     limits = SINK_CLIENTS if sink else ENGINE_CLIENTS
+    rollout_pair = SINK_CLIENT if sink else GRANT_READER
     require(
         sample["limit"] == (30 if sink else 100) and sample["reserved"] == 3,
         "DB_CONNECTION_SETTINGS_" + server.upper(),
     )
     application_count = 0
+    rollout_count = rollout_clients
     for user, application, count in sample["clients"]:
         application_count += count
         if is_starting(user, application):
             continue
+        if rollout_clients and (user, application, count) == (
+            None,
+            rollout_pair[1],
+            rollout_clients,
+        ):
+            continue
         require((user, application) in limits, "DB_UNACCOUNTED_CLIENT_" + server.upper())
         require(0 < count <= limits[user, application], "DB_CLIENT_BUDGET_" + server.upper())
+        if (user, application) == rollout_pair:
+            rollout_count += count
+    if rollout_clients:
+        require(rollout_count <= limits[rollout_pair], "DB_CLIENT_BUDGET_" + server.upper())
     require(
         application_count + sample["reserved"] <= (19 if sink else 82),
         "DB_TOTAL_BUDGET_" + server.upper(),
@@ -129,10 +164,72 @@ class Trace:
         self.peaks = {"engine": 0, "sink": 0}
         self.rejections: list[dict[str, Any]] = []
         self.startups: list[dict[str, Any]] = []
+        self.denial_probes: dict[str, tuple[int, Future[dict[str, Any]]]] = {}
+        self.rollout_window: tuple[int, int | None] | None = None
         self.stop = threading.Event()
         self.initial = threading.Event()
         self.failure: str | None = None
         self.thread = threading.Thread(target=self.sample, daemon=True)
+
+    @contextmanager
+    def sink_rollout(self) -> Iterator[None]:
+        started_us = time.time_ns() // 1000
+        self.rollout_window = (started_us, None)
+        try:
+            yield
+        finally:
+            self.rollout_window = (started_us, time.time_ns() // 1000)
+
+    def in_rollout(self, *timestamps: int) -> bool:
+        window = self.rollout_window
+        if window is None:
+            return False
+        started_us, ended_us = window
+        return started_us <= min(timestamps) and (ended_us is None or max(timestamps) <= ended_us)
+
+    def rollout_startup(self, captured_us: int, backend: dict[str, Any]) -> bool:
+        return bool(
+            backend["backend_start"]
+            and backend["client_addr"]
+            and 0 < (backend["client_port"] or 0) <= 65535
+            and self.in_rollout(captured_us, self.timestamp_us(backend["backend_start"]))
+        )
+
+    @staticmethod
+    def timestamp_us(timestamp: str) -> int:
+        return round(datetime.fromisoformat(timestamp).timestamp() * 1_000_000)
+
+    @classmethod
+    def pod_timestamp_bounds(cls, timestamp: str) -> tuple[int, int]:
+        # Kubernetes often publishes second-resolution lifecycle timestamps.
+        fraction = re.search(r"\.(\d+)", timestamp)
+        first = cls.timestamp_us(timestamp)
+        return first, first + 10 ** (6 - min(6, len(fraction[1]) if fraction else 0)) - 1
+
+    def rollout_sink_vanish(self, backend: dict[str, Any], source: dict[str, Any]) -> bool:
+        if (
+            backend["state"] != "starting"
+            or backend["usename"] not in (None, SINK_CLIENT[0])
+            or backend["application_name"] not in ("", SINK_CLIENT[1])
+            or backend["client_addr"] == self.smoke.trace_host
+            or backend["sink_client_upper_bound"] > SINK_CLIENTS[SINK_CLIENT]
+            or not self.rollout_startup(backend["last_seen_at_us"], backend)
+            or not self.in_rollout(backend["vanished_at_us"])
+        ):
+            return False
+        backend_us = self.timestamp_us(backend["backend_start"])
+        pod = source["pod"]
+        if not pod.get("created_at"):
+            return False
+        created, created_latest = self.pod_timestamp_bounds(pod["created_at"])
+        if created_latest > backend_us:
+            return False
+        if self.in_rollout(created, created_latest):
+            return True
+        if not pod.get("terminated_at"):
+            return False
+        terminated, terminated_latest = self.pod_timestamp_bounds(pod["terminated_at"])
+        return backend_us <= terminated and self.in_rollout(terminated, terminated_latest)
 
     def client_pods(self) -> dict[str, dict[str, str]]:
         pods = json.loads(
@@ -140,16 +237,32 @@ class Trace:
                 "DB_TRACE_PODS", "-n", self.smoke.namespace, "get", "pods", "-o", "json", timeout=5
             )
         )
-        return {
-            address["ip"]: {
-                "name": pod["metadata"]["name"],
-                "uid": pod["metadata"]["uid"],
-                "node": pod["spec"]["nodeName"],
-            }
+        uses = Counter(
+            address["ip"] for pod in pods["items"] for address in pod["status"].get("podIPs", [])
+        )
+        sink_pods = [
+            pod
             for pod in pods["items"]
+            if not pod["spec"].get("hostNetwork", False)
             if pod["metadata"].get("labels", {}).get("app") == SINK
-            for address in pod["status"].get("podIPs", [])
-        }
+        ]
+        sources = {}
+        for pod in sink_pods:
+            meta, status = pod["metadata"], pod["status"]
+            if not status.get("podIPs"):
+                continue
+            source = {"name": meta["name"], "uid": meta["uid"], "node": pod["spec"]["nodeName"]}
+            if meta.get("creationTimestamp"):
+                source["created_at"] = meta["creationTimestamp"]
+            for container in status.get("containerStatuses", []):
+                if container["name"] == SINK:
+                    finished = container.get("state", {}).get("terminated", {}).get("finishedAt")
+                    if finished:
+                        source["terminated_at"] = finished
+            for address in status.get("podIPs", []):
+                if uses[address["ip"]] == 1:
+                    sources[address["ip"]] = source
+        return sources
 
     def translated_clients(self, server: str, nodes: set[str]) -> dict[tuple[str, int], str]:
         destination = self.smoke.endpoint_addresses[server + "_db"]
@@ -211,56 +324,143 @@ class Trace:
         pods: Future[dict[str, dict[str, str]]],
         attributed: list[dict[str, Any]],
         terminal: list[dict[str, Any]],
+        rollout_sources: dict[tuple[int, str], dict[str, Any]],
+        query: Callable[[float, str], bytes],
     ) -> None:
-        logs = ""
-        with suppress(SmokeFailure, TimeoutError):
-            logs = self.smoke.startup_logs(server, min(b["backend_start"] for b in vanished))
+        outcomes = [self.denial_startup(server, backend) for backend in vanished]
+        logs_by_session = (
+            self.capture_startup_logs(server, vanished, query)
+            if any(outcome is None for outcome in outcomes)
+            else {}
+        )
         unresolved = []
-        for backend in vanished:
-            outcome = self.logged_startup(server, backend, logs)
+        rollout_pair = SINK_CLIENT if server == "sink" else GRANT_READER
+        for backend, outcome in zip(vanished, outcomes, strict=True):
+            if outcome is None:
+                outcome = self.logged_startup(
+                    server, backend, logs_by_session.get(backend["startup_log"]["session"], [])
+                )
             if outcome is None:
                 unresolved.append(backend)
             else:
+                if (backend["pid"], backend["backend_start"]) in rollout_sources:
+                    require(
+                        (outcome["role"], outcome["application"]) == rollout_pair,
+                        "DB_UNACCOUNTED_CLIENT_" + server.upper(),
+                    )
                 terminal.append({**backend, **outcome})
         if not unresolved:
             return
         require(
             len(unresolved) <= STARTUP_VANISH_LIMIT, "DB_STARTUP_VANISH_BUDGET_" + server.upper()
         )
+        other_backends = [
+            b for b in unresolved if (b["pid"], b["backend_start"]) not in rollout_sources
+        ]
+        sources = {**rollout_sources, **self.sink_sources(server, other_backends, pods)}
+        for backend in unresolved:
+            source = sources.get((backend["pid"], backend["backend_start"]))
+            if source is not None and (
+                server == "engine" or self.rollout_sink_vanish(backend, source)
+            ):
+                attributed.append({**backend, **source})
+            elif source is None and self.pre_auth_exit(
+                backend, logs_by_session.get(backend["startup_log"]["session"], [])
+            ):
+                terminal.append({**backend, "resolution": "pre_auth_exit"})
+            else:
+                require(False, "DB_STARTUP_VANISHED_" + server.upper())
+
+    def sink_sources(
+        self,
+        server: str,
+        backends: list[dict[str, Any]],
+        pods: Future[dict[str, dict[str, str]]],
+    ) -> dict[tuple[int, str], dict[str, Any]]:
+        if not backends:
+            return {}
         clients = {}
         with suppress(Exception):
             clients = pods.result()
         translated = {}
         if clients and any(
-            b["client_addr"] not in clients and (b["client_port"] or 0) > 0 for b in unresolved
+            b["client_addr"] not in clients and (b["client_port"] or 0) > 0 for b in backends
         ):
             with suppress(SmokeFailure):
                 translated = self.translated_clients(server, {p["node"] for p in clients.values()})
-        for backend in unresolved:
+        sources = {}
+        for backend in backends:
             addr, port = backend["client_addr"], backend["client_port"]
             ip = translated.get((addr, port), addr)
-            if ip not in clients or not (0 < (port or 0) <= 65535):
-                require(False, "DB_STARTUP_VANISHED_" + server.upper())
-            else:
-                attributed.append({**backend, "pod_ip": ip, "pod": clients[ip]})
+            if ip in clients and 0 < (port or 0) <= 65535:
+                sources[(backend["pid"], backend["backend_start"])] = {
+                    "pod_ip": ip,
+                    "pod": clients[ip],
+                }
+        return sources
+
+    @staticmethod
+    def log_session(backend: dict[str, Any]) -> str:
+        start = int(datetime.fromisoformat(backend["backend_start"]).timestamp())
+        return f"{start:x}.{backend['pid']:x}"
+
+    @staticmethod
+    def log_peer(backend: dict[str, Any]) -> str:
+        addr, port = backend["client_addr"], backend["client_port"]
+        return "[local]" if addr is None and port == -1 else f"{addr}({port})"
+
+    @staticmethod
+    def log_timestamp_us(line: re.Match[str]) -> int:
+        return int(line["seconds"]) * 1_000_000 + int(line["millis"]) * 1_000
+
+    def safe_log_line(self, line: str) -> str:
+        try:
+            self.smoke.evidence.check(line.encode())
+        except SmokeFailure:
+            return "[REDACTED]"
+        return line
+
+    def capture_startup_logs(
+        self, server: str, vanished: list[dict[str, Any]], query: Callable[[float, str], bytes]
+    ) -> dict[str, list[re.Match[str]]]:
+        if self.smoke.trace_host:
+            # Use the existing sampler connection to prompt a post-vanish log entry.
+            with suppress(SmokeFailure):
+                query(0.5, TRACE_LOG_CHECKPOINT)
+        logs = ""
+        with suppress(SmokeFailure, OSError, subprocess.TimeoutExpired):
+            logs = self.smoke.startup_logs(server, min(b["backend_start"] for b in vanished))
+        high_water_us = None
+        logs_by_session: dict[str, list[re.Match[str]]] = {}
+        for line in logs.split("\n"):
+            if match := STARTUP_LOG.fullmatch(line):
+                log_us = self.log_timestamp_us(match)
+                high_water_us = log_us if high_water_us is None else max(high_water_us, log_us)
+                logs_by_session.setdefault(match["session"], []).append(match)
+        for backend in vanished:
+            session = self.log_session(backend)
+            peer = self.log_peer(backend)
+            backend["startup_log"] = {
+                "session": session,
+                "peer": peer,
+                "high_water_us": high_water_us,
+                "lines": [
+                    self.safe_log_line(line.string)
+                    for line in logs_by_session.get(session, [])
+                    if line["peer"] == peer
+                ],
+            }
+        return logs_by_session
 
     def logged_startup(
-        self, server: str, backend: dict[str, Any], logs: str
+        self, server: str, backend: dict[str, Any], logs: list[re.Match[str]]
     ) -> dict[str, str] | None:
-        start = int(datetime.fromisoformat(backend["backend_start"]).timestamp())
-        addr, port = backend["client_addr"], backend["client_port"]
-        peer = "[local]" if addr is None and port == -1 else f"{addr}({port})"
-        session = f"{start:x}.{backend['pid']:x}"
+        peer = backend["startup_log"]["peer"]
         limits = SINK_CLIENTS if server == "sink" else ENGINE_CLIENTS
-        for line in logs.splitlines():
-            header, separator, message = line.partition("|")
-            parts = header.split()
-            if not separator or len(parts) != 5 or parts[0] != "dur053-k6":
+        for line in logs:
+            if line["peer"] != peer:
                 continue
-            _, log_session, log_peer, code, timestamp = parts
-            if log_session != session or log_peer != peer:
-                continue
-            authorization = AUTHORIZATION.match(message)
+            authorization = AUTHORIZATION.match(line["message"])
             if authorization:
                 user, app = authorization.groups()
                 require((user, app) in limits, "DB_UNACCOUNTED_CLIENT_" + server.upper())
@@ -268,28 +468,105 @@ class Trace:
                     "resolution": "authorized",
                     "role": user,
                     "application": app,
-                    "log_session": session,
-                    "log_time": timestamp,
+                    "log_session": line["session"],
+                    "log_time": f"{line['seconds']}.{line['millis']}",
                 }
-            rejection = PASSWORD_REJECTION.fullmatch(message)
-            if (
-                code == "28P01"
-                and rejection
-                and addr == self.smoke.trace_host
-                and re.fullmatch(r"\d+\.\d+", timestamp)
-            ):
-                role = rejection[1]
-                if any(
-                    s == server and r == role and first <= float(timestamp) <= last
-                    for s, r, first, last in self.smoke.trace_denials
-                ):
-                    return {
-                        "resolution": "probe_rejected",
-                        "role": role,
-                        "sqlstate": code,
-                        "log_session": session,
-                        "log_time": timestamp,
-                    }
+        return None
+
+    def pre_auth_exit(self, backend: dict[str, Any], logs: list[re.Match[str]]) -> bool:
+        addr, port = backend["client_addr"], backend["client_port"]
+        witness = backend["startup_log"]
+        vanished_at = backend["vanished_at_us"]
+        if (
+            not addr
+            or addr != self.smoke.trace_host
+            or not 0 < (port or 0) <= 65535
+            or backend["state"] != "starting"
+            or not is_starting(backend["usename"], backend["application_name"])
+            or witness["high_water_us"] is None
+            or witness["high_water_us"] <= vanished_at
+        ):
+            return False
+        receipt = re.compile(rf"LOG:\s+connection received: host={re.escape(addr)} port={port}")
+        return any(
+            line["peer"] == witness["peer"]
+            and line["sqlstate"] == "00000"
+            and self.log_timestamp_us(line) <= vanished_at
+            and receipt.fullmatch(line["message"])
+            for line in logs
+        ) and not any(
+            line["sqlstate"].startswith("28")
+            or AUTHENTICATION_OR_AUTHORIZATION.match(line["message"])
+            for line in logs
+        )
+
+    def denial_probe(self, server: str, dsn: str, grant: dict) -> str:
+        role, application = DENIAL_PROBES[server]
+        completed: Future[dict[str, Any]] = Future()
+        start_us = time.time_ns() // 1000
+        self.denial_probes[server] = (start_us, completed)
+        result: dict = {}
+        try:
+            result = self.smoke.go(
+                "probe",
+                DSN=f"{dsn}&application_name={application}",
+                Probe="update",
+                Grant=grant,
+                TraceSocket=True,
+            )
+            return str(result["code"])
+        finally:
+            completed.set_result(
+                {
+                    "server": server,
+                    "role": role,
+                    "application": application,
+                    "started_us": start_us,
+                    "ended_us": time.time_ns() // 1000,
+                    "sqlstate": result.get("code"),
+                    "rejected_connection": result.get("rejected_connection"),
+                }
+            )
+
+    def denial_startup(self, server: str, backend: dict[str, Any]) -> dict[str, Any] | None:
+        probe = self.denial_probes.get(server)
+        addr, port = backend["client_addr"], backend["client_port"]
+        if (
+            probe is None
+            or not addr
+            or addr != self.smoke.trace_host
+            or not 0 < (port or 0) <= 65535
+        ):
+            return None
+        start_us, completed = probe
+        backend_us = round(datetime.fromisoformat(backend["backend_start"]).timestamp() * 1_000_000)
+        if not start_us <= backend_us <= start_us + DENIAL_PROBE_SECONDS * 1_000_000:
+            return None
+        try:
+            # The backend can disappear before the client process reports its SQLSTATE.
+            witness = completed.result(timeout=0.2)
+        except TimeoutError:
+            return None
+        role, application = witness["role"], witness["application"]
+        connection = witness["rejected_connection"]
+        if (
+            backend_us <= witness["ended_us"] <= start_us + DENIAL_PROBE_SECONDS * 1_000_000
+            and witness["sqlstate"] == "28P01"
+            and backend["usename"] in (None, role)
+            and backend["application_name"] in ("", application)
+            and connection is not None
+            and (connection["client_addr"], connection["client_port"]) == (addr, port)
+            and connection["role"] == role
+            and connection["application"] == application
+        ):
+            return {
+                "resolution": "probe_rejected",
+                "role": role,
+                "application": application,
+                "sqlstate": "28P01",
+                "probe_started_us": start_us,
+                "probe_ended_us": witness["ended_us"],
+            }
         return None
 
     def sample_server(
@@ -297,11 +574,16 @@ class Trace:
     ) -> None:
         row = self.rows[index]
         suffix = "_" + server.upper()
+        rollout_pair = SINK_CLIENT if server == "sink" else GRANT_READER
         unresolved = "DB_STARTUP_UNRESOLVED" + suffix
+        unaccounted = "DB_UNACCOUNTED_CLIENT_" + server.upper()
         pending: dict[tuple[int, str], tuple[int, float, dict[str, Any]]] = {}
         vanished: list[dict[str, Any]] = []
         attributed: list[dict[str, Any]] = []
         terminal: list[dict[str, Any]] = []
+        rollout_clients: dict[tuple[int, str], dict[str, Any]] = {}
+        rollout_sources: dict[tuple[int, str], dict[str, Any]] = {}
+        source_checks: list[Future[dict[tuple[int, str], dict[str, Any]]]] = []
         observations = []
         pods = None
         followups: list[dict[str, Any]] = []
@@ -309,7 +591,7 @@ class Trace:
         previous_us = None
         outcome = "resolved"
         try:
-            with self.smoke.trace_session(server, role, TRACE) as query:
+            with self.smoke.trace_session(server, role) as query:
                 while True:
                     started = time.monotonic()
                     # The host deadline bounds transport waits. PostgreSQL timestamps
@@ -319,7 +601,7 @@ class Trace:
                     )
                     require(remaining > 0, unresolved)
                     try:
-                        sample = json.loads(query(remaining))
+                        sample = json.loads(query(remaining, TRACE))
                     except SmokeFailure as error:
                         if pending and str(error) == "PSQL" + suffix + "_TIMEOUT":
                             raise SmokeFailure(unresolved) from None
@@ -339,6 +621,14 @@ class Trace:
                         for key, b in current.items()
                         if is_starting(b["usename"], b["application_name"])
                     }
+                    named = {
+                        key: b
+                        for key, b in current.items()
+                        if (b["state"], b["usename"], b["application_name"])
+                        == ("starting", None, rollout_pair[1])
+                        and (key in rollout_clients or self.rollout_startup(captured_us, b))
+                    }
+                    starting.update(named)
                     if pending or starting:
                         if pods is None:
                             pods = executor.submit(self.client_pods)
@@ -352,8 +642,7 @@ class Trace:
                                 ],
                             }
                         )
-
-                    total = trace_count(server, sample)
+                    total = trace_count(server, sample, len(named))
                     sample["total"] = total
                     self.peaks[server] = max(total, self.peaks[server])
                     if previous_us is not None:
@@ -361,22 +650,86 @@ class Trace:
                             0 < captured_us - previous_us <= STARTUP_GAP_US,
                             "DB_STARTUP_SAMPLE_GAP" + suffix,
                         )
-                    for key, (first_us, _, backend) in tuple(pending.items()):
+                    new_clients = {key: b for key, b in named.items() if key not in rollout_clients}
+                    if new_clients:
+                        assert pods is not None
+                        # Take the socket witness concurrently with the bounded SQL follow-ups.
+                        source_checks.append(
+                            executor.submit(
+                                self.sink_sources,
+                                server,
+                                list(new_clients.values()),
+                                pods,
+                            )
+                        )
+                        rollout_clients.update(new_clients)
+
+                    sink_upper_bound = 0
+                    if server == "sink" and starting:
+                        # Charge anonymous startups to the pool until their identity is known.
+                        sink_upper_bound = sum(
+                            count
+                            for user, app, count in sample["clients"]
+                            if (user, app) in (SINK_CLIENT, (None, ""), (None, SINK_CLIENT[1]))
+                        )
+
+                    for key, (first_us, deadline, backend) in tuple(pending.items()):
                         elapsed_us = captured_us - first_us
                         require(elapsed_us <= STARTUP_SECONDS * 1_000_000, unresolved)
                         if key not in current:
+                            backend = {**backend, "vanished_at_us": captured_us}
                             vanished.append(backend)
+                        elif key in rollout_clients:
+                            observed = current[key]
+                            original = rollout_clients[key]
+                            require(
+                                (observed["client_addr"], observed["client_port"])
+                                == (original["client_addr"], original["client_port"])
+                                and (
+                                    key in named
+                                    or (
+                                        observed["state"] != "starting"
+                                        and (observed["usename"], observed["application_name"])
+                                        == rollout_pair
+                                    )
+                                ),
+                                unaccounted,
+                            )
                         if key not in starting:
                             del pending[key]
                         else:
                             require(elapsed_us < STARTUP_SECONDS * 1_000_000, unresolved)
+                            pending[key] = (
+                                first_us,
+                                deadline,
+                                {
+                                    **current[key],
+                                    "last_seen_at_us": captured_us,
+                                    "sink_client_upper_bound": max(
+                                        backend["sink_client_upper_bound"], sink_upper_bound
+                                    ),
+                                },
+                            )
                     for key in starting - pending.keys():
                         require(key[1] is not None, "DB_STARTUP_IDENTITY" + suffix)
-                        pending[key] = (captured_us, received + STARTUP_SECONDS, current[key])
+                        pending[key] = (
+                            captured_us,
+                            received + STARTUP_SECONDS,
+                            {
+                                **current[key],
+                                "last_seen_at_us": captured_us,
+                                "sink_client_upper_bound": sink_upper_bound,
+                            },
+                        )
                     if not pending:
+                        for check in source_checks:
+                            rollout_sources.update(check.result())
+                        require(rollout_sources.keys() == rollout_clients.keys(), unaccounted)
                         if vanished:
                             assert pods is not None
-                            self.attribute_vanishes(server, vanished, pods, attributed, terminal)
+                            self.attribute_vanishes(
+                                server, vanished, pods, attributed, terminal, rollout_sources, query
+                            )
                         return
                     previous_us = captured_us
                     next_poll = min(
@@ -385,11 +738,15 @@ class Trace:
                     time.sleep(max(0, next_poll - time.monotonic()))
         except Exception as error:
             outcome = self.smoke.evidence.safe_reason(error)
+            vanished_rows = (
+                {"vanished_backends": vanished} if vanished and "startup_log" in vanished[0] else {}
+            )
             self.rejections.append(
                 {
                     "sample": index,
                     "server": server,
                     "reason": outcome,
+                    **vanished_rows,
                     **self.record_backends(latest, executor.submit(self.client_pods)),
                 }
             )
@@ -403,6 +760,10 @@ class Trace:
                         "outcome": outcome,
                         "attributed_vanishes": attributed,
                         "terminal_startups": terminal,
+                        ("rollout_readers" if server == "engine" else "rollout_sink_clients"): [
+                            {**rollout_clients[key], **source}
+                            for key, source in rollout_sources.items()
+                        ],
                         "observations": [self.record_backends(item, pods) for item in observations],
                     }
                 )
@@ -449,6 +810,12 @@ class Trace:
                 "peaks": self.peaks,
                 "rejections": self.rejections,
                 "startups": self.startups,
+                "sink_rollout_window_us": self.rollout_window,
+                "denial_probes": [
+                    completed.result()
+                    for _, completed in self.denial_probes.values()
+                    if completed.done()
+                ],
             },
         )
         require(not self.thread.is_alive(), "DB_TRACE_STOP_TIMEOUT")
@@ -573,7 +940,7 @@ class Matrix(Deployment):
         require(worker in NETWORK_DENIAL and relay in NETWORK_DENIAL, "K6_C_NETWORK_DENIAL")
         return {"worker_direct_apply": worker, "relay_to_engine_db": relay}
 
-    def database_denials(self, reader_password: str, grant: dict) -> dict:
+    def database_denials(self, reader_password: str, grant: dict, trace: Trace) -> dict:
         same_engine_user = self.sink_dsn("durable", self.harness.password, self.effect_ca)
         sink_on_engine = self.dsn(SINK_ROLE, self.sink_password, "verify-full", str(self.ca))
         reader = (
@@ -583,18 +950,9 @@ class Matrix(Deployment):
         before = self.snapshot(self.admin_dsn)
         sink_before = self.export_sink()["relations"]
 
-        def rejected(server: str, role: str, dsn: str) -> str:
-            index = len(self.trace_denials)
-            start = time.time()
-            self.trace_denials.append((server, role, start, start + 3))
-            try:
-                return str(self.go("probe", DSN=dsn, Probe="update", Grant=grant)["code"])
-            finally:
-                self.trace_denials[index] = (server, role, start, min(time.time(), start + 3))
-
         roles = {
-            "engine_writer_on_sink": rejected("sink", "durable", same_engine_user),
-            "sink_writer_on_engine": rejected("engine", SINK_ROLE, sink_on_engine),
+            "engine_writer_on_sink": trace.denial_probe("sink", same_engine_user, grant),
+            "sink_writer_on_engine": trace.denial_probe("engine", sink_on_engine, grant),
             "sink_grant_reader_engine_update": self.go(
                 "probe", DSN=reader, Probe="update", Grant=grant
             )["code"],
@@ -777,7 +1135,7 @@ class Matrix(Deployment):
             with evidence.step("a-network-denials") as row:
                 row.update(self.topology_denials())
             with evidence.step("a-database-write-denials") as row:
-                row.update(self.database_denials(reader_password, grants[0]))
+                row.update(self.database_denials(reader_password, grants[0], trace))
             trace.check()
 
             with evidence.step("b-engine-peer-allocate") as row:
@@ -837,7 +1195,7 @@ class Matrix(Deployment):
                     "LOOKUP_COMMITTED_RECEIPT_MISMATCH",
                 )
                 row.update(result)
-            with evidence.step("f-sink-rollout-surge"):
+            with evidence.step(SINK_ROLLOUT), trace.sink_rollout():
                 before = self.export_sink()["relations"]
                 self.k("SINK_RESTART", "-n", NS, "rollout", "restart", f"deployment/{SINK}")
                 self.ready(SINK)

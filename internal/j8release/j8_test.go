@@ -19,7 +19,7 @@ import (
 
 func TestJ8ProfileAdmission(t *testing.T) {
 	root := filepath.Join("..", "..")
-	files, err := Profile(root, false)
+	files, err := Profile(root, true)
 	if err != nil || len(files) != 24 {
 		t.Fatalf("migration inventory: %v %v", files, err)
 	}

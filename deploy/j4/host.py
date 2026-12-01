@@ -3,16 +3,39 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import http.client
 import json
 import os
 import re
 import subprocess
+import tarfile
 import time
-from contextlib import ExitStack
+from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
+from functools import partial
 from pathlib import Path
+from tempfile import TemporaryFile
 
+from deploy.j4.capacity import require_cell_cpu
+from deploy.j4.diagnostics import (
+    HEALTH_ROLES,
+    MAX_FORWARD_RESTARTS,
+    MAX_STARTUP_ATTEMPTS,
+    CommandFailure,
+    HealthProbe,
+    HealthWaitTimeout,
+    Scan,
+    ServiceStartupTimeout,
+    StartupAttempt,
+    StartupContainerExited,
+    StartupService,
+    capture_state,
+    environment_values,
+    write_failure,
+)
 from deploy.j4.evidence import digest, read_jsonl, write_json
+from deploy.j4.kafka_admin import KAFKA_ADMIN
 from deploy.j4.overlay import ROOT, Overlay, kind_config
 from deploy.j4.qualification import (
     require_calico_policies,
@@ -32,7 +55,10 @@ GRAPH = {
         {"id": "pure.echo", "kind": "activity"},
     ],
 }
-MODES = {"runtime": 8080, "worker": 8081, "stub": 8082, "private": 8083, "postgres": 5432}
+MODES = {role: port for role, (port, _) in HEALTH_ROLES.items()} | {
+    "private": 8083,
+    "postgres": 5432,
+}
 ROLES = ("runtime", "worker", "stub", "wrong-pod", "outside", "dns-decoy")
 MIGRATIONS = sorted((ROOT / "migrations").glob("*.up.sql"))
 B2_MIGRATION = ROOT / "migrations/j4_b2/000025_j4_provider_resilience.up.sql"
@@ -82,7 +108,14 @@ def wait_for(probe, until_ns: int, label: str, interval: float = 0.025):
     raise TimeoutError(label)
 
 
-def request(port: int, path: str, body: dict | None = None, timeout: float = 1) -> tuple[int, dict]:
+def request(
+    port: int,
+    path: str,
+    body: dict | None = None,
+    timeout: float = 1,
+    *,
+    on_status: Callable[[int], None] | None = None,
+) -> tuple[int, dict]:
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         connection.request(
@@ -92,6 +125,8 @@ def request(port: int, path: str, body: dict | None = None, timeout: float = 1) 
             headers={"Content-Type": "application/json", "Connection": "close"},
         )
         response = connection.getresponse()
+        if on_status is not None:
+            on_status(response.status)
         raw = response.read(65537)
         if len(raw) > 65536:
             raise ValueError("unexpected J4 HTTP response length")
@@ -113,6 +148,50 @@ class Host:
         }
         self.started = False
         self.loaded = set()
+        self.namespace: str | None = None
+        self.mark("bootstrap.images")
+
+    def mark(self, stage: str, namespace: str | None = None) -> None:
+        self.stage = stage
+        if namespace is not None:
+            self.namespace = namespace
+
+    def retain_failure(self, output: Path, error: Exception) -> None:
+        def diagnostic(args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                args,
+                cwd=ROOT,
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+
+        scan = write_failure(output, self.stage, error, run=diagnostic)
+        if scan is None or not self.started:
+            return
+        try:
+            capture_state(
+                output,
+                self.name,
+                self.namespace,
+                diagnostic,
+                scan,
+                failed_pod=error.pod if isinstance(error, StartupContainerExited) else None,
+            )
+        except Exception as exc:
+            write_json(output / "cluster-state.json", {"error_type": type(exc).__name__})
+
+    @contextmanager
+    def failure_guard(self, output: Path):
+        try:
+            yield
+        except Exception as error:
+            self.retain_failure(output, error)
+            raise
 
     def seconds(self, ceiling: float) -> float:
         budget = min(ceiling, (self.deadline_ns - time.monotonic_ns()) / 1e9)
@@ -121,19 +200,25 @@ class Host:
         return budget
 
     def cmd(self, args, *, data=None, timeout=30, check=True, env=None):
-        result = subprocess.run(
-            args,
-            cwd=ROOT,
-            env=self.env if env is None else env,
-            input=data,
-            text=True,
-            capture_output=True,
-            timeout=self.seconds(timeout),
-            check=False,
-        )
-        if check and result.returncode:
-            # Avoid including request content or a command environment in retained errors.
-            raise RuntimeError(f"J4 command failed {args[0]} {args[1]} ({result.returncode})")
+        environment = self.env if env is None else env
+        try:
+            result = subprocess.run(
+                args,
+                cwd=ROOT,
+                env=environment,
+                input=data,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                timeout=self.seconds(timeout),
+                check=False,
+            )
+            if check:
+                result.check_returncode()
+        except TimeoutError:
+            raise CommandFailure(args, subprocess.TimeoutExpired(args, 0)) from None
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            raise CommandFailure(args, error, data=data, env=environment) from None
         return result.stdout if check else result
 
     def kube(self, *args, ns=None, **options):
@@ -150,6 +235,7 @@ class Host:
         )
 
     def bootstrap(self, output: Path) -> None:
+        self.mark("bootstrap.tools", "kube-system")
         import yaml
         from dur053_k3 import configure_calico, download, lock_addon_images
 
@@ -160,6 +246,7 @@ class Host:
             path = tools / name
             path.write_bytes(download(pin["url"], pin["sha256"]))
             path.chmod(0o755)
+        self.mark("bootstrap.calico-config")
         cfg = kind_config(self.raw)
         config = self.scratch / "kind.json"
         write_json(config, cfg)
@@ -167,12 +254,14 @@ class Host:
         manifests = list(filter(None, yaml.safe_load_all(download(addon["url"], addon["sha256"]))))
         configure_calico(manifests, cfg)
         pinned = lock_addon_images(manifests, addon["images"])
+        self.mark("bootstrap.kind-create")
         self.started = True
         self.cmd(
             [
                 "kind",
                 "create",
                 "cluster",
+                "--retain",
                 "--name",
                 self.name,
                 "--image",
@@ -184,12 +273,11 @@ class Host:
             ],
             timeout=420,
         )
-        all_images = sorted(pinned | {LOCK["postgres"], LOCK["kafka"]})
-        for image in all_images:
-            self.cmd(["docker", "pull", image], timeout=240)
-        all_images.extend(spec["tag"] for spec in self.images.values())
-        self.cmd(["kind", "load", "docker-image", "--name", self.name, *all_images], timeout=420)
+        self.mark("bootstrap.node-images")
+        self.load_node_images(pinned | {LOCK["postgres"], LOCK["kafka"]})
+        self.mark("bootstrap.calico-apply")
         self.apply(manifests)
+        self.mark("bootstrap.calico-rollout")
         self.kube(
             "-n",
             "kube-system",
@@ -199,24 +287,99 @@ class Host:
             "--timeout=240s",
             timeout=245,
         )
+        self.mark("bootstrap.node-ready")
         self.kube("wait", "--for=condition=Ready", "node", "--all", "--timeout=120s", timeout=125)
+        self.mark("bootstrap.calico-attestation")
         require_calico_ready(
             json.loads(self.kube("-n", "kube-system", "get", "ds/calico-node", "-o", "json")),
             LOCK["images"],
         )
-        nodes = json.loads(self.kube("get", "nodes", "-o", "json"))["items"]
-        if len(nodes) != 1:
-            raise ValueError("J4 requires exactly one live kind node")
+        node = self.single_node()
+        allocatable = node["status"]["allocatable"]
+        scan = Scan(environment_values(self.env))
         write_json(
             output / "infrastructure.json",
             {
                 "node": LOCK["node"],
-                "node_versions": nodes[0]["status"]["nodeInfo"],
+                "node_versions": node["status"]["nodeInfo"],
+                "node_allocatable": {
+                    resource: scan.text(value)
+                    for resource in ("cpu", "memory", "ephemeral-storage", "pods")
+                    if isinstance(value := allocatable.get(resource), str) and len(value) <= 64
+                },
                 "calico": manifests,
                 "images": sorted(pinned),
                 "lock_sha256": digest(ROOT / "deploy/k8s/tools.lock.json"),
             },
         )
+
+    def single_node(self) -> dict:
+        nodes = json.loads(self.kube("get", "nodes", "-o", "json", timeout=10))["items"]
+        if len(nodes) != 1:
+            raise ValueError("J4 requires exactly one live kind node")
+        return nodes[0]
+
+    def require_cell_cpu(self) -> dict[str, int]:
+        allocatable = self.single_node()["status"]["allocatable"]["cpu"]
+        pods = json.loads(self.kube("get", "pods", "-A", "-o", "json", timeout=10))["items"]
+        return require_cell_cpu(allocatable, pods)
+
+    def load_node_images(self, digests: set[str]) -> None:
+        nodes = self.cmd(["kind", "get", "nodes", "--name", self.name]).splitlines()
+        if len(nodes) != 1:
+            raise ValueError("J4 requires exactly one kind node for image loading")
+        cri = ["docker", "exec", nodes[0], "crictl"]
+        # A Docker archive import does not guarantee the registry digest is
+        # resolvable in CRI. Calico's Never policy needs that exact reference.
+        for image in sorted(digests):
+            self.cmd([*cri, "pull", image], timeout=240)
+            status = json.loads(self.cmd([*cri, "inspecti", image]))["status"]
+            name, digest_value = image.rsplit("@", 1)
+            repository = name.rsplit(":", 1)[0]
+            if "/" not in repository:
+                repository = f"docker.io/library/{repository}"
+            elif "." not in repository.split("/", 1)[0]:
+                repository = f"docker.io/{repository}"
+            if f"{repository}@{digest_value}" not in status.get("repoDigests", []):
+                raise ValueError(f"J4 node image digest differs from pin for {repository}")
+        tags = [spec["tag"] for spec in self.images.values()]
+        self.cmd(["kind", "load", "docker-image", "--name", self.name, *tags], timeout=420)
+        for spec in self.images.values():
+            args = [*cri, "inspecti", spec["tag"]]
+            # kind imports via ctr. Give the CRI store time to see the import.
+            status = json.loads(
+                self.wait_command(
+                    partial(self.cmd, args, timeout=5),
+                    30,
+                    "J4 candidate registration in CRI",
+                )
+            )["status"]
+            if status["id"] != spec["id"]:
+                raise ValueError(f"J4 node image config differs from seal for {spec['tag']}")
+
+    def wait_command(self, command: Callable[[], str], timeout: float, label: str) -> str:
+        last_error = None
+
+        def ready():
+            nonlocal last_error
+            try:
+                return (command(),)
+            except CommandFailure as error:
+                last_error = error
+                return None
+
+        try:
+            return wait_for(
+                ready,
+                min(self.deadline_ns, time.monotonic_ns() + int(timeout * 1e9)),
+                label,
+                0.1,
+            )[0]
+        except TimeoutError:
+            if last_error is not None:
+                last_error.details["timeout"] = True
+                raise last_error from None
+            raise
 
     def remove_namespace(self, namespace: str) -> None:
         self.kube(
@@ -239,14 +402,55 @@ class Host:
             )
             if nodes.strip() or self.name in self.cmd(["kind", "get", "clusters"]).splitlines():
                 raise ValueError("J4 job-owned kind resources survived teardown")
+            self.started = False
 
-    def start(self, args, output: Path, stack: ExitStack, stdin=None):
+    def start(
+        self,
+        args,
+        output: Path,
+        stack: ExitStack,
+        ready,
+        timeout,
+        stdin=None,
+        *,
+        stderr_path: Path | None = None,
+        deadline_ns: int | None = None,
+    ):
         stream = stack.enter_context(output.open("wb"))
-        proc = subprocess.Popen(
-            args, cwd=ROOT, env=self.env, stdin=stdin, stdout=stream, stderr=subprocess.DEVNULL
-        )
-        stack.callback(stop_process, proc)
-        return proc
+        with stderr_path.open("w+b") if stderr_path else TemporaryFile(dir=self.scratch) as stderr:
+            try:
+                proc = subprocess.Popen(
+                    args,
+                    cwd=ROOT,
+                    env=self.env,
+                    stdin=stdin,
+                    stdout=stream,
+                    stderr=stderr,
+                )
+                stack.callback(stop_process, proc)
+
+                def check_ready():
+                    if (exit_code := proc.poll()) is not None:
+                        raise subprocess.CalledProcessError(exit_code, args)
+                    return ready()
+
+                result = wait_for(
+                    check_ready,
+                    min(
+                        self.deadline_ns,
+                        self.deadline_ns if deadline_ns is None else deadline_ns,
+                        time.monotonic_ns() + int(timeout * 1e9),
+                    ),
+                    "J4 subprocess readiness",
+                )
+            except (OSError, subprocess.CalledProcessError) as error:
+                if isinstance(error, TimeoutError):
+                    error = subprocess.TimeoutExpired(args, timeout)
+                if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+                    stderr.seek(0)
+                    error.stderr, error.output = stderr.read(), output.read_bytes()
+                raise CommandFailure(args, error, env=self.env) from None
+        return proc, result
 
 
 def stop_process(proc) -> None:
@@ -261,15 +465,41 @@ def stop_process(proc) -> None:
             proc.wait(2)
 
 
+def archive_config_id(archive: Path, tag: str) -> str:
+    # The host engine's ImageInspect.Id can be an OCI manifest or index digest.
+    # Hash the saved configuration so the seal uses the same identity as CRI.
+    with tarfile.open(archive) as image:
+        manifest_file = image.extractfile("manifest.json")
+        if manifest_file is None:
+            raise ValueError("J4 candidate archive has no Docker manifest")
+        with manifest_file:
+            config_paths = [
+                entry["Config"]
+                for entry in json.load(manifest_file)
+                if tag in (entry.get("RepoTags") or [])
+            ]
+        if len(config_paths) != 1:
+            raise ValueError("J4 candidate archive requires one config for its sealed tag")
+        config_file = image.extractfile(config_paths[0])
+        if config_file is None:
+            raise ValueError("J4 candidate archive has no image config")
+        with config_file:
+            return "sha256:" + hashlib.file_digest(config_file, "sha256").hexdigest()
+
+
 def seal_images(host: Host, images: dict, output: Path, prior: Path | None) -> dict:
     if prior:
+        host.mark("bootstrap.image-restore")
         for role, spec in images.items():
             archive = prior / "images" / f"{role}.tar.gz"
             if digest(archive) != spec["archive_sha256"]:
                 raise ValueError("J4 candidate archive differs from qualification")
+            if archive_config_id(archive, spec["tag"]) != spec["id"]:
+                raise ValueError("J4 candidate image config differs from qualification")
             host.cmd(["docker", "load", "--input", str(archive)], timeout=240)
             host.loaded.add(spec["tag"])
     else:
+        host.mark("bootstrap.image-build")
         runtime, worker = (images[key]["tag"] for key in ("runtime", "worker"))
         base = f"j4-base:{runtime.split(':')[1]}"
         for role, tag in (("runtime", runtime), ("worker", base)):
@@ -303,25 +533,19 @@ def seal_images(host: Host, images: dict, output: Path, prior: Path | None) -> d
             timeout=360,
         )
         host.loaded.add(worker)
+        host.mark("bootstrap.image-archive")
         (output / "images").mkdir()
         for role, spec in images.items():
             archive = output / "images" / f"{role}.tar.gz"
             pending = host.scratch / f"{role}.tar"
             host.cmd(["docker", "save", "-o", str(pending), spec["tag"]], timeout=180)
+            spec["id"] = archive_config_id(pending, spec["tag"])
             with pending.open("rb") as source, gzip.open(archive, "wb", compresslevel=1) as zipped:
                 while batch := source.read(1024 * 1024):
                     host.seconds(180)
                     zipped.write(batch)
             pending.unlink()
             spec["archive_sha256"] = digest(archive)
-    for spec in images.values():
-        actual = host.cmd(
-            ["docker", "image", "inspect", "--format", "{{.Id}}", spec["tag"]]
-        ).strip()
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", actual) or spec.get("id", actual) != actual:
-            raise ValueError("J4 loaded a different candidate image")
-        spec["id"] = actual
-        host.loaded.add(spec["tag"])
     return images
 
 
@@ -333,14 +557,14 @@ class Topology:
         self.ports = {}
         self.manifests = []
         self.forwards = {}
+        self.forward_logs: dict[str, list[Path]] = {}
         for role in ROLES:
             path = self.raw / role
             path.mkdir()
-            if role != "worker":
-                # Each pod mounts only its own segment. The controller owns
-                # the directory and grants write access to the pod's group.
-                host.cmd(["sudo", "chgrp", "65532", str(path)])
-                path.chmod(0o775)
+            # Each pod mounts only its own segment. The worker runs as GID 0
+            # without DAC_OVERRIDE, so it needs group write access as well.
+            host.cmd(["sudo", "chgrp", "0" if role == "worker" else "65532", str(path)])
+            path.chmod(0o775)
 
     def kube(self, *args, **options):
         return self.host.kube(*args, ns=self.overlay.namespace, **options)
@@ -350,8 +574,8 @@ class Topology:
         write_json(self.out / "overlay.json", self.manifests)
         self.host.apply(manifests)
 
-    def object(self, kind, name):
-        return json.loads(self.kube("get", kind, name, "-o", "json"))
+    def object(self, kind, name, **options):
+        return json.loads(self.kube("get", kind, name, "-o", "json", **options))
 
     def ip(self, role):
         return self.object("pod", role)["status"]["podIP"]
@@ -359,94 +583,247 @@ class Topology:
     def service(self, role):
         return self.object("service", role)["spec"]["clusterIP"]
 
-    def ready(self, *roles):
+    def ready(self, *roles, timeout: float = 70):
         self.kube(
             "wait",
             "--for=condition=Ready",
             *(f"pod/{r}" for r in roles),
             "--timeout=65s",
-            timeout=70,
+            timeout=timeout,
         )
 
     def exec(self, role, *args, **options):
         return self.kube("exec", "-i", role, "--", *args, **options)
 
-    def forward(self, role):
+    def forward(self, role, *, deadline_ns: int | None = None):
         if role in self.forwards:
             stop_process(self.forwards.pop(role))
-        path = self.out / f"forward-{role}.log"
+        logs = self.forward_logs.setdefault(role, [])
+        path = self.host.scratch / f"{self.overlay.cell}-forward-{role}-{len(logs)}.log"
+        logs.append(path)
         pod = "runtime" if role == "private" else role
-        proc = self.host.start(
-            [
-                "kubectl",
-                "-n",
-                self.overlay.namespace,
-                "port-forward",
-                "--address=127.0.0.1",
-                f"pod/{pod}",
-                f":{MODES[role]}",
-            ],
-            path,
-            self.stack,
-        )
 
         def selected_port():
             return re.search(r"Forwarding from 127\.0\.0\.1:(\d+)", path.read_text())
 
-        match = wait_for(selected_port, time.monotonic_ns() + 8_000_000_000, f"J4 {role} forward")
+        with ExitStack() as attempt:
+            proc, match = self.host.start(
+                [
+                    "kubectl",
+                    "-n",
+                    self.overlay.namespace,
+                    "port-forward",
+                    "--address=127.0.0.1",
+                    f"pod/{pod}",
+                    f":{MODES[role]}",
+                ],
+                path,
+                attempt,
+                selected_port,
+                8,
+                stderr_path=path.with_suffix(".stderr.log"),
+                deadline_ns=deadline_ns,
+            )
+            self.stack.enter_context(attempt.pop_all())
+        with (self.out / f"forward-{role}.log").open("a", encoding="utf-8") as log:
+            log.write(match[0] + "\n")
         self.forwards[role] = proc
         self.ports[role] = int(match[1])
         return self.ports[role]
 
-    def health(self, role):
+    def health(self, role, *, timeout: float = 0.2, probe: HealthProbe | None = None):
+        _, path = HEALTH_ROLES[role]
+        if probe is not None:
+            probe.attempts += 1
         try:
             status, body = request(
-                self.ports[role], "/readyz" if role == "stub" else "/healthz", timeout=0.2
+                self.ports[role],
+                path,
+                timeout=timeout,
+                on_status=probe.status if probe is not None else None,
             )
             return body if status == 200 else None
-        except (OSError, http.client.HTTPException, ValueError):
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if probe is not None:
+                probe.last_exception = (type(error).__name__, str(error))
             return None
 
     def http_ready(self, role):
-        return wait_for(
-            lambda: self.health(role),
-            min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000),
-            f"J4 {role} health",
-        )
+        deadline = min(self.host.deadline_ns, time.monotonic_ns() + 25_000_000_000)
+        next_status_poll = 0
+        evidence = HealthProbe()
+        needs_forward = False
+
+        def check_startup_exit() -> None:
+            nonlocal next_status_poll
+            now = time.monotonic_ns()
+            if not next_status_poll <= now < deadline:
+                return
+            next_status_poll = now + 1_000_000_000
+            try:
+                status = self.object(
+                    "pod",
+                    role,
+                    timeout=min(2, (deadline - now) / 1e9),
+                ).get("status", {})
+            except CommandFailure:
+                # A status read is advisory while the application health check is pending.
+                return
+            for container in status.get("containerStatuses", []):
+                if container.get("name") != role:
+                    continue
+                state = container.get("state", {})
+                if state.get("waiting", {}).get("reason") == "CrashLoopBackOff" or (
+                    container.get("restartCount", 0) >= 1
+                    and ("terminated" in state or "terminated" in container.get("lastState", {}))
+                ):
+                    raise StartupContainerExited(role)
+
+        def probe():
+            nonlocal needs_forward
+            proc = self.forwards.get(role)
+            if proc is not None and proc.poll() is not None:
+                needs_forward = True
+            if needs_forward:
+                check_startup_exit()
+                if (
+                    evidence.forward_restarts >= MAX_FORWARD_RESTARTS
+                    or time.monotonic_ns() >= deadline
+                ):
+                    return None
+                evidence.forward_restarts += 1
+                try:
+                    self.forward(role, deadline_ns=deadline)
+                except CommandFailure:
+                    # The failed attempt's streams are retained alongside the other forwards.
+                    return None
+                needs_forward = False
+            remaining = (deadline - time.monotonic_ns()) / 1e9
+            if remaining <= 0:
+                return None
+            if report := self.health(role, timeout=min(1, remaining), probe=evidence):
+                return report
+            check_startup_exit()
+            return None
+
+        try:
+            return wait_for(probe, deadline, f"J4 {role} health")
+        except TimeoutError:
+            raise HealthWaitTimeout(
+                role, self.overlay.namespace, tuple(self.forward_logs.get(role, ())), evidence
+            ) from None
 
     def setup_infra(self):
+        self.host.mark("overlay.namespace", self.overlay.namespace)
         self.apply(self.overlay.bootstrap())
         self.broker = self.service("kafka")
+        self.host.mark("overlay.services-apply")
         self.apply(self.overlay.service_pods(self.broker, LOCK["postgres"], LOCK["kafka"]))
-        self.ready("postgres", "kafka", "stub", "wrong-pod", "outside", "dns-decoy", "probe")
-        self.forward("postgres")
-        self.forward("stub")
-        self.http_ready("stub")
-        self.wait_service("postgres", "pg_isready", "-U", "postgres")
-        kafka = "/opt/kafka/bin/kafka-topics.sh"
-        self.wait_service("kafka", kafka, "--bootstrap-server", "localhost:9092", "--list")
-        for topic in (TASK, EVENT):
-            self.exec(
+        self.host.mark("overlay.services-ready")
+        self.wait_service(
+            ("postgres", "kafka"),
+            lambda timeout: self.ready(
+                "postgres",
                 "kafka",
-                kafka,
-                "--bootstrap-server",
-                "localhost:9092",
-                "--create",
-                "--topic",
-                topic,
-                "--partitions",
-                "1",
-                "--replication-factor",
-                "1",
-            )
-
-    def wait_service(self, role, *args):
-        wait_for(
-            lambda: self.exec(role, *args, check=False, timeout=6).returncode == 0,
-            min(self.host.deadline_ns, time.monotonic_ns() + 30_000_000_000),
-            f"J4 {role} startup",
-            0.1,
+                "stub",
+                "wrong-pod",
+                "outside",
+                "dns-decoy",
+                "probe",
+                timeout=timeout,
+            ),
+            budget=70,
+            attempt_timeout=70,
         )
+        self.host.mark("overlay.postgres-startup")
+        self.wait_service(
+            ("postgres",),
+            lambda timeout: self.exec(
+                "postgres", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", timeout=timeout
+            ),
+            budget=12,
+            attempt_timeout=6,
+            retry=True,
+        )
+        self.host.mark("overlay.kafka-startup")
+        self.wait_service(
+            ("kafka",),
+            partial(self.kafka_admin, "list"),
+            budget=16,
+            attempt_timeout=8,
+            retry=True,
+        )
+        self.host.mark("overlay.kafka-topics")
+        self.wait_service(
+            ("kafka",),
+            partial(self.kafka_admin, "create"),
+            budget=12,
+            attempt_timeout=12,
+        )
+        self.host.mark("overlay.services-forward")
+        self.wait_service(
+            ("postgres",),
+            lambda timeout: self.forward(
+                "postgres", deadline_ns=time.monotonic_ns() + int(timeout * 1e9)
+            ),
+            budget=8,
+            attempt_timeout=8,
+        )
+        self.forward("stub")
+        self.host.mark("overlay.stub-health")
+        self.http_ready("stub")
+
+    def kafka_admin(self, operation: str, timeout: float) -> None:
+        # The broker returns its Service address in metadata. The probe already has Kafka access.
+        self.exec(
+            "probe",
+            "python",
+            "-c",
+            KAFKA_ADMIN,
+            operation,
+            f"{self.broker}:9092",
+            str(int(timeout * 1000)),
+            *((TASK, EVENT) if operation == "create" else ()),
+            timeout=timeout,
+        )
+
+    def wait_service(
+        self,
+        services: tuple[StartupService, ...],
+        operation: Callable[[float], object],
+        *,
+        budget: float,
+        attempt_timeout: float,
+        retry: bool = False,
+    ) -> None:
+        until = min(self.host.deadline_ns, time.monotonic_ns() + int(budget * 1e9))
+        attempts: list[StartupAttempt] = []
+        command = None
+        while (started := time.monotonic_ns()) < until and len(attempts) < MAX_STARTUP_ATTEMPTS:
+            try:
+                operation(min(attempt_timeout, (until - started) / 1e9))
+            except CommandFailure as error:
+                command = error
+                timed_out = bool(error.details["timeout"] or error.details["exit_code"] == 124)
+                if not retry and not timed_out:
+                    raise
+            except TimeoutError:
+                command, timed_out = None, True
+            else:
+                if time.monotonic_ns() < until:
+                    return
+                command, timed_out = None, True
+            attempts.append(
+                {
+                    "duration_ms": (time.monotonic_ns() - started) // 1_000_000,
+                    "outcome": "timeout" if timed_out else "failed",
+                }
+            )
+            remaining = until - time.monotonic_ns()
+            if not retry or remaining <= 0:
+                break
+            time.sleep(min(0.5, remaining / 1e9))
+        raise ServiceStartupTimeout(self.overlay.namespace, services, attempts, command) from None
 
     def postgres(self, *, readonly: bool):
         import psycopg
@@ -466,7 +843,11 @@ class Topology:
         return conn
 
     def seed(self):
+        self.host.mark("overlay.migrations")
         migrations = MIGRATIONS + ([B2_MIGRATION] if self.overlay.b2 else [])
+        expected = [*range(1, 24), *([25] if self.overlay.b2 else [])]
+        if [int(path.name.split("_")[0]) for path in migrations] != expected:
+            raise ValueError("J4 intended migration inventory differs from the registered profile")
         # The fresh DB cannot have a persisted engine result yet.
         self.exec(
             "postgres",
@@ -487,7 +868,6 @@ class Topology:
                     "SELECT version FROM engine.schema_migrations ORDER BY version"
                 ).fetchall()
             ]
-            expected = [int(path.name.split("_")[0]) for path in migrations]
             if actual != expected:
                 raise ValueError(
                     "J4 deployed migration inventory differs from the selected profile"
@@ -522,27 +902,36 @@ class Topology:
         return {"request_ns": requested, "observed_ns": time.monotonic_ns(), "db": rows}
 
     def start_runtime(self, selection, revision):
-        self.apply([self.overlay.runtime(self.service("postgres"), self.broker)])
+        self.host.mark("overlay.runtime-apply")
+        desired = self.overlay.runtime(self.service("postgres"), self.broker)
+        self.apply([desired])
+        self.host.mark("overlay.runtime-ready")
         self.ready("runtime")
+        self.host.mark("overlay.runtime-environment")
+        running = self.object("pod", "runtime")["spec"]["containers"]
+        if (
+            len(running) != 1
+            or running[0].get("envFrom")
+            or running[0].get("env") != desired["spec"]["containers"][0]["env"]
+        ):
+            raise ValueError("J4 running runtime environment differs from the rendered overlay")
+        self.host.mark("overlay.runtime-forward")
         self.forward("runtime")
         self.forward("private")
+        self.host.mark("overlay.runtime-health")
         report = self.http_ready("runtime")
         # These fields must be reported by the running J9a relay. The
         # desired PodSpec environment cannot prove which mode was selected.
-        relay = {
-            "source_revision": revision,
-            "runtime_image_id": self.image_id("runtime"),
-            "switch": report.get("relay_switch"),
-            "value": report.get("relay_value"),
-            "effective_relay_mode": report.get("effective_relay_mode"),
-        }
-        selection.confirm(relay, revision, self.host.images["runtime"]["id"])
+        relay = selection.confirm_health(
+            report, revision, self.image_id("runtime"), self.host.images["runtime"]["id"]
+        )
         if (report.get("recorded_activity"), report.get("provider_resilience")) != (
             True,
             self.overlay.b2,
         ):
             raise ValueError("J4 runtime switch did not take effect")
         write_json(self.out / "relay.json", relay)
+        self.host.mark("overlay.runtime-routes")
         base = (
             f"/v1/workflows/{self.overlay.workflow_id}/nodes/{PROVIDER}"
             "/iterations/0/provider-attempts"
@@ -562,6 +951,7 @@ class Topology:
         write_json(self.out / "routes.json", statuses)
 
     def start_worker(self):
+        self.host.mark("overlay.worker-policy")
         manifests = self.overlay.worker(
             self.ip("stub"),
             self.broker,
@@ -574,9 +964,13 @@ class Topology:
         live = json.loads(self.kube("get", "networkpolicy", "-o", "json"))
         require_calico_policies(self.overlay, live["items"])
         write_json(self.out / "running-policies.json", live["items"])
+        self.host.mark("overlay.worker-apply")
         self.apply(manifests)
+        self.host.mark("overlay.worker-ready")
         self.ready("worker")
+        self.host.mark("overlay.worker-forward")
         self.forward("worker")
+        self.host.mark("overlay.worker-health")
         return self.http_ready("worker")
 
     def image_id(self, role):
@@ -600,6 +994,7 @@ class Topology:
         return match[0]
 
     def verify_worker(self, health):
+        self.host.mark("overlay.worker-attestation")
         if (health.get("recorded_activity"), health.get("provider_resilience")) != (
             True,
             self.overlay.b2,
@@ -657,6 +1052,7 @@ class Topology:
         )
 
     def parity(self):
+        self.host.mark("overlay.registry-parity")
         runtime = json.loads(self.exec("runtime", "/runtime", "activity-registry"))
         worker = json.loads(self.exec("worker", "python", "-m", "workers", "activity-registry"))
         if not any(r["name"] == PROVIDER and r["version"] == "v1" for r in worker):
@@ -676,8 +1072,9 @@ class Topology:
         write_json(self.out / "parity.json", {"runtime": runtime, "worker": worker, "check": check})
 
     def start_broker(self):
+        self.host.mark("overlay.broker-witness")
         self.broker_file = self.out / "broker.jsonl"
-        self.broker_proc = self.host.start(
+        self.broker_proc, _ = self.host.start(
             [
                 "kubectl",
                 "-n",
@@ -693,12 +1090,9 @@ class Topology:
             ],
             self.broker_file,
             self.stack,
-            stdin=subprocess.PIPE,
-        )
-        wait_for(
             lambda: any(r["kind"] == "ready" for r in read_jsonl(self.broker_file)),
-            min(self.host.deadline_ns, time.monotonic_ns() + 12_000_000_000),
-            "J4 independent Kafka witness",
+            12,
+            stdin=subprocess.PIPE,
         )
 
     def traces(self):

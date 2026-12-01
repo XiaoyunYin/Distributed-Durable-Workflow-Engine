@@ -4,12 +4,15 @@ import json
 from copy import deepcopy
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from workers import recorded_probe
 
 from deploy.j4 import qualification
-from deploy.j4.overlay import Overlay, kind_config
+from deploy.j4.capacity import pod_cpu_millicores
+from deploy.j4.evidence import ARMS
+from deploy.j4.overlay import Overlay, cell_cpu_budget, kind_config
 from deploy.j4.qualification import (
     clock_proof,
     require_calico_policies,
@@ -17,7 +20,7 @@ from deploy.j4.qualification import (
     require_clock_continuity,
     require_probe_evidence,
 )
-from deploy.j4.relay_preflight import RelaySelection
+from deploy.j4.relay_preflight import RELAY_SWITCH, RelaySelection, relay_selection
 
 PIN = "postgres@sha256:" + "e" * 64
 KAFKA = "kafka@sha256:" + "f" * 64
@@ -58,6 +61,31 @@ def test_j4_runtime_switches_match_the_registered_profiles() -> None:
     )
 
 
+def test_j9a_runtime_switch_is_admitted_by_j4_and_j7() -> None:
+    root = Path(__file__).resolve().parents[1]
+    registry = json.loads((root / "deploy/runtime-switches.json").read_bytes())
+    rows = {name: row for name, row in registry["switches"].items() if row["task"] == "J9a"}
+    name = "RUNTIME_RELAY_FULL_BATCH_LOOP"
+    assert set(rows) == {name}
+    row = rows[name]
+    assert row["unset_default"] == "0" and set(row["values"]) == {"0", "1"}
+    assert {"J7_source", "J7_target", "j4-core", "j4-b2"} <= set(row["permitted_enabled_profiles"])
+    assert set(row["required_unset_profiles"]) == {
+        "K5",
+        "K6_before_Phase_G",
+        "K6_Phase_G",
+        "J5a",
+        "J5b",
+    }
+    assert row["routes_added"] == row["migrations_added"] == []
+    assert relay_selection(registry, name, "1").environment() == {name: "1"}
+    timing = registry["switches"]["RUNTIME_J9A_STAGE_TIMINGS"]
+    assert timing["unset_default"] == "0" and set(timing["values"]) == {"0", "1"}
+    assert timing["permitted_enabled_profiles"] == ["J9a"]
+    assert timing["required_unset_profiles"] == row["required_unset_profiles"]
+    assert timing["routes_added"] == timing["migrations_added"] == []
+
+
 def overlay(arm: str = "C2") -> Overlay:
     return Overlay(
         "j4-case",
@@ -66,7 +94,7 @@ def overlay(arm: str = "C2") -> Overlay:
         "workflow",
         "j4-runtime:revision",
         "j4-worker:revision",
-        RelaySelection("SYNTHETIC_RELAY", "1"),
+        RelaySelection(),
     )
 
 
@@ -95,6 +123,60 @@ def test_kind_overlay_keeps_calico_and_infrastructure_pins(tmp_path: Path) -> No
     )
 
 
+@pytest.mark.parametrize("arm", ARMS)
+def test_cell_overlay_fits_the_single_node_with_one_replacement(arm: str) -> None:
+    case = overlay(arm)
+    manifests = [
+        *case.bootstrap(),
+        *case.service_pods(ADDRESSES[1], PIN, KAFKA),
+        case.runtime("10.96.0.5", ADDRESSES[1]),
+        *case.worker(*ADDRESSES),
+    ]
+    pods = {obj["metadata"]["name"]: obj["spec"] for obj in manifests if obj["kind"] == "Pod"}
+    assert set(pods) == {
+        "postgres",
+        "kafka",
+        "runtime",
+        "worker",
+        "stub",
+        "wrong-pod",
+        "outside",
+        "dns-decoy",
+        "probe",
+    }
+    assert pods["kafka"]["containers"][0]["readinessProbe"] == {
+        "tcpSocket": {"port": 9092},
+        "periodSeconds": 1,
+        "timeoutSeconds": 1,
+    }
+    expected = {
+        "postgres": ("1", "1Gi", "500m"),
+        "kafka": ("1", "2Gi", "500m"),
+        "runtime": ("1", "1Gi", "500m"),
+        "worker": ("500m", "512Mi", "250m"),
+        "stub": ("250m", "256Mi", "100m"),
+        **dict.fromkeys(
+            ("wrong-pod", "outside", "dns-decoy", "probe", "egress-init"), ("250m", "256Mi", "25m")
+        ),
+    }
+    for spec in pods.values():
+        for container in spec["containers"] + spec.get("initContainers", []):
+            cpu_limit, memory_limit, cpu_request = expected.pop(container["name"])
+            assert container["resources"] == {
+                "limits": {"cpu": cpu_limit, "memory": memory_limit},
+                "requests": {"cpu": cpu_request, "memory": memory_limit},
+            }
+    assert not expected
+
+    requests = {role: pod_cpu_millicores(spec) for role, spec in pods.items()}
+    steady = sum(requests.values())
+    replacement = max(requests["worker"], requests["stub"])
+    assert (steady, replacement) == cell_cpu_budget() == (1950, 250)
+    # Reserve 1.5 CPU for the control plane, CoreDNS, Calico and node addons in this model.
+    kube_system_baseline = 1500
+    assert 4000 - (steady + replacement + kube_system_baseline) == 300
+
+
 def test_worker_and_runtime_have_explicit_private_control_lanes() -> None:
     case = overlay()
     cfg, worker = case.worker(*ADDRESSES)
@@ -118,10 +200,11 @@ def test_worker_and_runtime_have_explicit_private_control_lanes() -> None:
     runtime = case.runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-worker-addr=0.0.0.0:8083" in runtime["args"]
     assert runtime["args"][-2:] == ["--j4-c2-workflow", "workflow"]
-    assert {"name": "SYNTHETIC_RELAY", "value": "1"} in runtime["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in runtime["env"]
     mutant = overlay("B5").runtime("10.96.0.5", ADDRESSES[1])["spec"]["containers"][0]
     assert "--j4-fixed-delay-control" in mutant["args"]
     assert {"name": "J4_PROVIDER_RESILIENCE", "value": "1"} in mutant["env"]
+    assert {"name": RELAY_SWITCH, "value": "1"} in mutant["env"]
 
 
 def test_calico_policy_refuses_wider_running_egress() -> None:
@@ -274,3 +357,61 @@ def test_credential_inventory_rejects_unexpected_names_without_values(
     with pytest.raises(RuntimeError, match=key) as failure:
         recorded_probe.inventory("caller")
     assert "must-not-appear" not in str(failure.value)
+
+
+@pytest.mark.parametrize("role", ("stub", "worker", "caller"))
+@pytest.mark.parametrize("case", ("read-only", "rw-name", "rw-uuid", "stacked-rw", "extra"))
+def test_kind_dmi_mounts_require_read_only_mount_options(
+    role: str,
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dmi = "/sys/devices/virtual/dmi/id"
+    name, uuid = (f"{dmi}/{item}" for item in ("product_name", "product_uuid"))
+    unknown = f"{dmi}/product_serial"
+    rows = [
+        "290 289 0:84 / / rw,relatime - overlay overlay rw,lowerdir=/layers/base",
+        "291 290 0:91 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro",
+        f"292 291 0:84 /product_name {name} ro,relatime - overlay overlay rw",
+        f"293 291 0:84 /product_uuid {uuid} ro,relatime - overlay overlay rw",
+    ]
+    rejected = None
+    if case == "rw-name":
+        rows[2] = f"292 291 0:84 /product_name {name} rw,relatime - overlay overlay ro"
+        rejected = name
+    elif case == "rw-uuid":
+        rows[3] = f"293 291 0:84 /product_uuid {uuid} rw,relatime - overlay overlay ro"
+        rejected = uuid
+    elif case == "stacked-rw":
+        rows.insert(2, f"294 291 0:84 /product_name {name} rw,relatime - overlay overlay rw")
+        rejected = name
+    elif case == "extra":
+        rows.append(f"294 291 0:84 /product_serial {unknown} ro,relatime - overlay overlay rw")
+        rejected = unknown
+
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def proc_file(path: str) -> Path:
+        assert path == "/proc/self/mountinfo"
+        return mountinfo
+
+    monkeypatch.setattr(recorded_probe, "Path", proc_file)
+    monkeypatch.setattr(recorded_probe, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        recorded_probe,
+        "os",
+        SimpleNamespace(
+            environ={"PYTHONPATH": "/app/python"},
+            getuid=lambda: 65533 if role == "caller" else 65532,
+            access=lambda *_: False,
+            R_OK=4,
+        ),
+    )
+    if rejected:
+        with pytest.raises(RuntimeError, match=f"unexpected J4 {role} mount paths") as failure:
+            recorded_probe.inventory(role)
+        assert rejected in str(failure.value)
+    else:
+        assert recorded_probe.inventory(role)["mounts"] == ["/", "/sys", name, uuid]

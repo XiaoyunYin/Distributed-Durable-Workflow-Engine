@@ -26,6 +26,17 @@ def schedule(mode: str) -> list[dict]:
     ]
 
 
+def registered_plan(mode: str) -> list[dict]:
+    return [
+        {
+            **case,
+            "status": "unperformed",
+            "path": ("provider-resilience/" if case["arm"].startswith("B") else "") + case["cell"],
+        }
+        for case in schedule(mode)
+    ]
+
+
 def forecast(
     remaining: list[dict],
     allowances: dict[str, float],

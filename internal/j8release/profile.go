@@ -43,16 +43,18 @@ func Profile(root string, requireRelay bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	registered := func(name, task string) bool {
+	registered := func(name, task, profile string) bool {
 		row := r.Switches[name]
 		return row.Task == task && row.Default == "0" && row.Values["1"] != "" &&
-			slices.Contains(row.Profiles, "J8") && !slices.Contains(row.Unset, "J8")
+			slices.Contains(row.Profiles, profile) && !slices.Contains(row.Unset, profile)
 	}
-	if r.Version != 1 || !registered("RUNTIME_PUBLIC_API_AUTH", "J12") || !registered("RUNTIME_TIMEOUT_RETRY_POLICY", "J19") {
+	if r.Version != 1 || !registered("RUNTIME_PUBLIC_API_AUTH", "J12", "J12") ||
+		slices.Contains(r.Switches["RUNTIME_PUBLIC_API_AUTH"].Unset, "J8") ||
+		!registered("RUNTIME_TIMEOUT_RETRY_POLICY", "J19", "J8") {
 		return nil, errors.New("J8 auth or timeout policy registry mismatch")
 	}
 	if requireRelay {
-		if !registered(Relay, "J9a") {
+		if !registered(Relay, "J9a", "J8") {
 			return nil, errors.New("J9A_ADMISSION: repaired relay registry row is absent or denies J8")
 		}
 		count := 0
@@ -70,10 +72,10 @@ func Profile(root string, requireRelay bool) ([]string, error) {
 			return nil, errors.New("J9A_ADMISSION: repaired relay runtime reader is absent or ambiguous")
 		}
 	}
-	var j8, j12, base migrationSet
-	if json.Unmarshal(r.Inventories["J8"], &j8) != nil || json.Unmarshal(r.Inventories["J12"], &j12) != nil ||
+	var j12, base migrationSet
+	if json.Unmarshal(r.Inventories["J12"], &j12) != nil ||
 		json.Unmarshal(r.Inventories["runtime_base"], &base) != nil ||
-		j8.Base != "J12" || len(j8.Additional) != 0 || j12.Base != "runtime_base" ||
+		j12.Base != "runtime_base" ||
 		!slices.Equal(j12.Additional, []string{requester}) ||
 		!slices.Equal(r.Switches["RUNTIME_PUBLIC_API_AUTH"].Migrations, j12.Additional) ||
 		base.Source != "migrations/*.up.sql" || base.Versions != "000001-000023 inclusive" {

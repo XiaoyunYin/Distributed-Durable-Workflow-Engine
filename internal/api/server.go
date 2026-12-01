@@ -20,6 +20,7 @@ import (
 	"durable-agent-execution-engine/internal/partition"
 	"durable-agent-execution-engine/internal/state"
 	"durable-agent-execution-engine/internal/telemetry"
+	"durable-agent-execution-engine/internal/transport"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
@@ -82,7 +83,12 @@ func (s *Server) WithK6WorkerControl(control *K6WorkerControl) *Server {
 }
 
 func NewServer(repository Repository) *Server {
-	return &Server{repository: repository, workerConsumerID: "runtime-workers-v1"}
+	return &Server{repository: repository, workerConsumerID: (transport.ConsumerGeneration{}).WorkerID()}
+}
+
+func (s *Server) WithConsumerGeneration(generation transport.ConsumerGeneration) *Server {
+	s.workerConsumerID = generation.WorkerID()
+	return s
 }
 
 func (s *Server) WithDemandAuthentication(authenticator *DemandBearerAuthenticator) *Server {
@@ -100,11 +106,8 @@ func (s *Server) WithPublicAPIAuth(enabled bool, verifier *TenantJWTVerifier) *S
 	return s
 }
 
-type routeRegistrar interface {
-	HandleFunc(string, func(http.ResponseWriter, *http.Request))
-}
-
-func (s *Server) registerRoutes(mux routeRegistrar) {
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
 	legacyCombined := s.routes == RoutesCombined && !s.publicAPIAuth
 	legacyOperator := s.routes == RoutesOperator && !s.publicAPIAuth
 	if s.routes == RoutesPublic || legacyCombined || legacyOperator {
@@ -136,11 +139,6 @@ func (s *Server) registerRoutes(mux routeRegistrar) {
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route was not found", nil)
 	})
-}
-
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	s.registerRoutes(mux)
 	var handler http.Handler = mux
 	if s.publicAPIAuth {
 		handler = s.j12CredentialHandler(mux)

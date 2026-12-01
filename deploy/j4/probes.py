@@ -5,14 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import socket
 import sys
 import threading
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import FrameType
 
 from workers import recorded_stub
 from workers.recorded_probe import (
+    CASE_ROOT,
     DNS_PROBE,
     clock_sample,
     connects,
@@ -23,9 +26,18 @@ from workers.recorded_probe import (
 from workers.recorded_wire import MAX_IPC, strict_json
 
 EVIDENCE = Path("/evidence")
+DECOY_PORT = 8084
 
 
-def append(path: Path, data: dict) -> None:
+def install_prompt_exit() -> None:
+    def stop(_signum: int, _frame: FrameType | None) -> None:
+        raise SystemExit(0)
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, stop)
+
+
+def append(path: Path, data: dict[str, object]) -> None:
     raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode() + b"\n"
     with path.open("ab", buffering=0) as out:
         if out.write(raw) != len(raw):
@@ -65,18 +77,18 @@ def listen_dns_datagrams() -> None:
 def run_stub() -> None:
     append(EVIDENCE / "inventory.jsonl", {**inventory("stub"), **clock_sample()})
     ready = threading.Event()
-    thread = threading.Thread(target=listen, args=(8084, ready), daemon=True)
+    thread = threading.Thread(target=listen, args=(DECOY_PORT, ready), daemon=True)
     thread.start()
     if not ready.wait(2):
         raise RuntimeError("J4 wrong-port decoy did not start")
-    sys.argv = [
-        "recorded_stub",
-        "--cells",
-        "/etc/j4/cells.json",
-        "--journal",
-        str(EVIDENCE / "stub.jsonl"),
-    ]
-    recorded_stub.main()
+    recorded_stub.main(
+        [
+            "--cells",
+            str(CASE_ROOT / "cells.json"),
+            "--journal",
+            str(EVIDENCE / "stub.jsonl"),
+        ]
+    )
 
 
 def main() -> None:
@@ -88,6 +100,8 @@ def main() -> None:
     reach = sub.add_parser("reachable")
     reach.add_argument("stub", type=IPv4Address)
     args = parser.parse_args()
+    if args.command in {"stub", "decoy"}:
+        install_prompt_exit()
     if args.command == "stub":
         run_stub()
     elif args.command == "decoy":

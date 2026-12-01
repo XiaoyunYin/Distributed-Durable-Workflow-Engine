@@ -438,8 +438,16 @@ def synthetic_trace(
     smoke = Mock(spec=Deployment)
     smoke.evidence = phase_c.PhaseCEvidence(tmp_path)
     smoke.namespace = NS
+    smoke.trace_host = ""
     query = Mock(side_effect=[json.dumps(sample) for sample in snapshots])
-    smoke.trace_session.return_value = nullcontext(query)
+
+    def read(timeout: float, sql: str) -> bytes:
+        if sql == phase_c.TRACE_LOG_CHECKPOINT:
+            return b"DO\n"
+        assert sql == phase_c.TRACE
+        return query(timeout)
+
+    smoke.trace_session.return_value = nullcontext(read)
     smoke.k.return_value = registered_sink()
     smoke.endpoint_addresses = ENDPOINTS
     smoke.command.return_value = b""
@@ -524,7 +532,10 @@ def test_phase_c_starting_trace_fails_if_backend_vanishes(
         tmp_path,
         monkeypatch,
         trace_snapshot(0, {**trace_backend(42), "client_addr": "10.7.0.2"}),
-        trace_snapshot(100_000, *replacement),
+        trace_snapshot(
+            100_000, {**trace_backend(42), "client_addr": "10.7.0.2", "wait_event": None}
+        ),
+        trace_snapshot(200_000, *replacement),
     )
     try:
         sample_synthetic(trace)
@@ -532,45 +543,203 @@ def test_phase_c_starting_trace_fails_if_backend_vanishes(
         assert str(error) == "DB_STARTUP_VANISHED_SINK", "lost original startup identity"
     else:
         pytest.fail("accepted disappearance of a starting backend")
-    first, second = trace.startups[0]["observations"]
+    first, last, second = trace.startups[0]["observations"]
     assert first["backends"][0]["pid"] == 42
     assert second["backends"] == []
+    trace.finish()
+    artifact = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+    [vanished] = artifact["rejections"][0]["vanished_backends"]
+    assert (vanished["pid"], vanished["client_addr"], vanished["client_port"]) == (
+        42,
+        "10.7.0.2",
+        45678,
+    )
+    assert (vanished["usename"], vanished["application_name"], vanished["state"]) == (
+        None,
+        "",
+        "starting",
+    )
+    assert vanished["backend_start"] == last["backends"][0]["backend_start"]
+    assert vanished["wait_event"] is None
+    assert vanished["last_seen_at_us"] == last["captured_at_us"]
 
 
-def registered_sink() -> str:
+def registered_sink(*, created: str | None = None, terminated: str | None = None) -> str:
+    metadata = {"name": "sink-pod", "uid": "sink-uid", "labels": {"app": SINK}}
+    status: dict[str, Any] = {"podIPs": [{"ip": "10.7.0.1"}]}
+    if created:
+        metadata["creationTimestamp"] = created
+    if terminated:
+        status["containerStatuses"] = [
+            {"name": SINK, "state": {"terminated": {"finishedAt": terminated}}}
+        ]
     return json.dumps(
         {
             "items": [
                 {
-                    "metadata": {"name": "sink-pod", "uid": "sink-uid", "labels": {"app": SINK}},
+                    "metadata": metadata,
                     "spec": {"nodeName": "kind-node"},
-                    "status": {"podIPs": [{"ip": "10.7.0.1"}]},
+                    "status": status,
                 }
             ]
         }
     )
 
 
-@pytest.mark.parametrize("translated", [False, True])
-def test_phase_c_attributed_startup_can_vanish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, translated: bool
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "direct",
+        "translated",
+        "vanished",
+        "unresolved",
+        "unknown_application",
+        "wrong_source",
+        "wrong_step",
+        "wrong_server",
+        "wrong_state",
+        "wrong_pair",
+        "wrong_socket",
+        "over_budget",
+        "authorization_mismatch",
+    ],
+)
+def test_phase_c_rollout_named_startup_requires_source_and_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
-    address = "172.19.0.2" if translated else "10.7.0.1"
+    server = "sink" if variant == "wrong_server" else "engine"
+    role, app = phase_c.GRANT_READER
+    address = "172.18.0.2" if variant in {"translated", "wrong_source"} else "10.7.0.1"
+    backend = {
+        **trace_backend(630, app=app, start="1970-01-01T00:01:39.996000Z"),
+        "client_addr": address,
+        "client_port": 34396,
+    }
+    if variant == "unknown_application":
+        backend["application_name"] = "other"
+    if variant == "wrong_state":
+        backend["state"] = "idle"
+    resolved = {**backend, "usename": role, "state": "idle"}
+    if variant == "wrong_pair":
+        resolved.update(usename="durable", application_name="dur053-k6-c-monitor")
+    if variant == "wrong_socket":
+        resolved["client_port"] += 1
+
+    existing = (
+        [trace_backend(pid, role, app) for pid in range(4)] if variant == "over_budget" else []
+    )
+    if variant == "unresolved":
+        followups = [
+            trace_snapshot(us, backend, server=server) for us in range(100_000, 2_000_001, 100_000)
+        ]
+    elif variant in {"vanished", "authorization_mismatch"}:
+        followups = [trace_snapshot(100_000, server=server)]
+    else:
+        followups = [trace_snapshot(100_000, resolved, server=server)]
+    trace, query = synthetic_trace(
+        tmp_path, monkeypatch, trace_snapshot(0, backend, *existing, server=server), *followups
+    )
+    smoke: Any = trace.smoke
+    if variant in {"translated", "wrong_source"}:
+        source = "10.7.0.1" if variant == "translated" else "10.7.0.9"
+        smoke.command.return_value = (
+            f"tcp 6 9 ESTABLISHED src={source} dst={ENDPOINTS['engine_db']} sport=34396 dport=5432 "
+            f"src={ENDPOINTS['engine_db']} dst={address} sport=5432 dport=34396 [ASSURED]\n"
+        ).encode()
+    if variant == "authorization_mismatch":
+        smoke.startup_logs.return_value = (
+            f"dur053-k6 {99:x}.{630:x} {address}(34396) 00000 100.010|"
+            "LOG:  connection authorized: user=durable database=engine "
+            "application_name=dur053-k6-c-monitor"
+        )
+    monkeypatch.setattr(
+        phase_c.time, "time_ns", Mock(side_effect=[99_900_000_000, 104_000_000_000]), raising=False
+    )
+    rollout = nullcontext() if variant == "wrong_step" else trace.sink_rollout()
+    with rollout:
+        if variant in {"direct", "translated", "vanished"}:
+            sample_synthetic(trace, server)
+        else:
+            expected = {
+                "unresolved": "DB_STARTUP_UNRESOLVED_ENGINE",
+                "over_budget": "DB_CLIENT_BUDGET_ENGINE",
+            }.get(variant, "DB_UNACCOUNTED_CLIENT_" + server.upper())
+            with pytest.raises(SmokeFailure, match=f"^{expected}$"):
+                sample_synthetic(trace, server)
+            if variant in {"unknown_application", "wrong_step", "wrong_server", "wrong_state"}:
+                assert query.call_count == 1
+            return
+
+    assert query.call_count == 2
+    assert trace.rows[0][server]["total"] == 1
+    trace.finish()
+    artifact = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+    assert artifact["sink_rollout_window_us"] == [99_900_000, 104_000_000]
+    assert artifact["rejections"] == []
+    [record] = artifact["startups"]
+    [witness] = record["rollout_readers"]
+    assert (witness["pid"], witness["pod_ip"], witness["pod"]["uid"]) == (
+        630,
+        "10.7.0.1",
+        "sink-uid",
+    )
+    if variant == "vanished":
+        [vanished] = record["attributed_vanishes"]
+        assert all(vanished[key] == value for key, value in witness.items())
+    else:
+        [final] = record["observations"][-1]["backends"]
+        assert (final["usename"], final["application_name"]) == (role, app)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["created", "translated", "terminated", "named", "outside", "old", "runner", "pool_full"],
+)
+def test_phase_c_attributed_startup_can_vanish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    address = "172.19.0.2" if variant in {"translated", "runner"} else "10.7.0.1"
+    app = "dur053-k6-sink"
+    existing = (
+        [trace_backend(pid, SINK_ROLE, app) for pid in range(8)] if variant == "pool_full" else []
+    )
+    starting = trace_backend(
+        42, app=app if variant == "named" else "", start="1970-01-01T00:01:39.980000Z"
+    )
     trace, _ = synthetic_trace(
         tmp_path,
         monkeypatch,
-        trace_snapshot(0, {**trace_backend(42), "client_addr": address}),
-        trace_snapshot(100_000),
+        trace_snapshot(0, {**starting, "client_addr": address}, *existing),
+        trace_snapshot(100_000, *existing),
     )
+    trace.rollout_window = (99_900_000, 100_050_000 if variant == "outside" else 101_000_000)
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink()
+    smoke.trace_host = address if variant == "runner" else "172.19.0.1"
+    smoke.k.return_value = registered_sink(
+        created="1970-01-01T00:01:38Z"
+        if variant in {"terminated", "old"}
+        else "1970-01-01T00:01:39.950000Z",
+        terminated="1970-01-01T00:01:40.050000Z" if variant == "terminated" else None,
+    )
     smoke.endpoint_addresses = {"sink_db": "172.19.0.3"}
     smoke.command.return_value = (
         b"tcp 6 9 CLOSE src=10.7.0.1 dst=172.19.0.3 sport=54321 dport=5432 "
         b"src=172.19.0.3 dst=172.19.0.2 sport=5432 dport=45678 [ASSURED]\n"
     )
+    if variant == "created":
+        smoke.startup_logs.return_value = (
+            "dur053-k6 63.2a 10.7.0.1(45678) 00000 99.981|"
+            "LOG:  connection received: host=10.7.0.1 port=45678\n"
+            "dur053-k6 64.2b [local] 00000 100.101|LOG:  dur053-k6 startup trace checkpoint"
+        )
+    if variant in {"outside", "old", "runner", "pool_full"}:
+        with pytest.raises(SmokeFailure, match="^DB_STARTUP_VANISHED_SINK$"):
+            sample_synthetic(trace)
+        assert trace.rejections[0]["vanished_backends"][0]["pid"] == 42
+        return
     sample_synthetic(trace)
     assert trace.rows[0]["sink"]["total"] == 1
+    assert trace.startups[0]["terminal_startups"] == []
     [record] = trace.startups[0]["attributed_vanishes"]
     assert (
         record["client_addr"],
@@ -584,10 +753,16 @@ def test_phase_c_unregistered_pod_cannot_explain_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, _ = synthetic_trace(
-        tmp_path, monkeypatch, trace_snapshot(0, trace_backend(42)), trace_snapshot(100_000)
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(0, trace_backend(42, start="1970-01-01T00:01:39.980000Z")),
+        trace_snapshot(100_000),
     )
+    trace.rollout_window = (99_900_000, 101_000_000)
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink().replace(f'"app": "{SINK}"', '"app": "other"')
+    smoke.k.return_value = registered_sink(created="1970-01-01T00:01:39.950000Z").replace(
+        f'"app": "{SINK}"', '"app": "other"'
+    )
     try:
         sample_synthetic(trace)
     except SmokeFailure as error:
@@ -596,21 +771,7 @@ def test_phase_c_unregistered_pod_cannot_explain_startup(
         pytest.fail("accepted a vanished startup from an unregistered pod")
 
 
-@pytest.mark.parametrize(
-    "variant",
-    [
-        "authorized",
-        "probe_rejected",
-        "wrong_port",
-        "wrong_pid",
-        "outside_probe",
-        "other_app",
-        "wrong_host",
-        "wrong_role",
-        "wrong_server",
-        "wrong_sqlstate",
-    ],
-)
+@pytest.mark.parametrize("variant", ["authorized", "wrong_port", "wrong_pid", "other_app"])
 def test_phase_c_startup_server_outcomes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
@@ -620,34 +781,14 @@ def test_phase_c_startup_server_outcomes(
     )
     smoke: Any = trace.smoke
     seconds = int(datetime.fromisoformat(backend["backend_start"]).timestamp())
-    smoke.trace_host = "192.0.2.8" if variant == "wrong_host" else backend["client_addr"]
-    role = SINK_ROLE if variant == "wrong_role" else "durable"
-    server = "engine" if variant == "wrong_server" else "sink"
-    smoke.trace_denials = [(server, role, seconds + 0.01, seconds + 0.09)]
-    rejection = variant in {
-        "probe_rejected",
-        "outside_probe",
-        "wrong_host",
-        "wrong_role",
-        "wrong_server",
-        "wrong_sqlstate",
-    }
     app = "other" if variant == "other_app" else "dur053-k6-sink-exporter"
-    code = "28P01" if rejection and variant != "wrong_sqlstate" else "00000"
-    message = (
-        'FATAL:  password authentication failed for user "durable"'
-        if rejection
-        else (
-            f"LOG:  connection authorized: user={EXPORTER} database=effects application_name={app}"
-        )
-    )
     port = 45679 if variant == "wrong_port" else 45678
-    when = seconds + (0.1 if variant == "outside_probe" else 0.02)
     pid = "2b" if variant == "wrong_pid" else "2a"
     smoke.startup_logs.return_value = (
-        f"dur053-k6 {seconds:x}.{pid} 172.18.0.1({port}) {code} {when:.3f}|{message}"
+        f"dur053-k6 {seconds:x}.{pid} 172.18.0.1({port}) 00000 {seconds}.020|"
+        f"LOG:  connection authorized: user={EXPORTER} database=effects application_name={app}"
     )
-    if variant in {"authorized", "probe_rejected"}:
+    if variant == "authorized":
         sample_synthetic(trace)
         [outcome] = trace.startups[0]["terminal_startups"]
         assert outcome["resolution"] == variant and trace.rows[0]["sink"]["total"] == 1
@@ -663,17 +804,254 @@ def test_phase_c_startup_server_outcomes(
         pytest.fail("accepted invalid startup authorization evidence")
 
 
+@pytest.mark.parametrize(
+    ("variant", "failure"),
+    [
+        ("pre_auth_exit", None),
+        ("receipt_at_vanish", None),
+        ("authorized", "DB_UNACCOUNTED_CLIENT_ENGINE"),
+        ("authorization_without_app", "DB_STARTUP_VANISHED_ENGINE"),
+        ("authenticated", "DB_STARTUP_VANISHED_ENGINE"),
+        ("authentication_failed", "DB_STARTUP_VANISHED_ENGINE"),
+        ("stale_log", "DB_STARTUP_VANISHED_ENGINE"),
+        ("missing_session", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_peer", "DB_STARTUP_VANISHED_ENGINE"),
+        ("late_receipt", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_host", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_port", "DB_STARTUP_VANISHED_ENGINE"),
+        ("wrong_receipt_sqlstate", "DB_STARTUP_VANISHED_ENGINE"),
+        ("over_budget", "DB_STARTUP_VANISH_BUDGET_ENGINE"),
+    ],
+)
+def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, failure: str | None
+) -> None:
+    host = "172.18.0.1"
+    backends = [
+        {
+            **trace_backend(pid, start="1970-01-01T00:01:40.010000Z"),
+            "client_addr": host,
+            "client_port": 45678 + pid - 42,
+        }
+        for pid in ((42, 43, 44) if variant == "over_budget" else (42,))
+    ]
+    trace, _ = synthetic_trace(
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(50_000, *backends, server="engine"),
+        trace_snapshot(100_000, server="engine"),
+    )
+    smoke: Any = trace.smoke
+    smoke.trace_host = host
+    secret = "private-startup-fixture-value"
+    smoke.evidence.secret(secret)
+    receipts = []
+    for backend in backends:
+        pid = 41 if variant == "missing_session" else backend["pid"]
+        peer_port = 45679 if variant == "wrong_peer" else backend["client_port"]
+        receipt_host = "192.0.2.8" if variant == "wrong_receipt_host" else host
+        receipt_port = 45679 if variant == "wrong_receipt_port" else backend["client_port"]
+        received_at = {"receipt_at_vanish": "100.100", "late_receipt": "100.101"}.get(
+            variant, "100.020"
+        )
+        sqlstate = "08006" if variant == "wrong_receipt_sqlstate" else "00000"
+        receipts.append(
+            f"dur053-k6 64.{pid:x} {host}({peer_port}) {sqlstate} {received_at}|"
+            f"LOG:  connection received: host={receipt_host} port={receipt_port}"
+        )
+    extra = {
+        "authorized": (
+            "LOG:  connection authorized: user=unknown database=engine application_name=unknown"
+        ),
+        "authorization_without_app": "LOG:  connection authorized: user=unknown database=engine",
+        "authenticated": 'LOG:  connection authenticated: identity="unknown" method=scram-sha-256',
+        "authentication_failed": 'FATAL:  password authentication failed for user "unknown"',
+    }
+    prefix = f"dur053-k6 64.2a {host}(45678)"
+    watermark = "100.100" if variant == "stale_log" else "100.101"
+    log_lines = [
+        *receipts,
+        f"dur053-k6 64.ffff [local] 00000 {watermark}|LOG:  dur053-k6 startup trace checkpoint",
+    ]
+    if variant != "missing_session":
+        log_lines.insert(-1, f"{prefix} 00000 100.025|LOG:  fixture diagnostic {secret}")
+    if variant in extra:
+        # Authentication evidence blocks the exact session even if a line's peer differs.
+        auth_prefix = prefix if variant != "authenticated" else prefix.replace("45678", "45679")
+        sqlstate = "28P01" if variant == "authentication_failed" else "00000"
+        log_lines.insert(-1, f"{auth_prefix} {sqlstate} 100.030|{extra[variant]}")
+    smoke.startup_logs.return_value = "\n".join(log_lines)
+    if failure is None:
+        sample_synthetic(trace, "engine")
+        assert trace.rows[0]["engine"]["total"] == 1
+    else:
+        try:
+            sample_synthetic(trace, "engine")
+        except SmokeFailure as error:
+            assert str(error) == failure
+        else:
+            pytest.fail("accepted invalid pre-auth exit evidence")
+    trace.finish()
+    smoke.evidence.scan()
+
+    artifact = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+    [startup] = artifact["startups"]
+    if failure is None:
+        assert artifact["rejections"] == []
+        [vanished] = startup["terminal_startups"]
+        assert vanished["resolution"] == "pre_auth_exit"
+    else:
+        assert startup["terminal_startups"] == []
+        [rejection] = artifact["rejections"]
+        assert rejection["reason"] == failure
+        assert len(rejection["vanished_backends"]) == len(backends)
+        vanished = next(row for row in rejection["vanished_backends"] if row["pid"] == 42)
+    witness = vanished["startup_log"]
+    assert witness["session"] == "64.2a"
+    assert witness["peer"] == f"{host}(45678)"
+    assert witness["high_water_us"] == (100_100_000 if variant == "stale_log" else 100_101_000)
+    if variant == "missing_session":
+        assert witness["lines"] == []
+    else:
+        assert "[REDACTED]" in witness["lines"]
+    assert (receipts[0] in witness["lines"]) == (variant not in {"missing_session", "wrong_peer"})
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        pytest.param({"client_addr": "192.0.2.8"}, id="wrong_host"),
+        pytest.param({"client_port": 65536}, id="invalid_port"),
+        pytest.param({"state": "idle"}, id="not_starting"),
+        pytest.param({"usename": "durable"}, id="named_role"),
+        pytest.param({"application_name": "dur053-k6-c-fixture"}, id="named_app"),
+    ],
+)
+def test_phase_c_pre_auth_exit_rejects_ineligible_backend(override: dict[str, str | int]) -> None:
+    # Exercise the predicate directly for identities filtered by the outer sampler.
+    host = "172.18.0.1"
+    smoke = Mock(spec=Deployment, trace_host=host)
+    trace = phase_c.Trace(smoke)
+    backend = {
+        **trace_backend(42, start="1970-01-01T00:01:40.010000Z"),
+        "client_addr": host,
+        **override,
+    }
+    addr, port = backend["client_addr"], backend["client_port"]
+    peer = f"{addr}({port})"
+    line = phase_c.STARTUP_LOG.fullmatch(
+        f"dur053-k6 64.2a {peer} 00000 100.020|LOG:  connection received: host={addr} port={port}"
+    )
+    assert line is not None
+    backend.update(
+        vanished_at_us=100_100_000, startup_log={"peer": peer, "high_water_us": 100_101_000}
+    )
+    assert not trace.pre_auth_exit(backend, [line]), "accepted an ineligible pre-auth startup"
+
+
+@pytest.mark.parametrize(
+    ("server", "variant"),
+    [
+        ("sink", "matched"),
+        *(
+            ("engine", variant)
+            for variant in (
+                "matched",
+                "before_window",
+                "after_window",
+                "wrong_role",
+                "wrong_app",
+                "wrong_server",
+                "wrong_port",
+                "wrong_host",
+                "wrong_sqlstate",
+                "missing_socket",
+            )
+        ),
+    ],
+)
+def test_phase_c_vanished_denial_probe_requires_witness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: str, variant: str
+) -> None:
+    backend = {
+        **trace_backend(504, start="1970-01-01T00:01:40.020000Z"),
+        "client_addr": "172.18.0.1",
+        "client_port": 50572,
+    }
+    trace, _ = synthetic_trace(
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(50_000, backend, server=server),
+        trace_snapshot(100_000, server=server),
+    )
+    start = 100_030_000 if variant == "before_window" else 100_000_000
+    end = 100_010_000 if variant == "after_window" else 100_080_000
+    monkeypatch.setattr(
+        phase_c.time, "time_ns", Mock(side_effect=[start * 1000, end * 1000]), raising=False
+    )
+    smoke: Any = trace.smoke
+    smoke.trace_host = "192.0.2.8" if variant == "wrong_host" else "172.18.0.1"
+    probe_server = "sink" if variant == "wrong_server" else server
+    role, app = phase_c.DENIAL_PROBES[probe_server]
+    code = "42501" if variant == "wrong_sqlstate" else "28P01"
+    socket_witness = {
+        "client_addr": backend["client_addr"],
+        "client_port": 50573 if variant == "wrong_port" else 50572,
+        "role": "unexpected" if variant == "wrong_role" else role,
+        "application": "unexpected" if variant == "wrong_app" else app,
+    }
+    smoke.go.return_value = {
+        "code": code,
+        "rejected_connection": None if variant == "missing_socket" else socket_witness,
+    }
+    assert trace.denial_probe(probe_server, "probe-dsn?sslmode=verify-full", {}) == code
+    smoke.go.assert_called_once_with(
+        "probe",
+        DSN=f"probe-dsn?sslmode=verify-full&application_name={app}",
+        Probe="update",
+        Grant={},
+        TraceSocket=True,
+    )
+
+    if variant == "matched":
+        sample_synthetic(trace, server)
+        trace.finish()
+        result = json.loads((tmp_path / phase_c.TRACE_FILE).read_bytes())
+        [witness] = result["denial_probes"]
+        [terminal] = result["startups"][0]["terminal_startups"]
+        assert result["rejections"] == []
+        assert terminal["resolution"] == "probe_rejected"
+        assert terminal["sqlstate"] == witness["sqlstate"] == "28P01"
+        assert (terminal["role"], terminal["application"]) == (role, app)
+        assert (terminal["probe_started_us"], terminal["probe_ended_us"]) == (start, end)
+        assert trace.rows[0][server]["total"] == 1
+        smoke.startup_logs.assert_not_called()
+    else:
+        try:
+            sample_synthetic(trace, server)
+        except SmokeFailure as error:
+            assert str(error) == "DB_STARTUP_VANISHED_" + server.upper()
+        else:
+            pytest.fail("accepted invalid denial-probe startup evidence")
+        assert trace.startups[0]["terminal_startups"] == []
+        [last_row] = trace.rejections[0]["vanished_backends"]
+        assert all(last_row[key] == value for key, value in backend.items())
+
+
 def test_phase_c_attributed_startup_vanish_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, _ = synthetic_trace(
         tmp_path,
         monkeypatch,
-        trace_snapshot(0, *(trace_backend(pid) for pid in (42, 43, 44))),
+        trace_snapshot(
+            0, *(trace_backend(pid, start="1970-01-01T00:01:39.980000Z") for pid in (42, 43, 44))
+        ),
         trace_snapshot(100_000),
     )
     smoke: Any = trace.smoke
-    smoke.k.return_value = registered_sink()
+    trace.rollout_window = (99_900_000, 101_000_000)
+    smoke.k.return_value = registered_sink(created="1970-01-01T00:01:39.950000Z")
     try:
         sample_synthetic(trace)
     except SmokeFailure as error:

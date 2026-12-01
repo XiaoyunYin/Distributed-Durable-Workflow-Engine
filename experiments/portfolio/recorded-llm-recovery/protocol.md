@@ -307,6 +307,8 @@ the stub. The runner must have at least 4 logical CPUs, 12 GiB RAM and
 20 GiB free disk after checkout, with at least 10 GiB free before each
 cell. No cloud services, paid runners or K jobs or ledger time are used.
 
+**2026-11-30 pre-qualification amendment (R467).** CPU requests are 500m each for runtime, PostgreSQL and Kafka, 250m for worker, 100m for stub, and 25m each for wrong-pod, outside, dns-decoy, probe and egress-init. Memory requests equal the existing limits of 1 GiB each for runtime and PostgreSQL, 2 GiB for Kafka, 512 MiB for worker, and 256 MiB each for stub and helpers. All limits are unchanged. Explicit requests allow the cell and one overlapping replacement to fit on the single node after run 46405177510 stopped at Insufficient cpu.
+
 - **Order and denominator.** One qualification job runs C0–C4 then B0–B5
   once each. One later measured job runs that order three times on the
   same host, yielding **33 scheduled cells**, **three workflows and three

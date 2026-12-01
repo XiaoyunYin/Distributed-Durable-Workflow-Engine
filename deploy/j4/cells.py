@@ -6,11 +6,13 @@ import json
 import time
 
 from deploy.j4.checker import check
-from deploy.j4.evidence import SECOND, read_jsonl, write_json
+from deploy.j4.evidence import CELL, SECOND, read_jsonl, write_json
 from deploy.j4.host import DEFINITION, PROVIDER, request, wait_for
 from deploy.j4.qualification import live_clock_proof, require_clock_continuity
 
 CUTS = {"C1", "C2", "C4", "B1", "B2", "B3"}
+# Leave time for the B4 terminal window and both duplicate-delivery observations.
+CELL_SETUP_SECONDS = 110
 TERMINAL = {"SUCCEEDED", "FAILED", "REJECTED", "CANCELED", "ABANDONED"}
 KILL_SCRIPT = """
 pid="$1"
@@ -144,6 +146,7 @@ class Cell:
         return live_clock_proof({k: self.t.ports[k] for k in ("runtime", "worker", "stub")})
 
     def submit(self):
+        self.host.mark("cell.submit")
         fixture = case_input(self.arm)
         body = {
             "workflow_id": self.workflow,
@@ -177,6 +180,7 @@ class Cell:
         return self.t.object("pod", "worker")["status"]["containerStatuses"][0]
 
     def worker_identity(self):
+        self.host.mark("cell.worker-identity")
         status = self.container_status()
         raw = status["containerID"]
         container = raw.removeprefix("containerd://")
@@ -193,6 +197,7 @@ class Cell:
         return container, pid, stat.rsplit(")", 1)[1].split()[19]
 
     def cut(self, old_health, target):
+        self.host.mark("cell.kill-boundary")
         old, pid, start = target
         old_session = old_health["process_session"]
         deadline = self.run.get("submit", {}).get("accepted_ns", time.monotonic_ns()) + 30 * SECOND
@@ -226,6 +231,7 @@ class Cell:
             # B3's acknowledgment is the fully received headers timestamp.
             cut["boundary_ns"] = origin
         cut["request_ns"] = time.monotonic_ns()
+        self.host.mark("cell.kill")
         self.host.cmd(
             [
                 "docker",
@@ -268,6 +274,7 @@ class Cell:
                 return None
             return container, health
 
+        self.host.mark("cell.replacement")
         container, health = wait_for(
             replaced, cut["death_ns"] + 18 * SECOND, "J4 replacement readiness", interval=0.1
         )
@@ -286,6 +293,7 @@ class Cell:
         self.t.verify_worker(health)
 
     def terminal(self):
+        self.host.mark("cell.terminal")
         prior = self.run["submit"]["request_ns"]
         limit = (
             self.run["submit"]["accepted_ns"] + (120 if self.arm.startswith("B") else 90) * SECOND
@@ -304,6 +312,7 @@ class Cell:
         self.run["terminal_db"] = terminal
 
     def redeliver(self, latest: int) -> dict:
+        self.host.mark("cell.redelivery")
         rows = read_jsonl(self.t.broker_file)
         original = next(r for r in rows if r["kind"] == "notice" and r["offset"] == 0)
         ordinal = len(self.run["redelivery"]) + 1
@@ -375,6 +384,7 @@ class Cell:
                 sleep_until(latest + SECOND)
                 second = self.redeliver(latest + 3 * SECOND)
                 end = max(latest + 10 * SECOND, second["ack_ns"] + 5 * SECOND)
+        self.host.mark("cell.final-observation")
         sleep_until(end)
         # Results and task publications can finish just after the terminal state.
         sample = self.t.snapshot()
@@ -383,9 +393,10 @@ class Cell:
         self.run["clock_end"] = self.clocks()
         require_clock_continuity(self.run["clock_start"], self.run["clock_end"])
         self.persist()
+        self.host.mark("cell.checker")
         return check(self.run)
 
-    def run_case(self, selection, revision):
+    def prepare(self, selection, revision):
         self.t.setup_infra()
         self.t.seed()
         self.t.start_runtime(selection, revision)
@@ -393,7 +404,9 @@ class Cell:
         self.t.verify_worker(worker)
         self.t.parity()
         self.t.start_broker()
+        self.host.mark("cell.clock-attestation")
         self.run["clock_start"] = self.clocks()
+        self.host.mark("cell.image-attestation")
         images = {
             role: self.t.image_id(role)
             for role in (
@@ -416,6 +429,17 @@ class Cell:
         target = self.worker_identity() if self.arm in CUTS else None
         if self.arm == "C4":
             self.cut(worker, target)
+        return worker, target
+
+    def run_case(self, selection, revision):
+        cell_deadline = self.host.deadline_ns
+        self.host.deadline_ns = cell_deadline - (CELL - CELL_SETUP_SECONDS) * SECOND
+        try:
+            worker, target = self.prepare(selection, revision)
+            self.host.mark("cell.setup-deadline")
+            self.host.seconds(1)
+        finally:
+            self.host.deadline_ns = cell_deadline
         self.submit()
         if target and self.arm != "C4":
             self.cut(worker, target)

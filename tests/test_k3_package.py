@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import dur053_k3 as driver  # noqa: E402
 import dur053_k3_policy as policy  # noqa: E402
+from dur053_k6_b_evidence import SmokeFailure  # noqa: E402
 
 
 def fixture() -> tuple[list[dict], dict]:
@@ -23,6 +26,90 @@ def fixture() -> tuple[list[dict], dict]:
         .replace("dur053/worker:UNBOUND", "localhost:5001/worker@sha256:" + "b" * 64)
     )
     return json.loads(text), json.loads((ROOT / "deploy/k8s/connection-budget.json").read_text())
+
+
+class K3DownloadTests(unittest.TestCase):
+    url = "https://user:fixture-password@get.helm.sh:443/private/asset?token=fixture-token"
+    asset = b"locked asset"
+    checksum = hashlib.sha256(asset).hexdigest()
+
+    def http_error(self, status: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(self.url, status, "fixture error", None, io.BytesIO())
+
+    def test_transient_http_error_then_success(self) -> None:
+        for status in (429, 500, 502, 503, 504):
+            with (
+                self.subTest(status=status),
+                patch.object(
+                    driver.urllib.request,
+                    "urlopen",
+                    side_effect=[self.http_error(status), io.BytesIO(self.asset)],
+                ) as request,
+                patch.object(driver.time, "sleep") as sleep,
+            ):
+                self.assertEqual(driver.download(self.url, self.checksum), self.asset)
+                self.assertEqual(request.call_args_list, [call(self.url, timeout=60)] * 2)
+                sleep.assert_called_once_with(2)
+
+    def test_exhausted_http_retries_report_only_status_and_host(self) -> None:
+        with (
+            patch.object(
+                driver.urllib.request,
+                "urlopen",
+                side_effect=[self.http_error(503) for _ in range(3)],
+            ) as request,
+            patch.object(driver.time, "sleep") as sleep,
+            self.assertRaisesRegex(SmokeFailure, r"^DOWNLOAD_HTTP_503 get\.helm\.sh$"),
+        ):
+            driver.download(self.url, self.checksum)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+
+    def test_nontransient_http_error_fails_immediately(self) -> None:
+        for status in (401, 403, 404, 501):
+            with (
+                self.subTest(status=status),
+                patch.object(
+                    driver.urllib.request, "urlopen", side_effect=self.http_error(status)
+                ) as request,
+                patch.object(driver.time, "sleep") as sleep,
+                self.assertRaisesRegex(SmokeFailure, rf"^DOWNLOAD_HTTP_{status} get\.helm\.sh$"),
+            ):
+                driver.download(self.url, self.checksum)
+            request.assert_called_once_with(self.url, timeout=60)
+            sleep.assert_not_called()
+
+    def test_url_error_and_timeout_share_bounded_retries(self) -> None:
+        with (
+            patch.object(
+                driver.urllib.request,
+                "urlopen",
+                side_effect=[
+                    urllib.error.URLError(self.url),
+                    TimeoutError(self.url),
+                    urllib.error.URLError(self.url),
+                ],
+            ) as request,
+            patch.object(driver.time, "sleep") as sleep,
+            self.assertRaisesRegex(SmokeFailure, r"^DOWNLOAD_URLERROR get\.helm\.sh$"),
+        ):
+            driver.download(self.url, self.checksum)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(5)])
+
+    def test_checksum_mismatch_fails_immediately(self) -> None:
+        with (
+            patch.object(
+                driver.urllib.request, "urlopen", return_value=io.BytesIO(b"corrupt")
+            ) as request,
+            patch.object(driver.time, "sleep") as sleep,
+            self.assertRaisesRegex(
+                ValueError, "^K3 guard: download-checksum$", msg="checksum mismatch accepted"
+            ),
+        ):
+            driver.download(self.url, self.checksum)
+        request.assert_called_once_with(self.url, timeout=60)
+        sleep.assert_not_called()
 
 
 class K3PolicyTests(unittest.TestCase):
@@ -234,10 +321,6 @@ class K3PolicyTests(unittest.TestCase):
             self.assertEqual(
                 policy.artifact_hashes(root), {"data": hashlib.sha256(b"evidence").hexdigest()}
             )
-        with patch.object(driver.urllib.request, "urlopen") as request:
-            request.return_value.__enter__.return_value.read.return_value = b"corrupt"
-            with self.assertRaises(ValueError, msg="checksum mismatch accepted"):
-                driver.download("https://example.invalid", "0" * 64)
 
     def test_driver_live_guards(self) -> None:
         import os

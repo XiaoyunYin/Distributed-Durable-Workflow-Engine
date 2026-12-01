@@ -141,6 +141,7 @@ func cloneEvent(event state.OutboxEvent) state.OutboxEvent {
 }
 
 type RelayConfig struct {
+	FullBatchLoop      bool
 	OwnerID            string
 	PartitionID        *int16
 	BatchSize          int
@@ -161,7 +162,10 @@ type RelayConfig struct {
 	// the poll fallback still owns correctness.
 	OnNotification func()
 	Tracing        *telemetry.Tracing
+	Metrics        *telemetry.Metrics
 	Drain          <-chan struct{}
+	// ObserveStage is an optional qualification witness for recorded timings.
+	ObserveStage func(telemetry.Stage, time.Duration)
 }
 
 type Relay struct {
@@ -204,12 +208,14 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 	}
 	var events []state.OutboxEvent
 	var err error
+	started := r.Config.Metrics.StartStage()
 	if r.Config.PartitionID == nil {
 		events, err = r.Store.ClaimOutbox(ctx, r.Config.OwnerID, r.Config.BatchSize, r.Config.ClaimLease)
 	} else {
 		events, err = r.Store.ClaimOutboxForPartition(ctx, r.Config.OwnerID, r.Config.BatchSize,
 			r.Config.ClaimLease, *r.Config.PartitionID)
 	}
+	r.observeStageSince(telemetry.StageRelayClaim, started)
 	if err != nil {
 		return RelayReport{}, err
 	}
@@ -242,13 +248,16 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 			}
 			return report, err
 		}
-		if err := r.Store.CapturePublicationStart(eventCtx, event); err != nil {
+		started := r.Config.Metrics.StartStage()
+		err := r.Store.CapturePublicationStart(eventCtx, event)
+		r.observeStageSince(telemetry.StageRelayCaptureStart, started)
+		if err != nil {
 			if span != nil {
 				span.End()
 			}
 			return report, err
 		}
-		publishErr := r.Broker.Publish(eventCtx, event)
+		publishErr := r.publish(eventCtx, event)
 		if publishErr == nil {
 			if err := r.publicationBoundary("after_broker_ack", event); err != nil {
 				if span != nil {
@@ -256,8 +265,7 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 				}
 				return report, err
 			}
-			if err := r.Store.FinalizeOutboxPublication(eventCtx, event.EventID, r.Config.OwnerID,
-				event.RelayAttempts, true, "", 0); err != nil {
+			if err := r.finalizePublication(eventCtx, event, true, "", 0); err != nil {
 				if span != nil {
 					span.End()
 				}
@@ -269,8 +277,7 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 			report.Published++
 			continue
 		}
-		if err := r.Store.FinalizeOutboxPublication(eventCtx, event.EventID, r.Config.OwnerID,
-			event.RelayAttempts, false, publishErr.Error(), r.Config.RetryBackoff); err != nil {
+		if err := r.finalizePublication(eventCtx, event, false, publishErr.Error(), r.Config.RetryBackoff); err != nil {
 			if span != nil {
 				span.End()
 			}
@@ -323,31 +330,24 @@ func (r *Relay) Run(ctx context.Context) error {
 		return nil
 	default:
 	}
-	r.runOnceAndReportError(ctx)
+	r.observeStage(telemetry.StageRelayStartup, 0)
+	r.RunWakeup(ctx)
 	ticker := time.NewTicker(r.Config.PollInterval)
 	defer ticker.Stop()
 	for {
+		started := r.Config.Metrics.StartStage()
+		stage := telemetry.StageRelayWaitPoll
 		select {
 		case <-r.Config.Drain:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			r.runOnceAndReportError(ctx)
 		case <-wakeups:
-			r.runOnceAndReportError(ctx)
+			stage = telemetry.StageRelayWaitNotify
 		}
-	}
-}
-
-func (r *Relay) runOnceAndReportError(ctx context.Context) {
-	if _, err := r.RunOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		r.errorMu.Lock()
-		r.runErrors++
-		r.errorMu.Unlock()
-		if r.Config.OnError != nil {
-			r.Config.OnError(err)
-		}
+		r.observeStageSince(stage, started)
+		r.RunWakeup(ctx)
 	}
 }
 

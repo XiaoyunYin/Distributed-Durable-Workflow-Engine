@@ -14,8 +14,61 @@ import tempfile
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[1]
+CPU_OVERAGE_REASON = "generator CPU exceeded 80% for more than 1% of the measurement window"
+MAX_SUB_INTERVAL_CPU_INVALID = 5
+
+
+def classify_run(
+    returncode: int, summary_file: bytes | None, stdout: str
+) -> Literal["pass", "sub_interval_cpu_invalid", "fail"]:
+    try:
+        summary = json.loads(summary_file if summary_file is not None else stdout)
+    except ValueError:
+        return "fail"
+    if not isinstance(summary, dict) or not isinstance(cpu := summary.get("generator_cpu"), dict):
+        return "fail"
+    if (
+        returncode == 0
+        and summary_file is not None
+        and summary.get("status") == cpu.get("status") == "PASS"
+    ):
+        return "pass"
+    if (
+        returncode != 1
+        or summary.get("status") != "FAIL"
+        or cpu.get("status") != "FAIL"
+        or summary.get("invalid_reason") != CPU_OVERAGE_REASON
+        # The nested reason can also expose R168's CPU sample coverage failure.
+        or cpu.get("invalid_reason", CPU_OVERAGE_REASON) != CPU_OVERAGE_REASON
+    ):
+        return "fail"
+
+    window = cpu.get("window_seconds")
+    interval = cpu.get("sampling_interval_ms")
+    samples = cpu.get("samples")
+    if (
+        type(window) not in (int, float)
+        or type(interval) is not int
+        or not 0 < window * 1000 < interval
+        or not isinstance(samples, list)
+        or len(samples) != 1
+        or not isinstance(samples[0], dict)
+    ):
+        return "fail"
+    expected_outcomes = {
+        "accepted": 1,
+        "rejected": 0,
+        "ambiguous": 0,
+        "generator_capacity_missed": 0,
+    }
+    for key, expected in expected_outcomes.items():
+        actual = summary.get(key)
+        if type(actual) is not int or actual != expected:
+            return "fail"
+    return "sub_interval_cpu_invalid"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -56,6 +109,7 @@ def main() -> int:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     failures = 0
+    sub_interval_cpu_invalid = 0
     count = 1000
     started = datetime.now(UTC)
     try:
@@ -115,31 +169,27 @@ def main() -> int:
                         str(output),
                     ],
                     env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
+                    capture_output=True,
                     text=True,
                     timeout=10,
                     check=False,
                 )
                 summary_path = Path(str(output) + ".summary.json")
-                if result.returncode != 0 or not summary_path.is_file():
+                summary_file = summary_path.read_bytes() if summary_path.is_file() else None
+                verdict = classify_run(result.returncode, summary_file, result.stdout)
+                if verdict == "sub_interval_cpu_invalid":
+                    sub_interval_cpu_invalid += 1
+                elif verdict == "fail":
                     failures += 1
                     if failures <= 5:
+                        summary_output = (
+                            result.stdout
+                            if summary_file is None
+                            else summary_file.decode("utf-8", errors="replace")
+                        )
                         print(
                             f"FAIL {run_id}: exit={result.returncode} "
-                            f"output={result.stdout.strip()}"
-                        )
-                    continue
-                summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                if (
-                    summary.get("status") != "PASS"
-                    or summary.get("generator_cpu", {}).get("status") != "PASS"
-                ):
-                    failures += 1
-                    if failures <= 5:
-                        print(
-                            f"FAIL {run_id}: status={summary.get('status')} "
-                            f"cpu={summary.get('generator_cpu')}"
+                            f"output={summary_output.strip()} stderr={result.stderr.strip()}"
                         )
     finally:
         server.shutdown()
@@ -149,12 +199,14 @@ def main() -> int:
     source_commit = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
+    passed = failures == 0 and sub_interval_cpu_invalid <= MAX_SUB_INTERVAL_CPU_INVALID
     record = {
         "schema": "dur050-loadgen-cpu-window-campaign.v1",
         "classification": "VALIDATION ONLY - NOT CAPACITY RESULTS",
-        "status": "PASS" if failures == 0 else "FAIL",
+        "status": "PASS" if passed else "FAIL",
         "runs": count,
         "failed_runs": failures,
+        "sub_interval_cpu_invalid": sub_interval_cpu_invalid,
         "cpu_affinity": sorted(selected),
         "host_platform": platform.platform(),
         "source_commit": source_commit,
@@ -166,12 +218,16 @@ def main() -> int:
     if args.record_json:
         args.record_json.parent.mkdir(parents=True, exist_ok=True)
         args.record_json.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    if failures:
+    if not passed:
         raise SystemExit(
-            f"single-request loop: {failures}/{count} failed on CPUs {sorted(selected)}"
+            f"single-request loop: {failures}/{count} failed on CPUs {sorted(selected)}; "
+            f"{sub_interval_cpu_invalid=} (limit {MAX_SUB_INTERVAL_CPU_INVALID})"
         )
     print(json.dumps(record, sort_keys=True))
-    print(f"PASS: {count}/{count} single-request runs; failures=0; CPU affinity={sorted(selected)}")
+    print(
+        f"PASS: {count} single-request runs; failures=0; {sub_interval_cpu_invalid=}; "
+        f"CPU affinity={sorted(selected)}"
+    )
     return 0
 
 

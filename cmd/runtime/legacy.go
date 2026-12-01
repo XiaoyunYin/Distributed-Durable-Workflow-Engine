@@ -23,6 +23,12 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 	if len(observationStops) != 0 {
 		stopObservation = observationStops[0]
 	}
+	relayConfig, err := runtimeRelayConfigFromEnvironment()
+	if err != nil {
+		slog.Error("invalid runtime relay configuration", "error", err)
+		stopObservation()
+		os.Exit(1)
+	}
 	flagMode := flag.ExitOnError
 	if os.Getenv("DUR053_K4_CAMPAIGN") == "1" {
 		flagMode = flag.ContinueOnError
@@ -47,7 +53,7 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 	// Demand did not exist before K2; it has one identical read-only process
 	// in both campaign arms. Legacy lifecycle flags affect the application roles.
 	if roles["demand"] {
-		if err := serveLifecycle(ctx); err != nil {
+		if err := serveLifecycleWithRelayConfig(ctx, relayConfig); err != nil {
 			slog.Error("demand stopped", "error", err)
 			stopObservation()
 			os.Exit(1)
@@ -61,8 +67,14 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 		stopObservation()
 		os.Exit(1)
 	}
+	generation, err := transport.ConsumerGenerationFromEnvironment()
+	if err != nil {
+		slog.Error("invalid Kafka consumer generation", "error", err)
+		stopObservation()
+		os.Exit(1)
+	}
 	role := envOrDefault("RUNTIME_ROLE", "runtime")
-	metrics := telemetry.New(role)
+	metrics := telemetry.NewWithStageTimings(role, relayConfig.stageTimings)
 	tracing, tracingErr := telemetry.NewTracing(context.Background(), "durable-runtime-"+role, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 	if tracingErr != nil {
 		slog.Error("runtime tracing initialization failed", "error", tracingErr)
@@ -92,7 +104,7 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 		defer store.Close()
 		handler = newHandlerWithMetrics(role, store, metrics, tracing)
 	}
-	handler = lifecycleHandlerWithAPI(role, store, metrics, tracing, nil, api.NewServer(store).WithRoutes(routes).WithAuthentication(reviewer).WithTracing(tracing).Handler(), routes == api.RoutesCombined)
+	handler = lifecycleHandlerWithAPI(role, store, metrics, tracing, nil, api.NewServer(store).WithConsumerGeneration(generation).WithRoutes(routes).WithAuthentication(reviewer).WithTracing(tracing).Handler(), routes == api.RoutesCombined)
 	server := &http.Server{
 		Addr:              *addr,
 		Handler:           handler,
@@ -129,7 +141,9 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 		}()
 	}
 	if store != nil && roles["ingestor"] {
-		go func() { _ = runIngestor(ctx, nil, store, splitBrokers(os.Getenv("KAFKA_BOOTSTRAP_SERVERS")), wake) }()
+		go func() {
+			_ = runIngestor(ctx, nil, store, splitBrokers(os.Getenv("KAFKA_BOOTSTRAP_SERVERS")), wake, generation)
+		}()
 	}
 	var broker transport.Broker
 	if store != nil && roles["relay"] {
@@ -143,7 +157,9 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 				os.Exit(1)
 			}
 			relay := transport.NewRelay(store, broker, transport.RelayConfig{OwnerID: state.NewID(),
-				Tracing: tracing,
+				FullBatchLoop: relayConfig.fullBatchLoop,
+				Tracing:       tracing,
+				Metrics:       metrics,
 				OnError: func(err error) {
 					metrics.RecordRelayFailure()
 					slog.Warn("runtime Kafka relay pass failed", "error", err)

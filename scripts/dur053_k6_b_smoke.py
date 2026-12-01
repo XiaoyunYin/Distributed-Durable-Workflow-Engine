@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -46,7 +46,9 @@ SAFE_CODE = re.compile(r"[A-Z][A-Z_0-9]{2,95}")
 LEGACY_ENV_NAMES = {
     "J4_PROVIDER_RESILIENCE",
     "J4_RECORDED_LLM_ACTIVITY",
+    "RUNTIME_J9A_STAGE_TIMINGS",
     "RUNTIME_PUBLIC_API_AUTH",
+    "RUNTIME_RELAY_FULL_BATCH_LOOP",
     "RUNTIME_TIMEOUT_RETRY_POLICY",
 }
 
@@ -63,6 +65,7 @@ def legacy_env(spec: dict) -> dict[str, str]:
             require(not container.get("envFrom"), "K6_LEGACY_OPAQUE_ENV")
             for entry in container.get("env", []):
                 name = entry["name"]
+                require(name != "RUNTIME_KAFKA_GENERATION", "K6_KAFKA_GENERATION")
                 if name in LEGACY_ENV_NAMES:
                     require(
                         entry.get("value") == "0" and "valueFrom" not in entry,
@@ -138,6 +141,7 @@ class Smoke:
         isolated: bool = False,
         codes: tuple[int, ...] = (0,),
         kubectl_exec: bool = False,
+        capture_status: Callable[[int | None, bytes], None] | None = None,
     ) -> bytes:
         remaining = (self.deadline - datetime.now(UTC)).total_seconds()
         require(remaining > 0, "ENGINEERING_DEADLINE")
@@ -151,10 +155,14 @@ class Smoke:
                 timeout=min(timeout, remaining),
                 check=False,
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
+            if capture_status is not None:
+                capture_status(None, error.stderr or b"")
             raise SmokeFailure(f"{stage}_TIMEOUT") from None
         except OSError:
             raise SmokeFailure(f"{stage}_UNAVAILABLE") from None
+        if capture_status is not None:
+            capture_status(result.returncode, result.stderr)
         if result.returncode not in codes:
             # Credential-bearing subprocesses can print arbitrary data.
             # Keep only fixed diagnostics and never their stdout/stderr.

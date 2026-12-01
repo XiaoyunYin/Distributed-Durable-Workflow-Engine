@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
 import time
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from workers.recorded_wire import (
@@ -262,18 +264,30 @@ class StubHandler(BaseHTTPRequestHandler):
             journal.record("close", seq, disposition=disposition)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cells", type=Path, required=True)
     parser.add_argument("--journal", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     cells = strict_json(args.cells.read_bytes())
     if not isinstance(cells, dict):
         raise ValueError("expected a J4 cell map")
     journal = ReceiptJournal(args.journal, BOOT_ID.read_text().strip())
     try:
         with StubServer(("0.0.0.0", STUB_PORT), journal, cells) as server:
+            stopping = False
+
+            def stop(_signum: int, _frame: FrameType | None) -> None:
+                nonlocal stopping
+                if not stopping:
+                    stopping = True
+                    # shutdown waits for serve_forever, so it cannot run on that thread.
+                    threading.Thread(target=server.shutdown, name="j4-stub-shutdown").start()
+
+            for signum in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(signum, stop)
             server.serve_forever()
+        # server_close joins the non-daemon request threads before closing the journal.
     finally:
         journal.close()
 

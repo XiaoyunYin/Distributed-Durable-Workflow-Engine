@@ -24,6 +24,7 @@ import zipfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dur053_k3_policy import (
     application_groups_absent,
@@ -41,6 +42,7 @@ from dur053_k3_policy import (
     supported,
     terminal_report,
 )
+from dur053_k6_b_evidence import SmokeFailure
 from dur053_prerequisites import export_witness, trace_document
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,10 +63,32 @@ def save(path: Path, value: Any) -> None:
 
 
 def download(url: str, sha256: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
-    require(hashlib.sha256(data).hexdigest() == sha256, "download-checksum")
-    return data
+    for delay in (2, 5, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                data = response.read()
+        except urllib.error.HTTPError as error:
+            status = error.code
+            with suppress(OSError):
+                error.close()
+            reason = f"DOWNLOAD_HTTP_{status}"
+            if status not in {429, 500, 502, 503, 504}:
+                break
+        except (urllib.error.URLError, TimeoutError):
+            reason = "DOWNLOAD_URLERROR"
+        else:
+            require(hashlib.sha256(data).hexdigest() == sha256, "download-checksum")
+            return data
+        if delay is not None:
+            time.sleep(delay)
+
+    host = ""
+    with suppress(ValueError):
+        host = urlsplit(url).hostname or ""
+    if not re.fullmatch(r"[a-z0-9.:-]+", host):
+        host = "unknown-host"
+    # K6 retains SmokeFailure reasons only after its existing credential scan.
+    raise SmokeFailure(f"{reason} {host}")
 
 
 def elapsed_live_seconds(scenario: str, cluster_started: bool, cleanup_seconds: int) -> int:

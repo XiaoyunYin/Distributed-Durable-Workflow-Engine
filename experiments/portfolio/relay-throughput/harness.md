@@ -1,0 +1,75 @@
+# J9a harness
+
+The harness implements the original [registration](protocol.md). The
+accepted J2 run is 46167877628, attempt 1. J2's repository tools are pinned
+to `df1bc3117d0d903a69b4a052aa61f95f30a3ffa8`. The historical bridge uses
+the rebuilt J2 runtime, worker, exporter, and checker pins. The candidate
+uses a single runtime OCI layout built in qualification and restored by
+digest in each pair. Both candidate arms use the same worker, J2 sender,
+resource settings, and timing switch.
+
+The seed is generated from the accepted job-1 grid A archive. Replay
+binds the archive hash and the canonical ordered manifest hash
+`4bc691961defc24b24eb11a90353b3fb15184f751891352253e6e3f136148cce`.
+The builder selects the lowest 600 reconciled workflow IDs, requires six
+originally published outbox rows for each, and keeps their IDs, payloads,
+types, topics, revisions, and database creation times. Restore uses an
+empty migrated database with the original workflow and definition
+parents. Fresh topic identities and offsets, initial claimable rows, the
+fsynced DB-clock marker and release bracket, raw stage observations,
+durable final rows, and all broker offsets support the rate replay.
+
+Qualification runs both diagnostic arms with a five-second CPU profile
+and two goroutine snapshots through the private pprof handler. It exercises
+the no-arrivals, short-claim, failing-broker, claim-error,
+finalization-error, cancellation, and drain controls. The registered
+workflow run reuses J2's precommitted sender, checked expiry, and quiet
+drain replay. It retains running relay scrape cuts, the independently
+recomputed checker receipt, and workflow spans. Rated pairs have active
+profiling disabled. SQL plans are
+conditional on stage evidence identifying a SQL hotspot. There is no
+tuning candidate in the initial campaign.
+
+## Offline verification
+
+```sh
+GOMAXPROCS=2 go run -p 1 ./cmd/j9a-harness dry-run
+GOMAXPROCS=2 go test -p 1 ./internal/j9aharness ./cmd/j9a-harness
+```
+
+Open each reviewed ZIP with `python scripts/j9a_packet.py unpack ZIP DIR`.
+Replay measurement using the pinned J2 source and the external SHA-256 of
+each evidence index. Each path below is the packet's inner `evidence`
+directory.
+
+```sh
+python scripts/j9a_replay.py --binary ./j9a-harness --j2-source ./j9a-j2-source \
+  --pair pair-1/evidence "$INDEX_1" --pair pair-2/evidence "$INDEX_2" \
+  --pair pair-3/evidence "$INDEX_3" --bridge bridge/evidence "$BRIDGE_INDEX"
+```
+
+The forecast is 125/150 minutes for qualification, 195/210 per pair, and
+110/120 for the bridge. The initial total is 820 forecast runner minutes
+under a 900-minute cap. Optional tuning confirmation adds up to three
+195/210-minute pairs and requires a separately reviewed candidate. Each
+packet is bounded at 500 MiB compressed. Packet overflow preserves the
+bounded evidence already collected and records invalidity.
+
+## Hosted qualification
+
+After Claude reviews the exact candidate and the workflow is available
+on the repository's default branch, dispatch qualification with that
+candidate's reviewed ref and full commit SHA.
+
+```sh
+GOMAXPROCS=2 go run -p 1 ./cmd/j9a-harness dry-run
+gh workflow run j9a.yml --ref "$REVIEWED_REF" \
+  -f mode=qualification -f campaign="$CAMPAIGN" -f reviewed_head="$REVIEWED_HEAD"
+```
+
+Use an unused campaign ID beginning with `j9a-`. The qualification
+workflow uploads `j9a-qualification-<run>-0`. Review its replay verdict
+and the outer qualification receipt. Measurement subsequently takes the
+same head and campaign, that successful attempt-1 run ID, and the
+reviewed SHA-256 of `qualification.json`. A candidate change requires
+fresh qualification.

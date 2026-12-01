@@ -10,12 +10,19 @@ from pathlib import Path
 from typing import Any
 
 PROFILES = {"j4-core", "j4-b2"}
+RELAY_SWITCH = "RUNTIME_RELAY_FULL_BATCH_LOOP"
+RELAY_VALUE = "1"
+RELAY_READER = Path("cmd/runtime/relay_mode.go")
 
 
 @dataclass(frozen=True)
 class RelaySelection:
-    name: str
-    value: str
+    name: str = RELAY_SWITCH
+    value: str = RELAY_VALUE
+
+    def __post_init__(self) -> None:
+        if (self.name, self.value) != (RELAY_SWITCH, RELAY_VALUE):
+            raise ValueError(f"J4 requires {RELAY_SWITCH}={RELAY_VALUE}")
 
     def environment(self) -> dict[str, str]:
         return {self.name: self.value}
@@ -34,6 +41,25 @@ class RelaySelection:
         }:
             raise ValueError("J4 requires proof that this runtime selected repaired relay mode")
 
+    def confirm_health(
+        self, report: object, source_revision: str, runtime_image_id: str, expected_image_id: str
+    ) -> dict[str, object]:
+        if (
+            not isinstance(report, dict)
+            or report.get("status") != "ok"
+            or not {"relay_switch", "relay_value", "effective_relay_mode"} <= report.keys()
+        ):
+            raise ValueError("J4 runtime health requires an explicit relay switch, value and mode")
+        proof = {
+            "source_revision": source_revision,
+            "runtime_image_id": runtime_image_id,
+            "switch": report["relay_switch"],
+            "value": report["relay_value"],
+            "effective_relay_mode": report["effective_relay_mode"],
+        }
+        self.confirm(proof, source_revision, expected_image_id)
+        return proof
+
 
 def relay_selection(registry: object, name: str, value: str) -> RelaySelection:
     if not isinstance(registry, dict) or registry.get("schema_version") != 1:
@@ -41,8 +67,7 @@ def relay_selection(registry: object, name: str, value: str) -> RelaySelection:
     switches: Any = registry.get("switches")
     if not isinstance(switches, dict):
         raise ValueError("J4 qualification requires registered runtime switches")
-    if not re.fullmatch(r"[A-Z][A-Z0-9_]+", name):
-        raise ValueError("J4 qualification requires an explicit registered relay switch")
+    selection = RelaySelection(name, value)
     entry = switches.get(name)
     if not isinstance(entry, dict) or entry.get("task") != "J9a":
         raise ValueError("J4 qualification requires a J9a switch entry")
@@ -54,12 +79,25 @@ def relay_selection(registry: object, name: str, value: str) -> RelaySelection:
         or not isinstance(profiles, list)
         or any(not isinstance(profile, str) for profile in profiles)
         or not PROFILES.issubset(profiles)
-        or not isinstance(unset, str)
-        or value in {"", unset}
+        or unset != "0"
         or value not in values
     ):
         raise ValueError("J4 requires a declared J9a opt-in value for both J4 profiles")
-    return RelaySelection(name, value)
+    return selection
+
+
+def require_runtime_reader(source: Path) -> None:
+    # Reject a missing source binding before building images. Cell admission
+    # still requires the constructed relay to report its actual mode.
+    reader = source.read_text(encoding="utf-8")
+    if not all(
+        re.search(pattern, reader, re.MULTILINE)
+        for pattern in (
+            rf'^\s*relayFullBatchLoopEnv\s*=\s*"{RELAY_SWITCH}"\s*$',
+            r"^\s*relayValue, relayPresent := os\.LookupEnv\(relayFullBatchLoopEnv\)\s*$",
+        )
+    ):
+        raise ValueError("J4 requires the registered J9a runtime reader")
 
 
 def read_json(path: Path) -> object:
@@ -85,6 +123,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         selection = relay_selection(read_json(args.registry), args.switch, args.value)
+        require_runtime_reader(Path(__file__).resolve().parents[2] / RELAY_READER)
         selection.confirm(
             read_json(args.runtime_report), args.source_revision, args.runtime_image_id
         )
