@@ -5,12 +5,12 @@ import io
 import json
 import sys
 import tarfile
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -89,122 +89,131 @@ class _Opener:
         return io.BytesIO(outcome)
 
 
-def test_archive_618_then_success_passes_with_two_attempts() -> None:
-    blob, item = _archive()
-    opener = _Opener(_http_error(618), blob)
-    sleeps: list[float] = []
-    rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, sleeps.append)
-    assert rows[0]["ok"] is True
-    assert rows[0]["attempts"] == 2
-    assert opener.urls == [item["url"]] * 2, "retry must re-request the original URL"
-    assert len(sleeps) == 1
-
-
-@pytest.mark.parametrize(
-    "transient",
-    [_http_error(429), _http_error(503), URLError("reset"), TimeoutError("slow")],
-)
-def test_archive_other_transients_are_retried(transient: BaseException) -> None:
-    blob, item = _archive()
-    rows = lock_check.verify_archives(
-        {"tools": {"helm": item}}, _Opener(transient, blob), lambda _s: None
+def _unauthorized(challenge: str, digest: str) -> HTTPError:
+    return HTTPError(
+        "https://reg.example.test/v2/x/manifests/" + digest,
+        401,
+        "unauthorized",
+        {"www-authenticate": challenge},  # type: ignore[arg-type]
+        None,
     )
-    assert rows[0]["ok"] is True and rows[0]["attempts"] == 2
 
 
-def test_archive_repeated_618_fails_after_bound_and_main_writes_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _blob, item = _archive()
-    opener = _Opener(*[_http_error(618) for _ in range(lock_check.MAX_ATTEMPTS)])
-    rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, lambda _s: None)
-    assert rows[0]["ok"] is False
-    assert rows[0]["attempts"] == lock_check.MAX_ATTEMPTS
-    assert rows[0]["name"] == "helm" and rows[0]["url"] == item["url"]
-    assert "618" in rows[0]["error"]
-    lock_path = tmp_path / "lock.json"
-    lock_path.write_text(json.dumps({"images": {}, "node": "n", "tools": {"helm": item}}))
-    output = tmp_path / "out" / "report.json"
-    monkeypatch.setattr(lock_check, "verify", lambda _lock, _client: [])
-    monkeypatch.setattr(lock_check, "verify_archives", lambda _lock: rows)
-    monkeypatch.setattr(
-        sys, "argv", ["dur053_lock_check.py", "--lock", str(lock_path), "--output", str(output)]
-    )
-    assert lock_check.main() == 1
-    report = json.loads(output.read_text(encoding="utf-8"))
-    assert report["status"] == "FAIL"
-    failing = [row for row in report["results"] if not row["ok"]]
-    assert failing[0]["name"] == "helm" and failing[0]["url"] == item["url"]
-    capsys.readouterr()
+class ArchiveRetryTests(unittest.TestCase):
+    def test_618_then_success_passes_with_two_attempts(self) -> None:
+        blob, item = _archive()
+        opener = _Opener(_http_error(618), blob)
+        sleeps: list[float] = []
+        rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, sleeps.append)
+        self.assertTrue(rows[0]["ok"])
+        self.assertEqual(rows[0]["attempts"], 2)
+        self.assertEqual(opener.urls, [item["url"]] * 2, "retry must re-request the original URL")
+        self.assertEqual(len(sleeps), 1)
+
+    def test_other_transients_are_retried(self) -> None:
+        for transient in (
+            _http_error(429),
+            _http_error(503),
+            URLError("reset"),
+            TimeoutError("slow"),
+        ):
+            with self.subTest(transient=repr(transient)):
+                blob, item = _archive()
+                rows = lock_check.verify_archives(
+                    {"tools": {"helm": item}}, _Opener(transient, blob), lambda _s: None
+                )
+                self.assertTrue(rows[0]["ok"])
+                self.assertEqual(rows[0]["attempts"], 2)
+
+    def test_repeated_618_fails_after_bound_and_main_writes_report(self) -> None:
+        _blob, item = _archive()
+        opener = _Opener(*[_http_error(618) for _ in range(lock_check.MAX_ATTEMPTS)])
+        rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, lambda _s: None)
+        self.assertFalse(rows[0]["ok"])
+        self.assertEqual(rows[0]["attempts"], lock_check.MAX_ATTEMPTS)
+        self.assertEqual(rows[0]["name"], "helm")
+        self.assertEqual(rows[0]["url"], item["url"])
+        self.assertIn("618", rows[0]["error"])
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            lock_path = tmp / "lock.json"
+            lock_path.write_text(json.dumps({"images": {}, "node": "n", "tools": {"helm": item}}))
+            output = tmp / "out" / "report.json"
+            argv = ["dur053_lock_check.py", "--lock", str(lock_path), "--output", str(output)]
+            with (
+                mock.patch.object(lock_check, "verify", lambda _lock, _client: []),
+                mock.patch.object(lock_check, "verify_archives", lambda _lock: rows),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(sys, "stdout", io.StringIO()),
+            ):
+                self.assertEqual(lock_check.main(), 1)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "FAIL")
+        failing = [row for row in report["results"] if not row["ok"]]
+        self.assertEqual(failing[0]["name"], "helm")
+        self.assertEqual(failing[0]["url"], item["url"])
+
+    def test_permanent_errors_fail_immediately(self) -> None:
+        for code in (401, 403, 404):
+            with self.subTest(code=code):
+                _blob, item = _archive()
+                opener = _Opener(_http_error(code))
+                sleeps: list[float] = []
+                rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, sleeps.append)
+                self.assertFalse(rows[0]["ok"])
+                self.assertEqual(rows[0]["attempts"], 1)
+                self.assertEqual(len(opener.urls), 1)
+                self.assertEqual(sleeps, [])
+
+    def test_digest_mismatch_after_retry_still_fails(self) -> None:
+        blob, item = _archive()
+        item["sha256"] = "0" * 64
+        rows = lock_check.verify_archives(
+            {"tools": {"helm": item}}, _Opener(_http_error(618), blob), lambda _s: None
+        )
+        self.assertFalse(rows[0]["ok"])
+        self.assertEqual(rows[0]["attempts"], 2)
+        self.assertEqual(rows[0]["error"], "sha256 mismatch")
 
 
-@pytest.mark.parametrize("code", [401, 403, 404])
-def test_archive_permanent_error_fails_immediately(code: int) -> None:
-    _blob, item = _archive()
-    opener = _Opener(_http_error(code))
-    sleeps: list[float] = []
-    rows = lock_check.verify_archives({"tools": {"helm": item}}, opener, sleeps.append)
-    assert rows[0]["ok"] is False and rows[0]["attempts"] == 1
-    assert len(opener.urls) == 1 and not sleeps
-
-
-def test_archive_digest_mismatch_after_retry_still_fails() -> None:
-    blob, item = _archive()
-    item["sha256"] = "0" * 64
-    rows = lock_check.verify_archives(
-        {"tools": {"helm": item}}, _Opener(_http_error(618), blob), lambda _s: None
-    )
-    assert rows[0]["ok"] is False and rows[0]["attempts"] == 2
-    assert rows[0]["error"] == "sha256 mismatch"
-
-
-def test_token_503_then_success_passes() -> None:
+class TokenRetryTests(unittest.TestCase):
     challenge = 'Bearer realm="https://auth.example.test/token",service="reg",scope="pull"'
     digest = "sha256:" + "a" * 64
-    token_response = Mock(read=Mock(return_value=b'{"token": "tok"}'))
-    ok = Mock(status=200, headers={"Docker-Content-Digest": digest})
-    unauthorized = HTTPError(
-        "https://reg.example.test/v2/x/manifests/" + digest,
-        401,
-        "unauthorized",
-        {"www-authenticate": challenge},  # type: ignore[arg-type]
-        None,
-    )
-    calls: list[str] = []
-    outcomes = iter([unauthorized, _http_error(503), token_response, ok])
 
-    def opener(request: object, timeout: int = 0) -> object:
-        calls.append(request.full_url)  # type: ignore[attr-defined]
-        outcome = next(outcomes)
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
+    def test_token_503_then_success_passes(self) -> None:
+        token_response = Mock(read=Mock(return_value=b'{"token": "tok"}'))
+        ok = Mock(status=200, headers={"Docker-Content-Digest": self.digest})
+        calls: list[str] = []
+        outcomes = iter(
+            [_unauthorized(self.challenge, self.digest), _http_error(503), token_response, ok]
+        )
 
-    client = lock_check.RegistryClient(opener=opener, sleep=lambda _s: None)
-    status, _headers = client.head("reg.example.test", "x", digest)
-    assert status == 200
-    assert len([url for url in calls if url.startswith("https://auth.example.test/")]) == 2
+        def opener(request: object, timeout: int = 0) -> object:
+            calls.append(request.full_url)  # type: ignore[attr-defined]
+            outcome = next(outcomes)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
 
+        client = lock_check.RegistryClient(opener=opener, sleep=lambda _s: None)
+        status, _headers = client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(status, 200)
+        token_calls = [url for url in calls if url.startswith("https://auth.example.test/")]
+        self.assertEqual(len(token_calls), 2)
 
-def test_token_repeated_failure_names_registry_and_repository() -> None:
-    challenge = 'Bearer realm="https://auth.example.test/token",service="reg"'
-    digest = "sha256:" + "a" * 64
-    unauthorized = HTTPError(
-        "https://reg.example.test/v2/x/manifests/" + digest,
-        401,
-        "unauthorized",
-        {"www-authenticate": challenge},  # type: ignore[arg-type]
-        None,
-    )
-    outcomes = iter([unauthorized] + [_http_error(503)] * lock_check.MAX_ATTEMPTS)
+    def test_token_repeated_failure_names_registry_and_repository(self) -> None:
+        outcomes = iter(
+            [_unauthorized(self.challenge, self.digest)]
+            + [_http_error(503)] * lock_check.MAX_ATTEMPTS
+        )
 
-    def opener(request: object, timeout: int = 0) -> object:
-        raise next(outcomes)
+        def opener(request: object, timeout: int = 0) -> object:
+            raise next(outcomes)
 
-    client = lock_check.RegistryClient(opener=opener, sleep=lambda _s: None)
-    with pytest.raises(lock_check.FetchError, match=r"reg\.example\.test/x") as caught:
-        client.head("reg.example.test", "x", digest)
-    assert caught.value.attempts == lock_check.MAX_ATTEMPTS
+        client = lock_check.RegistryClient(opener=opener, sleep=lambda _s: None)
+        with self.assertRaisesRegex(lock_check.FetchError, r"reg\.example\.test/x") as caught:
+            client.head("reg.example.test", "x", self.digest)
+        self.assertEqual(caught.exception.attempts, lock_check.MAX_ATTEMPTS)
 
 
 if __name__ == "__main__":
