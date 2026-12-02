@@ -18,6 +18,34 @@ and authorizes the four outward writes. Dispatch release after both records
 are available. It evaluates the original sealed artifacts. A scanner failure
 is invalid.
 
+The seal run summary gives the run ID, attempt, artifact ID and
+`build.json` SHA-256. Download that exact `j8-seal-<attempt>` artifact.
+Use the seal's `runtime.matches.json` and `worker.matches.json` to enumerate
+occurrences. Sort each decision's `Members` by `Role`, then by zero-based
+`Index`, retaining the `Hash` from each occurrence. The J8 helper's
+`scan-members -in members.json` command computes `Count`, `Multiplicity`
+and `MembershipSHA256` from that list. Duplicate rows retain distinct
+indices. Their multiplicity key is `Role:Hash`.
+
+Use `j8.scan-review.v1` and policy `j8.scan-policy.r504-r505.v1` for the
+detached record. The [Go schema](../../internal/j8release/review.go) defines
+the JSON field names, including the UTC `valid_from` and `expires_at` values.
+Put the member-to-decision mapping in `Decisions` and
+individual Unknown or disputed determinations in `Classifications`. Use
+`advisory` with an advisory ID or `source` with a `Type:Source` key for a
+High exception. Use `family` with a `Type:Source` key for triage. The
+owner's acceptance goes in the release grant.
+
+Set `J8_SCAN_REVIEW` to the exact review JSON bytes for a record that fits
+in a single environment secret. For a larger record, gzip those bytes,
+base64-encode the compressed stream and split the encoding into at most
+16 consecutive parts of no more than 48 KiB each. Store the parts without
+line breaks in `J8_SCAN_REVIEW_01` through `J8_SCAN_REVIEW_16` as needed.
+Set `J8_SCAN_REVIEW` to a manifest with `Encoding` set to `gzip+base64`,
+`Chunks` set to the number of parts, and `SHA256` set to the hash of the
+original uncompressed JSON bytes, up to 8 MiB. Use that same hash for the grant's
+`ScanReviewSHA256`.
+
 The release selects the registered J12 authentication and migration profile,
 plus the J19 timeout policy and J9a repaired relay permitted for J8. Before
 qualification, confirm the candidate contains these implementations and that
@@ -58,14 +86,16 @@ push and release publication with assets. Public-repository attestations go
 to Sigstore's immutable public transparency log. After owner approval, Claude
 can use `gh` to set the same `J8_RELEASE_GRANT` secret in `j8-admission`,
 `j8-ghcr`, `j8-provenance`, `j8-tag` and `j8-release-publish`. Use the
-amended grant model in [grant.go](../../internal/j8release/grant.go).
+amended grant model in [grant.go](../../internal/j8release/grant.go) with
+schema `j8.release-grant.v2`. `HighAcceptances` contains each accepted
+`GroupID` and its exact `ExpiresAt`, or an empty array when there are none.
 Each `Assets` row has `Name`, `Producer` and an optional known `SHA256`.
 The inventory and producer names are defined by `RequiredAssets`.
 The dispatch input `authorization_record` selects that grant's `ID`.
 Without a matching protected grant the four outward-write jobs are ineligible.
 
-After the amended workflow is wired, use the same reviewed, protected
-`main` SHA for both dispatches. First seal the candidate.
+Use the same reviewed, protected `main` SHA for both dispatches. First
+seal the candidate.
 
 ```sh
 gh workflow run j8.yml --ref main \

@@ -7,6 +7,12 @@ qualified=$4
 cold=$5
 out=$6
 mkdir -p "$out/assets"
+: "${J8_SEAL_SHA:?}" "${J8_EVALUATION_SHA:?}"
+printf '%s  %s\n' "$J8_SEAL_SHA" "$build/build.json" "$J8_EVALUATION_SHA" "$build/evaluation.json" | sha256sum --check --status
+cp "$build/evaluation.json" "$out"
+jq -e --arg seal "$J8_SEAL_SHA" --arg evaluation "$J8_EVALUATION_SHA" '
+  .Build.ManifestSHA256==$seal and .EvaluationSHA256==$evaluation
+' "$qualified/predicate.json" >/dev/null
 for n in 1 2 3; do
   d="$cold/j8-cold-$n-$GITHUB_RUN_ATTEMPT"
   jq -en --slurpfile clock "$d/clock.json" --slurpfile teardown "$d/teardown.json" \
@@ -30,24 +36,39 @@ jq -s -e 'any(.[]; .Action=="pass" and .Test=="TestJ8PostgresHTTPContract") and
   ([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestJ8PostgresHTTPContract/")))]|length)==9 and
   all(.[]; .Action!="fail" and .Action!="skip")' "$qualified/contract.jsonl" >/dev/null
 for kind in runtime worker; do
+  jq -e --arg role "$kind" --slurpfile eval "$build/evaluation.json" '
+    $eval[0].Scan as $scan |
+    .inventory_equal and .findings_equal and .digest==$scan.Images[$role].Digest
+    and .database_sha256==$scan.DB.Checksum
+    and .match_count==([$scan.raw_matches[]|select(.Role==$role)]|length)
+  ' "$qualified/remote/$kind.equivalence.json" >/dev/null
   cp "$build/$kind."{spdx,syft,grype}.json "$out/assets"
   cp "$provenance/$kind.provenance.json" "$out/assets"
 done
 cp "$build/j8-release-linux-amd64.tar.gz" "$out/assets"
 cp "$replay/j8-offline-replay-linux-amd64.tar.gz"{,.sha256} "$out/assets"
-test "$(sha256sum "$out/assets/j8-release-linux-amd64.tar.gz" | cut -d' ' -f1)" = \
-  "$(jq -er '.Files["j8-release-linux-amd64.tar.gz"]' "$build/build.json")"
+for file in j8-release-linux-amd64.tar.gz {runtime,worker}.{spdx,syft,grype}.json; do
+  sum=$(jq -er --arg name "$file" '.Files[$name]' "$build/build.json")
+  printf '%s  %s\n' "$sum" "$out/assets/$file" | sha256sum --check --status
+done
+for file in migrations.sha256.json worker-base.json; do
+  sum=$(jq -er --arg name "$file" '.Files[$name]' "$build/build.json")
+  printf '%s  %s\n' "$sum" "$build/$file" | sha256sum --check --status
+done
 jq -n --slurpfile build "$build/build.json" --slurpfile migrations "$build/migrations.sha256.json" \
+  --slurpfile workerBase "$build/worker-base.json" --slurpfile predicate "$qualified/predicate.json" \
+  --slurpfile runtimeRescan "$qualified/remote/runtime.equivalence.json" --slurpfile workerRescan "$qualified/remote/worker.equivalence.json" \
   --slurpfile clock1 "$out/cold-1.json" --slurpfile clock2 "$out/cold-2.json" --slurpfile clock3 "$out/cold-3.json" \
   --slurpfile proof "$qualified/provenance/substituted.json" --slurpfile http "$qualified/contract-inputs.json" \
-  --slurpfile runtimePolicy "$build/runtime.policy.json" --slurpfile workerPolicy "$build/worker.policy.json" \
+  --slurpfile evaluation "$build/evaluation.json" \
   --slurpfile replayPositive "$replay/replay-positive.json" --slurpfile replayNegative "$replay/replay-negative.json" \
   '[$clock1[0],$clock2[0],$clock3[0]] as $runs |
     def spread: {min:min,max:max,spread:(max-min)};
-    {candidate:$build[0],migrations:$migrations[0],cold:$runs,
+    {candidate:$build[0],migrations:$migrations[0],worker_base:$workerBase[0],sealed_build:$predicate[0],cold:$runs,
       pull_ms:([$runs[].clock.pull_ms]|spread),start_to_check_ms:([$runs[].clock.start_to_check_ms]|spread),
       quickstart_counts:{valid:3,failed:0,invalid:0,unperformed:0},
-      substituted_digest:$proof[0],http:$http[0],scan_dispositions:{runtime:$runtimePolicy[0],worker:$workerPolicy[0]},
+      substituted_digest:$proof[0],http:$http[0],scan_dispositions:$evaluation[0].Scan,
+      registry_rescan:{runtime:$runtimeRescan[0],worker:$workerRescan[0]},
       offline_replay:[$replayPositive[0],$replayNegative[0]]}' \
   > "$out/assets/release-evidence.json"
 (
@@ -68,7 +89,14 @@ jq -n --slurpfile build "$build/build.json" --slurpfile migrations "$build/migra
   for role in runtime worker; do
     jq -er --arg role "$role" '.Images[$role] | "- " + .Name + "@" + .Digest' "$build/build.json"
   done
-  printf '\nDigest-bound SBOMs, scan dispositions and GitHub provenance are recorded in the assets.\n'
+  jq -r '
+    .scan_dispositions as $scan |
+    "\nThese exact images passed `\($scan.Policy)` at Grype database cut \($scan.DB.Built) (schema \($scan.DB.Schema), SHA-256 \($scan.DB.Checksum)).\n",
+    ($scan.totals | to_entries[] | "- \(.key) severity totals \(.value.severity|tojson). Fix-state totals \(.value.fix_state|tojson)."),
+    "\nAccepted High exception groups: \($scan.accepted_exposures|length)."
+  ' "$out/assets/release-evidence.json"
+  printf 'The [full exposure and deadline table, scan decisions and raw-match mapping](https://github.com/%s/releases/download/%s/release-evidence.json) are in the release evidence. Digest-bound SBOMs, raw reports and signed sealed-build attestations are also attached.\n' \
+    "$GITHUB_REPOSITORY" "$J8_TAG"
   printf 'The J8 profile enables J12 tenant auth, J19 timeout handling and the J9a repaired relay.\n'
   printf 'Database migration versions are 1 through 23, and 26.\n\n'
   printf 'Three cold Linux quickstarts reached independently checked terminal success.\n'

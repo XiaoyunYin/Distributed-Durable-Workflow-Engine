@@ -7,9 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
-const GrantSchema = "j8.release-grant.v1"
+const GrantSchema = "j8.release-grant.v2"
 const ImageRule = "sealed-j8-linux-amd64-oci-v1"
 
 var tagPattern = regexp.MustCompile("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
@@ -36,16 +37,25 @@ type Grant struct {
 	Schema, ID, Repository, CandidateSHA, WorkflowSHA, Tag, ImageRule, ReviewRecord string
 	Images                                                                          map[string]string
 	Assets                                                                          []Asset
+	Seal                                                                            SealRef
+	ScanReviewSHA256, Owner                                                         string
+	ApprovedAt                                                                      time.Time
+	HighAcceptances                                                                 []HighAcceptance
+}
+
+type HighAcceptance struct {
+	GroupID   string
+	ExpiresAt time.Time
 }
 
 type Binding struct{ Repository, CandidateSHA, WorkflowSHA, Tag, Run, Attempt string }
 
 type BuildReceipt struct {
 	Binding
-	Images           map[string]Image
-	DB               DBIdentity
-	Files            map[string]string
-	DispositionsPass bool
+	Schema, Mode string
+	Images       map[string]Image
+	DB           DBIdentity
+	Files        map[string]string
 }
 
 type TagReceipt struct {
@@ -70,6 +80,20 @@ func (g Grant) Check(binding Binding, id string) error {
 	}
 	if g.ImageRule != "" && g.ImageRule != ImageRule {
 		return errors.New("unregistered image derivation rule")
+	}
+	if err := g.Seal.Check(binding); err != nil {
+		return err
+	}
+	if !sha.MatchString(g.ScanReviewSHA256) || strings.TrimSpace(g.Owner) == "" || g.ApprovedAt.IsZero() || g.HighAcceptances == nil {
+		return errors.New("grant predates or omits the sealed scan review")
+	}
+	groups := map[string]bool{}
+	for _, a := range g.HighAcceptances {
+		if !recordPattern.MatchString(a.GroupID) || groups[a.GroupID] || !a.ExpiresAt.After(g.ApprovedAt) ||
+			a.ExpiresAt.Sub(g.ApprovedAt) > 14*24*time.Hour {
+			return errors.New("invalid or duplicate High exception in the grant")
+		}
+		groups[a.GroupID] = true
 	}
 	if len(g.Images) != 0 && (len(g.Images) != 2 || !digest.MatchString(g.Images["runtime"]) || !digest.MatchString(g.Images["worker"])) {
 		return errors.New("invalid exact image digests in grant")
@@ -97,10 +121,13 @@ func Package(repository, role string) string {
 }
 
 func (g Grant) CheckImageReceipt(binding Binding, build BuildReceipt) error {
-	if build.Binding != binding || !build.DispositionsPass || len(build.Images) != 2 {
-		return errors.New("unbound build receipt or no passing scan disposition")
+	if err := g.Seal.Check(binding); err != nil {
+		return err
 	}
-	for _, role := range []string{"runtime", "worker"} {
+	if build.Binding != g.Seal.Binding || len(build.Images) != len(imageRoles) {
+		return errors.New("unbound build receipt")
+	}
+	for _, role := range imageRoles {
 		image := build.Images[role]
 		if image.Name != Package(binding.Repository, role) || !digest.MatchString(image.Digest) ||
 			(len(g.Images) > 0 && g.Images[role] != image.Digest) {
@@ -120,15 +147,18 @@ func (g Grant) CheckImages(binding Binding, build BuildReceipt, actual map[strin
 	if len(actual) != 2 {
 		return errors.New("expected exactly two actual release images")
 	}
-	for _, role := range []string{"runtime", "worker"} {
+	for _, role := range imageRoles {
 		got, want := actual[role], build.Images[role]
-		if got.Name != want.Name || !digest.MatchString(got.Config) || !sha.MatchString(got.Archive) ||
-			got.Digest != want.Digest || got.Config != want.Config || got.Archive != want.Archive ||
-			!slices.Equal(got.Layers, want.Layers) {
+		if !sameImage(want, got) {
 			return fmt.Errorf("actual %s OCI image differs from the grant or sealed build", role)
 		}
 	}
 	return nil
+}
+
+func sameImage(want, got Image) bool {
+	return got.Name == want.Name && digest.MatchString(got.Digest) && digest.MatchString(got.Config) && sha.MatchString(got.Archive) &&
+		got.Digest == want.Digest && got.Config == want.Config && got.Archive == want.Archive && slices.Equal(got.Layers, want.Layers)
 }
 
 func CheckTag(binding Binding, tag TagReceipt, actualObject, actualTag, actualType, actualTarget string) error {

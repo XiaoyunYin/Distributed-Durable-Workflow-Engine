@@ -16,6 +16,16 @@ require() {
     exit 1
   fi
 }
+packages() {
+  jq -Sc '[.artifacts[] | del(.id) |
+    (.locations, .cpes, .licenses, .upstreams) |= (if type=="array" then sort else . end)] | sort' "$1"
+}
+findings() {
+  jq -Sc '[.matches[] | del(.artifact.id) |
+    (.artifact.locations, .artifact.cpes, .artifact.licenses, .artifact.upstreams,
+     .matchDetails, .relatedVulnerabilities, .vulnerability.fix.versions) |=
+       (if type=="array" then sort else . end)] | sort' "$1"
+}
 lock=deploy/j8/tools.lock.json
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/j8-supply.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -36,9 +46,16 @@ export GRYPE_DB_MAX_ALLOWED_BUILT_AGE=72h GRYPE_CHECK_FOR_APP_UPDATE=false SYFT_
 # Explicit config blocks runner home-directory filters and vulnerability ignores.
 printf '{}\n' > "$work/empty.json"
 source_url=https://grype.anchore.io/databases
-if [[ "$mode" == build ]]; then
+if [[ "$mode" == rescan ]]; then
+  : "${J8_SEAL_SHA:?}"
+  printf '%s  %s\n' "$J8_SEAL_SHA" "$evidence/build.json" | sha256sum --check --status
+  for file in database.json grype-db.tar.zst {runtime,worker}.{image,syft,grype}.json; do
+    expected=$(jq -er --arg file "$file" '.Files[$file]' "$evidence/build.json")
+    printf '%s  %s\n' "$expected" "$evidence/$file" | sha256sum --check --status
+  done
+else
   sha256sum deploy/local/Dockerfile.{runtime,worker} go.mod go.sum requirements-worker.txt \
-    deploy/j8/{tools.lock,dispositions}.json deploy/k8s/tools.lock.json | jq -Rn \
+    deploy/j8/tools.lock.json deploy/k8s/tools.lock.json | jq -Rn \
     '[inputs|split("  ")|{file:.[1],sha256:.[0]}]' > "$evidence/build-inputs.json"
   curl --proto '=https' -fsSL "$source_url/v6/latest.json" -o "$evidence/grype-latest.json"
   require "Grype database index is not an active schema-6 database" \
@@ -78,9 +95,15 @@ if [[ "$mode" == build ]]; then
     echo "J8 OCI export requires a docker-container buildx builder, found '${driver:-none}'" >&2
     exit 1
   fi
+  base=$(awk 'NR==1 && $1=="FROM" {print $2}' deploy/local/Dockerfile.worker)
+  [[ "$base" =~ ^python:3\.12\.[0-9]+-slim-trixie@sha256:[a-f0-9]{64}$ ]]
+  docker buildx imagetools inspect --raw "$base" > "$work/worker-base-index.json"
+  jq -e --arg ref "$base" '
+    [.manifests[]|select(.platform.os=="linux" and .platform.architecture=="amd64")] |
+    select(length==1 and (.[0].digest|test("^sha256:[a-f0-9]{64}$"))) |
+    {Reference:$ref,IndexDigest:($ref|split("@")[1]),LinuxAMD64Digest:.[0].digest}
+  ' "$work/worker-base-index.json" > "$evidence/worker-base.json"
 fi
-blocked=0
-blocked_roles=()
 for role in runtime worker; do
   image="ghcr.io/$owner/distributed-durable-workflow-engine-$role"
   if [[ "$mode" == build ]]; then
@@ -102,7 +125,6 @@ for role in runtime worker; do
     test "sha256:$(sha256sum "$out/$role.oci.json" | cut -d' ' -f1)" = "$expected"
     subject="registry:$image@$expected"
   fi
-  digest=$(jq -er .Digest "$evidence/$role.image.json")
   syft -c "$work/empty.json" scan "$subject" -o "syft-json=$out/$role.syft.json" -o "spdx-json=$out/$role.spdx.json"
   reasons=$(jq -r --arg role "$role" --argjson pins "$pins" -f deploy/j8/sbom-check.jq "$out/$role.syft.json")
   if [[ -n "$reasons" ]]; then
@@ -111,41 +133,29 @@ for role in runtime worker; do
   fi
   require "$role SPDX document lacks an SPDX version" '.spdxVersion|startswith("SPDX-")' "$out/$role.spdx.json"
   grype -c "$work/empty.json" "sbom:$out/$role.syft.json" -o json > "$out/$role.grype.json"
-  if ! "$helper" scan-policy -root "$evidence/database.json" -in "$out/$role.grype.json" \
-      -other deploy/j8/dispositions.json -digest "$digest" > "$out/$role.policy.json"; then
-    blocked=1
-    blocked_roles+=("$role")
-  fi
+  "$helper" scan-matches -role "$role" -in "$out/$role.grype.json" > "$out/$role.matches.json"
   if [[ "$mode" == rescan ]]; then
-    # Catalog source paths differ. Require the same package inventory and
-    # vulnerabilities from the digest-verified remote image and same DB.
-    for dir in "$evidence" "$out"; do
-      jq -Sc '[.artifacts[]|[.type,.purl,.name,.version]]|sort' "$dir/$role.syft.json" > "$dir/$role.packages.compare"
-      jq -Sc '[(.matches // [])[]|[.vulnerability.id,.vulnerability.namespace,.vulnerability.severity,
-        .vulnerability.fix.state,.vulnerability.fix.versions,.artifact.purl,.artifact.name,.artifact.version]]|sort' \
-        "$dir/$role.grype.json" > "$dir/$role.findings.compare"
-    done
-    cmp "$evidence/$role.packages.compare" "$out/$role.packages.compare"
-    cmp "$evidence/$role.findings.compare" "$out/$role.findings.compare"
+    # Ignore the source-local catalog ID and ordering of set-like arrays.
+    # Preserve package metadata, paths, matching details and duplicate rows.
+    packages "$evidence/$role.syft.json" > "$work/sealed-packages"
+    packages "$out/$role.syft.json" > "$work/remote-packages"
+    findings "$evidence/$role.grype.json" > "$work/sealed-findings"
+    findings "$out/$role.grype.json" > "$work/remote-findings"
+    cmp -s "$work/sealed-packages" "$work/remote-packages" || { echo "J8 $role registry inventory differs" >&2; exit 1; }
+    cmp -s "$work/sealed-findings" "$work/remote-findings" || { echo "J8 $role registry findings differ" >&2; exit 1; }
+    jq -n --arg digest "$expected" --arg db "$db_hash" --argjson count "$(jq '.matches|length' "$out/$role.grype.json")" \
+      '{digest:$digest,database_sha256:$db,match_count:$count,inventory_equal:true,findings_equal:true}' > "$out/$role.equivalence.json"
   fi
 done
 if [[ "$mode" == build ]]; then
-  for f in "$evidence"/*.spdx.json "$evidence"/*.syft.json "$evidence"/*.grype.json "$evidence"/*.policy.json "$evidence/build-inputs.json"; do
+  for f in "$evidence"/*.json "$evidence"/*.tar "$evidence/grype-db.tar.zst"; do
     printf '%s\t%s\n' "${f##*/}" "$(sha256sum "$f" | cut -d' ' -f1)"
   done | jq -Rn '[inputs|split("\t")|{key:.[0],value:.[1]}]|from_entries' > "$work/files.json"
   jq -n --arg repo "$GITHUB_REPOSITORY" --arg candidate "$GITHUB_SHA" --arg workflow "$GITHUB_WORKFLOW_SHA" \
     --arg tag "${J8_TAG:-}" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
     --slurpfile runtime "$evidence/runtime.image.json" --slurpfile worker "$evidence/worker.image.json" \
-    --slurpfile db "$evidence/database.json" --slurpfile files "$work/files.json" --argjson blocked "$blocked" \
-    '{Repository:$repo,CandidateSHA:$candidate,WorkflowSHA:$workflow,Tag:$tag,Run:$run,Attempt:$attempt,
-      Images:{runtime:$runtime[0],worker:$worker[0]}, DB:$db[0],Files:$files[0],DispositionsPass:($blocked==0)}' \
+    --slurpfile db "$evidence/database.json" --slurpfile files "$work/files.json" --arg mode "${J8_MODE:-pr}" \
+    '{Schema:"j8.seal.v1",Mode:$mode,Repository:$repo,CandidateSHA:$candidate,WorkflowSHA:$workflow,Tag:$tag,Run:$run,Attempt:$attempt,
+      Images:{runtime:$runtime[0],worker:$worker[0]},DB:$db[0],Files:$files[0]}' \
     > "$evidence/build.json"
-fi
-if [[ "$blocked" -ne 0 ]]; then
-  # The scan-policy helper prints its own error when it cannot decide.
-  for role in "${blocked_roles[@]}"; do
-    printf 'J8 %s scan policy blocked\n' "$role" >&2
-    jq -r '(.blocking // [])[:10][] | "  " + .' "$out/$role.policy.json" >&2 || true
-  done
-  exit 1
 fi

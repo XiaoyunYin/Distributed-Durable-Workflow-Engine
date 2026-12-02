@@ -14,10 +14,18 @@ on:
       - 'experiments/portfolio/release-verification/**'
       - 'migrations/**'
       - 'python/workers/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - 'requirements-worker.txt'
       - 'go.*'
   workflow_dispatch:
     inputs:
+      mode:
+        description: Seal a candidate or release a reviewed seal
+        type: choice
+        options: [seal, release]
+        default: seal
+        required: true
       candidate_sha:
         description: Exact reviewed main commit, equal to the selected workflow ref
         type: string
@@ -44,16 +52,14 @@ env:
   J8_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
   J8_TAG: ${{ inputs.tag }}
   J8_GRANT_ID: ${{ inputs.authorization_record }}
+  J8_MODE: ${{ inputs.mode }}
 
 jobs:
   admission:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'seal' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     environment: j8-admission
-    outputs:
-      authorized: ${{ steps.check.outputs.authorized }}
-      grant_hash: ${{ steps.check.outputs.grant_hash }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -61,12 +67,10 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - name: Check the reviewed profile and resolve the optional grant
-        id: check
+      - name: Check the reviewed profile for sealing
         env:
           REPOSITORY_PUBLIC: ${{ !github.event.repository.private }}
           J8_REVIEW_RECEIPT: ${{ secrets.J8_REVIEW_RECEIPT }}
-          J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$REPOSITORY_PUBLIC" = true
@@ -83,7 +87,7 @@ jobs:
 
   build_scan:
     needs: admission
-    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.result == 'success')) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (inputs.mode == 'seal' && needs.admission.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -107,42 +111,135 @@ jobs:
         with:
           driver: docker-container
           driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
-      - name: Build stock OCI archives and apply the frozen scan policy
+      - name: Build stock OCI archives and seal both full scans
         run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
           mkdir "$RUNNER_TEMP/j8-build"
-          bash deploy/j8/supply.sh build "$RUNNER_TEMP/j8-build" "$RUNNER_TEMP/j8-release"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$J8_MODE" == seal ]]; then
             cp "$RUNNER_TEMP/j8-admission/migrations.sha256.json" "$RUNNER_TEMP/j8-build"
+            cp "$RUNNER_TEMP/j8-admission/review.json" "$RUNNER_TEMP/j8-build/admission.json"
+          fi
+          bash deploy/j8/supply.sh build "$RUNNER_TEMP/j8-build" "$RUNNER_TEMP/j8-release"
+          if [[ "$J8_MODE" == seal ]]; then
             bash deploy/j8/package.sh "$RUNNER_TEMP/j8-build" "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-build"
             cd "$RUNNER_TEMP/j8-build"
             sum=$(sha256sum j8-release-linux-amd64.tar.gz | cut -d' ' -f1)
             jq --arg hash "$sum" '.Files["j8-release-linux-amd64.tar.gz"]=$hash' build.json > updated.json
             mv updated.json build.json
           fi
+      - name: Evaluate a detached fixture against the original OCI archives
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          J8_HOSTED_BUILD: ${{ runner.temp }}/j8-build
+        run: |
+          go test -p 1 -count=1 -json ./internal/j8release -run '^TestHostedJ8SealedOCIPositive$' |
+            tee "$RUNNER_TEMP/j8-build/seal-control.jsonl"
+          jq -s -e 'any(.[]; .Action=="pass" and .Test=="TestHostedJ8SealedOCIPositive")' \
+            "$RUNNER_TEMP/j8-build/seal-control.jsonl" >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ always() && !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           name: j8-scan-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/j8-build/*.json
+          path: |
+            ${{ runner.temp }}/j8-build/*.json
+            ${{ runner.temp }}/j8-build/seal-control.jsonl
           retention-days: 3
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && inputs.mode == 'seal' }}
+        id: seal
         with:
-          name: j8-build-${{ github.run_attempt }}
+          name: j8-seal-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-build
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+      - name: Record the artifact and manifest identities for review
+        if: ${{ success() && inputs.mode == 'seal' }}
+        env:
+          ARTIFACT_ID: ${{ steps.seal.outputs.artifact-id }}
+        run: |
+          printf 'Seal run %s, attempt %s, artifact %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$RUNNER_TEMP/j8-build/build.json" >> "$GITHUB_STEP_SUMMARY"
+
+  evaluate:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'release' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: j8-admission
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      authorized: ${{ steps.check.outputs.authorized }}
+      grant_hash: ${{ steps.check.outputs.grant_hash }}
+      evaluation_sha: ${{ steps.check.outputs.evaluation_sha }}
+      seal_run: ${{ steps.check.outputs.seal_run }}
+      seal_artifact: ${{ steps.check.outputs.seal_artifact }}
+      seal_sha: ${{ steps.check.outputs.seal_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Build the sealed-release evaluator
+        run: CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
+      - name: Authorize the detached review and evaluate the original sealed artifacts
+        id: check
+        env:
+          REPOSITORY_PUBLIC: ${{ !github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+          J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
+          J8_SCAN_REVIEW: ${{ secrets.J8_SCAN_REVIEW }}
+          J8_SCAN_REVIEW_01: ${{ secrets.J8_SCAN_REVIEW_01 }}
+          J8_SCAN_REVIEW_02: ${{ secrets.J8_SCAN_REVIEW_02 }}
+          J8_SCAN_REVIEW_03: ${{ secrets.J8_SCAN_REVIEW_03 }}
+          J8_SCAN_REVIEW_04: ${{ secrets.J8_SCAN_REVIEW_04 }}
+          J8_SCAN_REVIEW_05: ${{ secrets.J8_SCAN_REVIEW_05 }}
+          J8_SCAN_REVIEW_06: ${{ secrets.J8_SCAN_REVIEW_06 }}
+          J8_SCAN_REVIEW_07: ${{ secrets.J8_SCAN_REVIEW_07 }}
+          J8_SCAN_REVIEW_08: ${{ secrets.J8_SCAN_REVIEW_08 }}
+          J8_SCAN_REVIEW_09: ${{ secrets.J8_SCAN_REVIEW_09 }}
+          J8_SCAN_REVIEW_10: ${{ secrets.J8_SCAN_REVIEW_10 }}
+          J8_SCAN_REVIEW_11: ${{ secrets.J8_SCAN_REVIEW_11 }}
+          J8_SCAN_REVIEW_12: ${{ secrets.J8_SCAN_REVIEW_12 }}
+          J8_SCAN_REVIEW_13: ${{ secrets.J8_SCAN_REVIEW_13 }}
+          J8_SCAN_REVIEW_14: ${{ secrets.J8_SCAN_REVIEW_14 }}
+          J8_SCAN_REVIEW_15: ${{ secrets.J8_SCAN_REVIEW_15 }}
+          J8_SCAN_REVIEW_16: ${{ secrets.J8_SCAN_REVIEW_16 }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$REPOSITORY_PUBLIC" = true
+          mkdir "$RUNNER_TEMP/j8-evaluation"
+          bash deploy/j8/publish.sh evaluate "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-evaluation"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: j8-evaluation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-evaluation
           retention-days: 3
           if-no-files-found: error
           compression-level: 0
 
   registry:
-    needs: [admission, build_scan]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
+    needs: evaluate
+    if: ${{ needs.evaluate.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: j8-ghcr
     permissions:
+      actions: read
       contents: read
       packages: write
     outputs:
@@ -156,8 +253,15 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: j8-build-${{ github.run_attempt }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.evaluate.outputs.seal_run }}
+          artifact-ids: ${{ needs.evaluate.outputs.seal_artifact }}
           path: ${{ runner.temp }}/j8-build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: j8-evaluation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-evaluation
       - name: Install registry transport
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
@@ -165,15 +269,17 @@ jobs:
         id: push
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
-          J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
+          J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp "$RUNNER_TEMP/j8-evaluation/evaluation.json" "$RUNNER_TEMP/j8-build"
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
           bash deploy/j8/publish.sh registry "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-build"
 
   provenance:
-    needs: [admission, build_scan, registry]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
+    needs: [evaluate, registry]
+    if: ${{ needs.evaluate.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: j8-provenance
@@ -190,29 +296,40 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: j8-scan-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/j8-scan
+          name: j8-evaluation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-evaluation
       - name: Verify both provenance subjects against the protected grant
         id: images
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
-          J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
+          J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
           J8_BUILD_RECEIPT_SHA: ${{ needs.registry.outputs.build_receipt_sha }}
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
-          bash deploy/j8/publish.sh provenance "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-scan"
+          bash deploy/j8/publish.sh provenance "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-evaluation"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: runtime
         with:
           subject-name: ${{ steps.images.outputs.runtime_name }}
           subject-digest: ${{ steps.images.outputs.runtime_digest }}
+          predicate-type: https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/attestations/j8/sealed-build/v1
+          predicate-path: ${{ steps.images.outputs.predicate_path }}
           push-to-registry: false
           create-storage-record: false
+      - name: Recheck the approval window before attesting the worker
+        env:
+          J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
+          J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
+        run: bash deploy/j8/publish.sh time "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-evaluation"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: worker
         with:
           subject-name: ${{ steps.images.outputs.worker_name }}
           subject-digest: ${{ steps.images.outputs.worker_digest }}
+          predicate-type: https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/attestations/j8/sealed-build/v1
+          predicate-path: ${{ steps.images.outputs.predicate_path }}
           push-to-registry: false
           create-storage-record: false
       - name: Seal the GitHub attestation store bundles
@@ -232,10 +349,13 @@ jobs:
           compression-level: 0
 
   digest_contract:
-    needs: [admission, provenance]
-    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.result == 'success' && (needs.provenance.result == 'success' || needs.provenance.result == 'skipped'))) }}
+    needs: [evaluate, provenance]
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (needs.evaluate.result == 'success' && needs.provenance.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
     services:
       postgres:
         image: postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af
@@ -251,6 +371,15 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - name: Check frozen HTTP client, route coverage, mutations and scan policy
         env:
           J8_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
@@ -261,12 +390,43 @@ jobs:
           go test -p 1 -count=1 -json ./internal/j8contract ./internal/j8release ./cmd/j8-release -run '^TestJ8' |
             tee "$RUNNER_TEMP/j8-contract/contract.jsonl"
           jq -s -e '([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestJ8PostgresHTTPContract/")))]|length)==9 and
-            all(.[]; .Action!="fail" and .Action!="skip")' "$RUNNER_TEMP/j8-contract/contract.jsonl" >/dev/null
+            all(.[]; .Action!="fail" and .Action!="skip") and
+            ([.[]|select(.Action=="pass")|.Test] as $passed |
+              all([
+                "TestJ8BuildOnceWorkflow",
+                "TestJ8BuildOnceSealedReview/newly-available-fix",
+                "TestJ8ScanReviewNegativeControls/changed-digest",
+                "TestJ8ScanReviewNegativeControls/omitted-member",
+                "TestJ8ScanReviewNegativeControls/overlapping-groups",
+                "TestJ8ScanReviewNegativeControls/unresolved-unknown",
+                "TestJ8ScanReviewNegativeControls/expired-exception",
+                "TestJ8ScanReviewNegativeControls/stale-db",
+                "TestJ8ScanReviewNegativeControls/pre-review-grant",
+                "TestJ8ScanReviewNegativeControls/mismatched-grant",
+                "TestJ8CrossRunSubstitution",
+                "TestJ8SealedBuildPredicateBindings",
+                "TestJ8TruncatedReviewRecord",
+                "TestJ8RemainingTimeAtOutwardGates"
+              ][]; IN($passed[])))' "$RUNNER_TEMP/j8-contract/contract.jsonl" >/dev/null
+          uv run --frozen --only-group dev python -B -m unittest discover -s deploy/j8 -p test_fixes.py -v 2>&1 |
+            tee "$RUNNER_TEMP/j8-contract/fix-controls.log"
+          grep -E '^test_debian_uses_only_corrected_binaries_in_the_supported_pockets .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
+          grep -E '^test_debian_version_ordering_with_dpkg .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
+          grep -E '^test_debian_release_checks_archive_key_fingerprints .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
+          grep -E '^test_pypi_requires_a_published_compatible_and_resolvable_fix .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ needs.provenance.result == 'success' }}
         with:
-          name: j8-build-${{ github.run_attempt }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.evaluate.outputs.seal_run }}
+          artifact-ids: ${{ needs.evaluate.outputs.seal_artifact }}
           path: ${{ runner.temp }}/j8-build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: ${{ needs.provenance.result == 'success' }}
+        with:
+          name: j8-evaluation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-evaluation
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ needs.provenance.result == 'success' }}
         with:
@@ -276,11 +436,16 @@ jobs:
         if: ${{ needs.provenance.result == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          J8_SEAL_SHA: ${{ needs.evaluate.outputs.seal_sha }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
           bash deploy/j8/supply.sh rescan "$RUNNER_TEMP/j8-build" "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-contract/remote"
-          bash deploy/j8/provenance.sh qualification "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-build/build.json" "$RUNNER_TEMP/j8-provenance" "$RUNNER_TEMP/j8-contract/provenance"
+          "$RUNNER_TEMP/j8-release" sealed-predicate -in "$RUNNER_TEMP/j8-evaluation/evaluation.json" \
+            -evaluation-sha "$J8_EVALUATION_SHA" > "$RUNNER_TEMP/j8-contract/predicate.json"
+          bash deploy/j8/provenance.sh qualification "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-build/build.json" "$RUNNER_TEMP/j8-provenance" \
+            "$RUNNER_TEMP/j8-contract/provenance" "$RUNNER_TEMP/j8-contract/predicate.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && !cancelled() }}
         with:
@@ -291,8 +456,8 @@ jobs:
           compression-level: 0
 
   cold_quickstart:
-    needs: [admission, build_scan, provenance]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
+    needs: [evaluate, provenance]
+    if: ${{ needs.evaluate.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -302,13 +467,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: j8-build-${{ github.run_attempt }}
+          name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-build
       - name: Run the cold Compose-only TokenReview fixture quickstart
+        env:
+          J8_SEAL_SHA: ${{ needs.evaluate.outputs.seal_sha }}
         run: |
           mkdir "$RUNNER_TEMP/j8-release-root"
+          printf '%s  %s\n' "$J8_SEAL_SHA" "$RUNNER_TEMP/j8-build/build.json" | sha256sum --check --status
           sum=$(jq -er --arg sha "$GITHUB_SHA" --arg workflow "$GITHUB_WORKFLOW_SHA" \
-            'select(.CandidateSHA==$sha and .WorkflowSHA==$workflow and .DispositionsPass==true).Files["j8-release-linux-amd64.tar.gz"]' \
+            'select(.CandidateSHA==$sha and .WorkflowSHA==$workflow and .Mode=="seal").Files["j8-release-linux-amd64.tar.gz"]' \
             "$RUNNER_TEMP/j8-build/build.json")
           printf '%s  %s\n' "$sum" "$RUNNER_TEMP/j8-build/j8-release-linux-amd64.tar.gz" | sha256sum --check --status
           tar -xzf "$RUNNER_TEMP/j8-build/j8-release-linux-amd64.tar.gz" -C "$RUNNER_TEMP/j8-release-root"
@@ -323,8 +491,8 @@ jobs:
           compression-level: 0
 
   replay_before_release:
-    needs: admission
-    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.result == 'success')) }}
+    needs: evaluate
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.evaluate.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -355,8 +523,8 @@ jobs:
           compression-level: 0
 
   tag:
-    needs: [admission, build_scan, provenance, digest_contract, cold_quickstart, replay_before_release]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
+    needs: [evaluate, provenance, digest_contract, cold_quickstart, replay_before_release]
+    if: ${{ needs.evaluate.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: j8-tag
@@ -371,7 +539,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: j8-build-${{ github.run_attempt }}
+          name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-build
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -392,7 +560,9 @@ jobs:
       - name: Join qualification evidence and verify the actual annotated tag before push
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
-          J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
+          J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
+          J8_SEAL_SHA: ${{ needs.evaluate.outputs.seal_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
@@ -407,7 +577,7 @@ jobs:
           compression-level: 0
 
   release_draft:
-    needs: [admission, tag]
+    needs: tag
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -462,8 +632,8 @@ jobs:
           bash deploy/j8/publish.sh assets /dev/null "$RUNNER_TEMP/j8-release-stage"
 
   release_publish:
-    needs: [admission, tag, release_draft, release_assets]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.admission.outputs.authorized == 'true' }}
+    needs: [evaluate, tag, release_draft, release_assets]
+    if: ${{ needs.evaluate.outputs.authorized == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: j8-release-publish
@@ -480,6 +650,15 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.5'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: j8-release-stage-${{ github.run_attempt }}
@@ -492,7 +671,8 @@ jobs:
         id: publish
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
-          J8_GRANT_HASH: ${{ needs.admission.outputs.grant_hash }}
+          J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
+          J8_EVALUATION_SHA: ${{ needs.evaluate.outputs.evaluation_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
@@ -501,6 +681,13 @@ jobs:
           printf 'asset_manifest=%s\n' "$(jq -ec . "$dir/assets.json")" >> "$GITHUB_OUTPUT"
           printf 'tag_object=%s\n' "$(jq -er .Object "$dir/tag.json")" >> "$GITHUB_OUTPUT"
           printf 'draft_id=%s\n' "$(jq -er .ID "$dir/draft.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: j8-publication-fix-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-release-stage/publish-fix-checks.json
+          retention-days: 3
+          if-no-files-found: ignore
 
   public_readback:
     needs: release_publish
@@ -532,7 +719,8 @@ jobs:
           bash deploy/j8/publish.sh readback /dev/null "$dir"
           bash deploy/j8/replay.sh verify "$RUNNER_TEMP/j8-release" "$dir/public/j8-offline-replay-linux-amd64.tar.gz" "$dir"
           jq -e .candidate "$dir/public/release-evidence.json" > "$dir/build.json"
-          bash deploy/j8/provenance.sh readback "$RUNNER_TEMP/j8-release" "$dir/build.json" "$dir/public" "$dir/provenance"
+          jq -e .sealed_build "$dir/public/release-evidence.json" > "$dir/predicate.json"
+          bash deploy/j8/provenance.sh readback "$RUNNER_TEMP/j8-release" "$dir/build.json" "$dir/public" "$dir/provenance" "$dir/predicate.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && !cancelled() }}
         with:

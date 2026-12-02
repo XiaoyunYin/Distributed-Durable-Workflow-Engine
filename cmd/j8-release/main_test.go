@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"durable-agent-execution-engine/internal/j8release"
 )
@@ -20,6 +22,8 @@ func TestJ8ProvenanceGrantSubjects(t *testing.T) {
 		Repository: "owner/project", CandidateSHA: strings.Repeat("a", 40), WorkflowSHA: strings.Repeat("b", 40),
 		Tag: "v1.2.3", Run: "42", Attempt: "1",
 	}
+	seal := j8release.SealRef{Binding: binding, ArtifactID: "137"}
+	seal.Run = "41"
 	digests := map[string]string{"runtime": "sha256:" + strings.Repeat("c", 64), "worker": "sha256:" + strings.Repeat("d", 64)}
 	images := map[string]j8release.Image{}
 	for role, digest := range digests {
@@ -50,13 +54,10 @@ func TestJ8ProvenanceGrantSubjects(t *testing.T) {
 		{"wrong-run", func(receipt *j8release.BuildReceipt, _ *j8release.Grant, _ *string) {
 			receipt.Run = "43"
 		}, false},
-		{"blocked-scan", func(receipt *j8release.BuildReceipt, _ *j8release.Grant, _ *string) {
-			receipt.DispositionsPass = false
-		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			receipt := j8release.BuildReceipt{Binding: binding, Images: maps.Clone(images), DispositionsPass: true}
-			grant := j8release.Grant{Images: maps.Clone(digests)}
+			receipt := j8release.BuildReceipt{Binding: seal.Binding, Images: maps.Clone(images)}
+			grant := j8release.Grant{Images: maps.Clone(digests), Seal: seal}
 			registrySHA := "use-fixture-checksum"
 			if tc.edit != nil {
 				tc.edit(&receipt, &grant, &registrySHA)
@@ -69,8 +70,9 @@ func TestJ8ProvenanceGrantSubjects(t *testing.T) {
 			if err := os.WriteFile(path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
+			grant.Seal.ManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
 			if registrySHA == "use-fixture-checksum" {
-				registrySHA = fmt.Sprintf("%x", sha256.Sum256(data))
+				registrySHA = grant.Seal.ManifestSHA256
 			}
 			got, err := provenanceSubjects(path, registrySHA, grant, binding)
 			if tc.pass {
@@ -99,24 +101,27 @@ func TestJ8WorkflowGrantGates(t *testing.T) {
 	condition := regexp.MustCompile(`(?m)^    if: (.+)$`)
 	blocks := header.Split(jobs, -1)[1:]
 	headers := header.FindAllStringSubmatch(jobs, -1)
-	const authorized = "needs.admission.outputs.authorized == 'true'"
+	const authorized = "needs.evaluate.outputs.authorized == 'true'"
 	var gated []string
 	for i, block := range blocks {
 		name := headers[i][1]
-		if !strings.Contains(block, "secrets.J8_RELEASE_GRANT") || name == "admission" {
+		if !strings.Contains(block, "secrets.J8_RELEASE_GRANT") || name == "evaluate" {
 			continue
 		}
 		gated = append(gated, name)
 		jobIf := condition.FindStringSubmatch(block)
 		if len(jobIf) != 2 || !strings.Contains(jobIf[1], authorized) ||
-			!strings.Contains(block, "needs.admission.outputs.grant_hash") {
+			!strings.Contains(block, "needs.evaluate.outputs.grant_hash") ||
+			!strings.Contains(block, "needs.evaluate.outputs.evaluation_sha") {
 			t.Errorf("%s lacks the admission grant gate", name)
 		}
 		if name == "provenance" {
 			gate := strings.Index(block, "bash deploy/j8/publish.sh provenance ")
 			firstAttestation := strings.Index(block, "uses: actions/attest@")
 			if gate < 0 || firstAttestation < gate || strings.Count(block, "uses: actions/attest@") != 2 ||
-				!strings.Contains(block, "needs.registry.outputs.build_receipt_sha") {
+				!strings.Contains(block, "needs.registry.outputs.build_receipt_sha") ||
+				strings.Count(block, "predicate-type: "+j8release.SealedBuildPredicateType) != 2 ||
+				!strings.Contains(block, "bash deploy/j8/publish.sh time ") {
 				t.Error("provenance actions must follow validation of the registry-verified build receipt")
 			}
 			for _, role := range []string{"runtime", "worker"} {
@@ -131,6 +136,105 @@ func TestJ8WorkflowGrantGates(t *testing.T) {
 	}
 	if want := []string{"registry", "provenance", "tag", "release_publish"}; !slices.Equal(gated, want) {
 		t.Fatalf("grant-bearing publication jobs = %v, want %v", gated, want)
+	}
+}
+
+func TestJ8BuildOnceWorkflow(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	workflow := read(".github/workflows/j8.yml")
+	_, after, ok := strings.Cut(workflow, "\n  evaluate:\n")
+	before, eval, ok2 := strings.Cut(workflow, "\n  registry:\n")
+	if !ok || !ok2 || !strings.Contains(before, "name: j8-seal-") ||
+		strings.Count(workflow, "bash deploy/j8/supply.sh build ") != 1 ||
+		strings.Contains(after, "setup-buildx-action") || !strings.Contains(eval, "artifact-ids:") {
+		t.Fatal("workflow no longer builds once and passes the original artifact to release")
+	}
+	evaluationBlock, _, _ := strings.Cut(after, "\n  registry:\n")
+	if !strings.Contains(evaluationBlock, "inputs.mode == 'release'") ||
+		!strings.Contains(evaluationBlock, "bash deploy/j8/publish.sh evaluate ") {
+		t.Fatal("evaluation is not confined to the release dispatch")
+	}
+	publish := read("deploy/j8/publish.sh")
+	controls := []string{"seal-origin", "/zip", "sha256sum --check --status", "scan-policy -root"}
+	position := -1
+	for _, token := range controls {
+		index := strings.Index(publish, token)
+		if index <= position {
+			t.Fatalf("cross-run verification order is missing %q", token)
+		}
+		position = index
+	}
+	output := read("deploy/j8/qualify-assets.sh")
+	if !strings.Contains(output, "scan_dispositions:$evaluation[0].Scan") ||
+		!strings.Contains(output, "(https://github.com/%s/releases/download/%s/release-evidence.json)") {
+		t.Fatal("release notes or asset lost the full scan evidence path")
+	}
+}
+
+func TestJ8RemainingTimeAtOutwardGates(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	binding := j8release.Binding{Repository: "owner/project", CandidateSHA: strings.Repeat("a", 40),
+		WorkflowSHA: strings.Repeat("b", 40), Tag: "v1.2.3", Run: "42", Attempt: "1"}
+	seal := j8release.SealRef{Binding: binding, ArtifactID: "137", ManifestSHA256: strings.Repeat("c", 64)}
+	seal.Run = "41"
+	expiry := start.Add(time.Minute)
+	grant := j8release.Grant{Seal: seal, Owner: "owner", ScanReviewSHA256: strings.Repeat("a", 64),
+		ApprovedAt: start.Add(-time.Hour), HighAcceptances: []j8release.HighAcceptance{{GroupID: "high", ExpiresAt: expiry}}}
+	grantHash := strings.Repeat("e", 64)
+	receipt := j8release.EvaluationReceipt{Release: binding, GrantSHA256: grantHash, Scan: j8release.ScanDispositions{
+		Seal: seal, ReviewSHA256: grant.ScanReviewSHA256, Policy: j8release.ScanPolicy,
+		Owner: grant.Owner, OwnerApprovedAt: grant.ApprovedAt, ReviewedAt: start.Add(-2 * time.Hour),
+		ValidFrom: start.Add(-time.Hour), ExpiresAt: start.Add(3 * time.Minute),
+		DB: j8release.DBIdentity{Built: start.Add(-time.Hour), Schema: "6.1.10", Checksum: strings.Repeat("d", 64),
+			Source: "https://grype.anchore.io/databases"},
+		Decisions: []j8release.ScanDecision{{ID: "high", Kind: "exception", ExpiresAt: &expiry}},
+	}}
+	dir := t.TempDir()
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "evaluation.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	if err := checkGate(context.Background(), "time", dir, "", hash, grantHash, grant, binding,
+		func() time.Time { return start }); err != nil {
+		t.Fatalf("current receipt failed: %v", err)
+	}
+	for _, stage := range []string{"registry", "provenance", "tag", "publish"} {
+		t.Run(stage, func(t *testing.T) {
+			err := checkGate(context.Background(), stage, dir, "", hash, grantHash, grant, binding,
+				func() time.Time { return expiry })
+			if err == nil || !strings.Contains(err.Error(), "decision high expired") {
+				t.Fatalf("expired receipt reached %s operands: %v", stage, err)
+			}
+		})
+	}
+	receipt.Scan.DB.Built = start.Add(-72*time.Hour + 10*time.Second)
+	data, err = json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "evaluation.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hash = fmt.Sprintf("%x", sha256.Sum256(data))
+	for _, stage := range []string{"registry", "provenance", "tag", "publish"} {
+		t.Run(stage+"/stale-db", func(t *testing.T) {
+			err := checkGate(context.Background(), stage, dir, "", hash, grantHash, grant, binding,
+				func() time.Time { return start.Add(11 * time.Second) })
+			if err == nil || !strings.Contains(err.Error(), "stale") {
+				t.Fatalf("stale database reached %s operands: %v", stage, err)
+			}
+		})
 	}
 }
 

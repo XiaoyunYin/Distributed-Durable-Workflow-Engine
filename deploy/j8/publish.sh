@@ -8,6 +8,11 @@ dir=$3
 [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
 [[ "$GITHUB_SHA" == "$J8_CANDIDATE_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 [[ "$J8_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+if [[ "$stage" == admission ]]; then
+  [[ "$J8_MODE" == seal && -z "${J8_GRANT_ID:-}" ]]
+else
+  [[ "$J8_MODE" == release ]]
+fi
 args=(-repo "$GITHUB_REPOSITORY" -source "$GITHUB_SHA" -workflow "$GITHUB_WORKFLOW_SHA" -tag "$J8_TAG" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT")
 binding() {
   jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg workflow "$GITHUB_WORKFLOW_SHA" \
@@ -23,11 +28,12 @@ load_grant() {
   printf '%s\n' "$J8_RELEASE_GRANT" > "$grant"
   unset J8_RELEASE_GRANT
   hash=$(sha256sum "$grant" | cut -d' ' -f1)
-  if [[ "$stage" != admission ]]; then test "$hash" = "${J8_GRANT_HASH:?}"; fi
+  if [[ "$stage" != evaluate ]]; then test "$hash" = "${J8_GRANT_HASH:?}"; fi
   "$helper" grant -stage admission -in "$grant" -name "$J8_GRANT_ID" "${args[@]}"
 }
 check_gate() {
-  "$helper" grant -stage "$stage" -in "$grant" -name "$J8_GRANT_ID" -root "$dir" -other "${1:-}" "${args[@]}"
+  "$helper" grant -stage "${2:-$stage}" -in "$grant" -name "$J8_GRANT_ID" -root "$dir" -other "${1:-}" \
+    -evaluation-sha "${J8_EVALUATION_SHA:?}" "${args[@]}"
 }
 tag_object() {
   git ls-remote origin "refs/tags/$J8_TAG" "refs/tags/$J8_TAG^{}" > "$work/remote-tag"
@@ -74,13 +80,35 @@ case "$stage" in
     done
     jq '{candidate,workflow,tier,review,j19_review,private_reporting_verified,dur046_reviewed,j12_evidence_sha256,ci_run,j12_run}' \
       "$work/review.json" > "$dir/review.json"
-    if [[ -z "${J8_GRANT_ID:-}" && -z "${J8_RELEASE_GRANT:-}" ]] ||
-        [[ -z "${J8_GRANT_ID:-}" ]]; then
-      echo 'authorized=false' >> "$GITHUB_OUTPUT"
-      exit
-    fi
+    ;;
+  evaluate)
     load_grant
+    "$helper" unpack-review -out "$work/scan-review.json"
+    unset J8_SCAN_REVIEW
+    for part in {01..16}; do unset "J8_SCAN_REVIEW_$part"; done
+    "$helper" seal-request -in "$grant" -other "$work/scan-review.json" -name "$J8_GRANT_ID" "${args[@]}" > "$work/seal-ref.json"
+    run=$(jq -er .Run "$work/seal-ref.json")
+    attempt=$(jq -er .Attempt "$work/seal-ref.json")
+    artifact=$(jq -er .ArtifactID "$work/seal-ref.json")
+    gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" > "$work/run.json"
+    gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "$work/artifact.json"
+    "$helper" seal-origin -root "$work/seal-ref.json" -in "$work/run.json" -other "$work/artifact.json"
+    curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 -H "Authorization: Bearer $GH_TOKEN" \
+      "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" -o "$work/seal.zip"
+    archive_sha=$(jq -er '.digest|sub("^sha256:";"")' "$work/artifact.json")
+    printf '%s  %s\n' "$archive_sha" "$work/seal.zip" | sha256sum --check --status
+    unzip -q "$work/seal.zip" -d "$work/seal"
+    "$helper" scan-policy -root "$work/seal" -in "$work/scan-review.json" -other "$grant" -name "$J8_GRANT_ID" \
+      "${args[@]}" > "$dir/evaluation.json"
+    cp "$work/seal/"{build,migrations.sha256,worker-base,database}.json "$work/seal/"{runtime,worker}.{spdx,syft,grype}.json \
+      "$work/seal/j8-release-linux-amd64.tar.gz" "$dir"
+    evaluation_sha=$(sha256sum "$dir/evaluation.json" | cut -d' ' -f1)
+    "$helper" sealed-predicate -in "$dir/evaluation.json" -evaluation-sha "$evaluation_sha" > "$dir/predicate.json"
     echo "grant_hash=$hash" >> "$GITHUB_OUTPUT"
+    echo "evaluation_sha=$evaluation_sha" >> "$GITHUB_OUTPUT"
+    echo "seal_run=$run" >> "$GITHUB_OUTPUT"
+    echo "seal_artifact=$artifact" >> "$GITHUB_OUTPUT"
+    echo "seal_sha=$(jq -er .ManifestSHA256 "$work/seal-ref.json")" >> "$GITHUB_OUTPUT"
     echo 'authorized=true' >> "$GITHUB_OUTPUT"
     ;;
   registry)
@@ -90,6 +118,7 @@ case "$stage" in
     printf '%s' "$GH_TOKEN" | skopeo login --authfile "$work/auth.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
     for role in runtime worker; do
       image=$(jq -er --arg role "$role" '.Images[$role].Name+"@"+.Images[$role].Digest' "$dir/build.json")
+      check_gate "" time
       skopeo copy --authfile "$work/auth.json" --preserve-digests "oci-archive:$dir/$role.tar" "docker://$image"
       actual=$(skopeo inspect --raw --authfile "$work/auth.json" "docker://$image" | sha256sum | cut -d' ' -f1)
       test "$image" = "${image%@*}@sha256:$actual"
@@ -99,11 +128,18 @@ case "$stage" in
   provenance)
     load_grant
     check_gate "${J8_BUILD_RECEIPT_SHA:?}" > "$work/subjects.json"
+    "$helper" sealed-predicate -in "$dir/evaluation.json" -evaluation-sha "${J8_EVALUATION_SHA:?}" > "$dir/predicate.json"
     for role in runtime worker; do
       name=$(jq -er --arg role "$role" '.[$role].Name' "$work/subjects.json")
       digest=$(jq -er --arg role "$role" '.[$role].Digest' "$work/subjects.json")
       printf '%s_name=%s\n%s_digest=%s\n' "$role" "$name" "$role" "$digest" >> "$GITHUB_OUTPUT"
     done
+    printf 'predicate_path=%s\n' "$dir/predicate.json" >> "$GITHUB_OUTPUT"
+    check_gate "" time
+    ;;
+  time)
+    load_grant
+    check_gate
     ;;
   tag)
     load_grant
@@ -121,6 +157,7 @@ case "$stage" in
     check_gate "$work/tag-observed.json"
     auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
     echo "::add-mask::$auth"
+    check_gate "" time
     git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
       push origin "$object:refs/tags/$J8_TAG"
     tag_object
@@ -156,7 +193,7 @@ case "$stage" in
     jq -e --slurpfile expected "$dir/assets.json" \
       '[.assets[].name]|sort==($expected[0]|map(.Name)|sort)' "$work/draft" >/dev/null
     mkdir "$work/actual"
-    install -m 0644 "$dir/"{tag,draft,assets}.json "$work/actual"
+    install -m 0644 "$dir/"{tag,draft,assets,evaluation}.json "$work/actual"
     mkdir "$work/actual/assets"
     while IFS=$'\t' read -r name asset_id; do
       [[ "$name" =~ ^[a-z0-9][a-z0-9._-]+$ && "$asset_id" =~ ^[1-9][0-9]*$ ]]
@@ -164,8 +201,9 @@ case "$stage" in
     done < <(jq -er '.assets[]|[.name,.id]|@tsv' "$work/draft")
     jq -n --arg id "$draft_id" --arg tag "$J8_TAG" --arg object "$remote_object" --arg target "$remote_target" \
       '{ID:$id,Tag:$tag,Object:$object,Target:$target,Unpublished:true}' > "$work/draft-observed.json"
+    fix_evidence="$dir/publish-fix-checks.json"
     dir="$work/actual"
-    check_gate "$work/draft-observed.json"
+    check_gate "$work/draft-observed.json" > "$fix_evidence"
     gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" -F draft=false > "$work/published.json"
     jq -e --arg id "$draft_id" --arg tag "$J8_TAG" '(.id|tostring)==$id and .tag_name==$tag and .draft==false' \
       "$work/published.json" >/dev/null

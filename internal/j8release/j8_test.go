@@ -87,40 +87,8 @@ os.LookupEnv(relayFullBatchLoopEnv)`))
 	}
 }
 
-func TestJ8FrozenDispositionPolicy(t *testing.T) {
+func TestJ8GrypeDatabaseFreshness(t *testing.T) {
 	now := time.Now().UTC()
-	image := "sha256:" + strings.Repeat("1", 64)
-	for _, tc := range []struct {
-		name, severity, fix, decision string
-		expired, valid                bool
-	}{
-		{"critical", "Critical", "not-fixed", "exception", false, false},
-		{"fixable-high", "High", "fixed", "exception", false, false},
-		{"unfixed-high", "High", "not-fixed", "exception", false, true},
-		{"expired-high", "High", "not-fixed", "exception", true, false},
-		{"unresolved-high", "High", "unknown", "exception", false, false},
-		{"triaged-medium", "Medium", "fixed", "triage", false, true},
-		{"triaged-low", "Low", "not-fixed", "triage", false, true},
-		{"unknown", "Unknown", "not-fixed", "triage", false, false},
-		{"unaffected", "High", "fixed", "unaffected", false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := Finding{Advisory: "review-fixture", Namespace: "fixture", Package: "pkg:golang/example", Version: "1", Severity: tc.severity, FixState: tc.fix}
-			d := Disposition{Digest: image, Advisory: f.Advisory, Namespace: f.Namespace, Package: f.Package, Version: f.Version,
-				Decision: tc.decision, Owner: "owner", Reviewer: "independent", Tracking: "tracking", Evidence: "sealed study",
-				Rationale: "bounded fixture rationale", Exposure: "risk scope", Control: "fixture mitigation", ReviewRecord: "round",
-				Approved: now.Add(-time.Hour), Expires: now.Add(time.Hour)}
-			if tc.expired {
-				d.Expires = now.Add(-time.Minute)
-			}
-			if errors := DispositionErrors(image, []Finding{f}, []Disposition{d}, now); (len(errors) == 0) != tc.valid {
-				t.Fatal(errors)
-			}
-			if errors := DispositionErrors("sha256:"+strings.Repeat("2", 64), []Finding{f}, []Disposition{d}, now); len(errors) != 1 {
-				t.Fatal("accepted unrelated disposition")
-			}
-		})
-	}
 	db := DBIdentity{Built: now.Add(-time.Hour), Schema: "6.1.10", Checksum: strings.Repeat("a", 64), Source: "https://grype.anchore.io/databases"}
 	if err := db.Validate(now); err != nil {
 		t.Fatal(err)
@@ -225,7 +193,10 @@ func TestJ8SingleGrant(t *testing.T) {
 	candidate := strings.Repeat("a", 40)
 	b := Binding{"owner/project", candidate, strings.Repeat("b", 40), "v1.2.3", "42", "1"}
 	g := Grant{Schema: GrantSchema, ID: "reviewed", Repository: b.Repository, CandidateSHA: b.CandidateSHA, WorkflowSHA: b.WorkflowSHA,
-		Tag: b.Tag, ImageRule: ImageRule, ReviewRecord: "REVIEW.md Round fixture"}
+		Tag: b.Tag, ImageRule: ImageRule, ReviewRecord: "REVIEW.md Round fixture",
+		ScanReviewSHA256: strings.Repeat("1", 64), Owner: "owner", ApprovedAt: time.Now(), HighAcceptances: []HighAcceptance{}}
+	g.Seal = SealRef{Binding: b, ArtifactID: "100", ManifestSHA256: strings.Repeat("2", 64)}
+	g.Seal.Run = "41"
 	root := t.TempDir()
 	for name, producer := range RequiredAssets {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
@@ -235,7 +206,7 @@ func TestJ8SingleGrant(t *testing.T) {
 	}
 	tag := TagReceipt{Binding: b, Object: strings.Repeat("c", 40), Type: "tag", Target: candidate}
 	draft := DraftReceipt{Binding: b, ID: "813", TagObject: tag.Object, Unpublished: true}
-	build := BuildReceipt{Binding: b, Images: map[string]Image{}, DispositionsPass: true}
+	build := BuildReceipt{Binding: g.Seal.Binding, Images: map[string]Image{}}
 	actual := map[string]Image{}
 	for _, role := range []string{"runtime", "worker"} {
 		image := Image{Name: Package(b.Repository, role), Digest: digestOf([]byte(role)), Config: digestOf([]byte(role + "-config")), Archive: strings.Repeat("a", 64)}
