@@ -304,6 +304,14 @@ func replacementPublished(s sample, revision int64) (bool, error) {
 	return false, nil
 }
 
+type workerControlError struct {
+	message string
+	cause   error
+}
+
+func (e *workerControlError) Error() string { return e.message }
+func (e *workerControlError) Unwrap() error { return e.cause }
+
 func postWorker(ctx context.Context, client *http.Client, path *url.URL, token, action, id string, raw []byte) (int, []byte, error) {
 	url := *path
 	url.Path += "/" + action
@@ -317,13 +325,20 @@ func postWorker(ctx context.Context, client *http.Client, path *url.URL, token, 
 	req.Header.Set("X-Request-ID", id)
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, errors.New("worker-control request did not complete")
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		return status, nil, &workerControlError{"worker-control request did not complete", err}
 	}
 	defer resp.Body.Close()
 	const max = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
-	if err != nil || len(body) > max {
-		return resp.StatusCode, nil, errors.New("worker-control response was incomplete")
+	if err != nil {
+		return resp.StatusCode, nil, &workerControlError{"worker-control response was incomplete", err}
+	}
+	if len(body) > max {
+		return resp.StatusCode, nil, errors.New("worker-control response exceeded the size limit")
 	}
 	return resp.StatusCode, body, nil
 }

@@ -18,6 +18,8 @@ const (
 
 var Orders = [3][2]string{{"off", "on"}, {"on", "off"}, {"off", "on"}}
 
+const ObserverQualification = "observer-qualification"
+
 type Reservation struct {
 	Kind    string `json:"kind"`
 	Stage   string `json:"stage"`
@@ -35,6 +37,11 @@ func Plan(kind string) ([]Reservation, int, error) {
 	switch kind {
 	case "qualification":
 		return []Reservation{setup, {"job", "episode-controls-and-diagnostics", 80}, final}, 150, nil
+	case ObserverQualification:
+		arm := []Reservation{{"arm", "load", 37}, {"arm", "drain", 10},
+			{"arm", "checked-export", 2}, {"arm", "reset-and-verification", 2}}
+		stages := append([]Reservation{{"job", "setup", 8}}, arm...)
+		return append(append(stages, arm...), final), 150, nil
 	case "pair", "tuning-pair":
 		stages := []Reservation{setup}
 		stages = append(stages, pairArm...)

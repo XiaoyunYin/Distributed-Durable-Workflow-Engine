@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import j2_integrated_diagnostics as diagnostics  # noqa: E402
+import j2_measure_telemetry as telemetry  # noqa: E402
 import j2_schedule_rehearsal as rehearsal  # noqa: E402
 import j9a_hosted  # noqa: E402
 import j9a_packet  # noqa: E402
@@ -28,9 +30,649 @@ import j9a_workflow  # noqa: E402
 CANDIDATE = "localhost:5001/dur053-runtime@sha256:" + "a" * 64
 BASELINE = "localhost:5001/dur053-runtime@sha256:" + "b" * 64
 WORKER = "localhost:5001/dur053-worker@sha256:" + "c" * 64
+CANDIDATE_EXPORTER = "localhost:5001/j9a-observer@sha256:" + "d" * 64
+BRIDGE_EXPORTER = "localhost:5001/j2-exporter@sha256:" + "e" * 64
 NODES = ("j9a-measure-control-plane", "j9a-measure-worker")
 ADDRESSES = {"192.0.2.1": "192.0.2.10"}
 RUNNER_IO = Path(__file__).with_name("fixtures") / "j9a-runner-io.json"
+
+
+def step_series(spec: dict[str, Any], gap: int) -> dict[str, Any]:
+    second = 10**9
+    anchor = spec["hold_end_ns"] + 84 * second
+    gap_end = anchor + gap
+    points: dict[str, list[list[Any]]] = {name: [] for name in telemetry.METRICS}
+    for at in range(spec["origin_ns"], spec["stop_ns"], second):
+        unhealthy = anchor < at <= anchor + 4 * second
+        if anchor + 4 * second < at < gap_end:
+            continue
+        stamp_ns = gap_end if at - second < gap_end <= at else at
+        sec, ns = divmod(stamp_ns, second)
+        for name, rows in points.items():
+            if unhealthy and name not in {"up", "j2_query_ok"}:
+                continue
+            value = {
+                "up": "1",
+                "j2_query_ok": str(int(not unhealthy)),
+                "j2_sample_timestamp_seconds": f"{sec}.{ns:09d}",
+            }.get(name, "0")
+            rows.append([at // second, value])
+    return {name: [{"values": rows}] for name, rows in points.items()}
+
+
+@pytest.mark.parametrize(("gap", "accepted"), [(5_000_000_000, True), (5_000_000_001, False)])
+def test_observer_coverage_nanosecond_boundary(tmp_path: Path, gap: int, accepted: bool) -> None:
+    spec = {
+        "origin_ns": 1_800_000_000_000_000_000,
+        "hold_end_ns": 1_800_001_920_000_000_000,
+        "stop_ns": 1_800_002_220_000_000_000,
+    }
+    raw = step_series(spec, gap)
+    j9a_workflow.write(tmp_path / "prometheus-samples.json", raw)
+    proof = j9a_workflow.step_diagnostics(tmp_path, spec)
+    assert (not proof["affected_series"]) == accepted, "J9A_MUT_OBSERVER_GAP_BOUND"
+    assert {row["maximum_gap_ns"] for row in proof["series"].values()} == {gap}
+    assert all(row["empty_bins"] == [] for row in proof["series"].values())
+    assert proof["failed_queries"] == 4 and proof["failed_scrapes"] == 0
+    assert (
+        not telemetry.coverage_gaps(
+            telemetry.cell_samples(
+                raw,
+                spec
+                | {
+                    "warmup_end_ns": spec["origin_ns"] + 120 * 10**9,
+                },
+            )
+        )
+    ) == accepted
+
+
+def test_step_stop_preserves_nulls_and_partial_observations(tmp_path: Path) -> None:
+    spec = {
+        "origin_ns": 1_800_000_000_000_000_000,
+        "hold_end_ns": 1_800_001_920_000_000_000,
+        "stop_ns": 1_800_002_220_000_000_000,
+    }
+    raw = step_series(spec, 5_000_000_000)
+    raw["j2_unpublished"] = None
+    del raw["j2_query_ok"]
+    j9a_workflow.write(tmp_path / "prometheus-samples.json", raw)
+    proof = j9a_workflow.step_diagnostics(tmp_path, spec)
+    stop = j9a_workflow.step_stop(
+        Path("profile/workflow-arm-1"),
+        spec,
+        {
+            "offered": 7300,
+            "admitted": 7300,
+            "checked_success": "malformed",
+            "gate": {"maximum_sample_gap_ns": 0},
+        },
+        proof,
+        "J9A_STEP_GATE_INVALID",
+        {"arm_index": 1},
+    ).record
+    assert stop["j2_status"] is None and stop["run_id"] is None
+    assert stop["checked_success"] is None and stop["in_window_success_count"] is None
+    assert stop["failed_queries"] is None, "J9A_MUT_STOP_NULL_HEALTH"
+    assert stop["failed_scrapes"] == 0 and stop["gate_maximum_gap_ns"] == 0
+    assert stop["series"]["j2_unpublished"] == {"maximum_gap_ns": None, "empty_bins": None}
+    assert {
+        "prometheus-samples.json:j2_unpublished",
+        "prometheus-samples.json:j2_query_ok",
+        "cohorts.json:step:gate:status",
+        "schedule.json:run_id",
+    } <= set(stop["unavailable_inputs"])
+
+
+def test_step_replay_counts_distinct_healthy_source_timestamps_and_window_edges(
+    tmp_path: Path,
+) -> None:
+    second = 10**9
+    spec = {"origin_ns": 0, "hold_end_ns": 10 * second, "stop_ns": 40 * second}
+    raw = {
+        name: [
+            {
+                "values": [
+                    [t, str(t) if name == "j2_sample_timestamp_seconds" else "1"]
+                    for t in range(10, 41)
+                ]
+            }
+        ]
+        for name in telemetry.METRICS
+    }
+    for t in range(11, 16):
+        raw["j2_sample_timestamp_seconds"][0]["values"][t - 10][1] = "9"
+    raw["j2_query_ok"][0]["values"][0][1] = "0"
+    raw["up"][0]["values"][-1][1] = "0"  # outside the health window
+    raw["j2_unpublished"][0]["values"] = [
+        row for row in raw["j2_unpublished"][0]["values"] if row[0] < 30 or row[0] >= 35
+    ]
+    j9a_workflow.write(tmp_path / "prometheus-samples.json", raw)
+    proof = j9a_workflow.step_diagnostics(tmp_path, spec)
+    assert proof["series"]["j2_unpublished"] == {"maximum_gap_ns": 6 * second, "empty_bins": [1, 5]}
+    assert proof["series"]["j2_outstanding"] == {"maximum_gap_ns": 6 * second, "empty_bins": [1]}
+    assert proof["failed_queries"] == 1 and proof["failed_scrapes"] == 0
+
+
+def test_accepted_gate_stops_on_independent_series_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "profile/workflow-arm-1"
+    spec = j9a_workflow.schedule(
+        "j9a-q7-aaaaaaaa",
+        1,
+        "off",
+        "j2-harness",
+        1_800_000_000_000_000_000,
+        "observer-qualification",
+    )
+    raw = step_series(spec, 5_000_000_000)
+    del raw["j2_db_wait_other"]
+    j9a_workflow.write(path / "schedule.json", spec)
+    j9a_workflow.write(path / "prometheus-samples.json", raw)
+    j9a_workflow.write(path / "drain-result.json", {"admitted": 21_002})
+    j9a_workflow.write(path / "snapshot.json", {})
+    snapshot = j9a_workflow.tool("j2_qualification_evidence").file_record(path / "snapshot.json")
+    j9a_workflow.write(
+        path / "independent-checker.json",
+        {"identities": 21_002, "verdict": "PASS", "snapshot": snapshot},
+    )
+    j9a_workflow.write(path / "recomputed-checker.json", {})
+    for cut in ("before", "after"):
+        (path / f"relay-{cut}.prom").write_text(
+            "# TYPE durable_j9a_relay_stage_seconds histogram\n"
+        )
+    # Isolate the acceptance boundary from the already-tested sender/checker replay.
+    (path / "sender-journal.jsonl").write_bytes(
+        j9a_workflow.json_bytes(
+            {
+                "plan": {
+                    "rows": [
+                        {
+                            "key": "key",
+                            "activity": "pure.echo",
+                            "request": {"initial_input": "payload"},
+                        }
+                    ]
+                    * 21_002
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(
+        j9a_workflow.tool("j2_drain"),
+        "expected_arrivals",
+        lambda *a, **kw: ({"key": {"result": "payload", "scheduled_ns": spec["origin_ns"]}}, None),
+    )
+    monkeypatch.setattr(
+        j9a_workflow.tool("j2_integrated_evidence"),
+        "summarize_episode",
+        lambda _: {
+            "sender_valid": True,
+            "cohorts": {
+                "step": {
+                    "gate": {
+                        "status": "failed_gate",
+                        "maximum_sample_gap_ns": 5_000_000_000,
+                    }
+                }
+            },
+        },
+    )
+    with pytest.raises(j9a_workflow.StepStop, match="J9A_STEP_COVERAGE_INVALID") as stopped:
+        j9a_workflow.replay_episode(path, "off", tmp_path)
+    assert stopped.value.record["j2_status"] == "failed_gate"
+    assert "prometheus-samples.json:j2_db_wait_other" in stopped.value.record["unavailable_inputs"]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [None, "sequence", "truncated", "collector", "coverage", "missing_stamp", "substituted_stamp"],
+)
+def test_candidate_attempt_replay_requires_contiguous_evidence(
+    tmp_path: Path, problem: str | None
+) -> None:
+    second = 10**9
+    origin, stop = 1_800_000_000 * second, 1_800_000_003 * second
+    stamp = j9a_workflow.tool("j2_schedule").timestamp(origin + second)
+    rows = [
+        {
+            "sequence": 1,
+            "start_unix_ns": origin - second,
+            "end_unix_ns": origin + second,
+            "duration_ns": 2 * second,
+            "outcome": "success",
+            "failure_class": "none",
+            "sampled_at": stamp,
+        },
+        {
+            "sequence": 2,
+            "start_unix_ns": origin + 2 * second,
+            "end_unix_ns": stop,
+            "duration_ns": second,
+            "outcome": "failure",
+            "failure_class": "statement_timeout",
+            "sampled_at": None,
+        },
+    ]
+    if problem == "sequence":
+        rows[1]["sequence"] = 3
+    if problem == "coverage":
+        rows[1]["end_unix_ns"] = stop - 1
+    if problem == "missing_stamp":
+        rows[0]["sampled_at"] = None
+    if problem == "substituted_stamp":
+        rows[0]["sampled_at"] = j9a_workflow.tool("j2_schedule").timestamp(origin)
+    log = tmp_path / "exporter-attempts.jsonl"
+    log.write_bytes(b"".join(map(j9a_workflow.json_bytes, rows)))
+    j9a_workflow.write(
+        tmp_path / "exporter-attempt-capture.json",
+        {
+            "collector_loss": problem == "collector",
+            "truncated": problem == "truncated",
+            "sha256": j9a_workflow.sha(log),
+            "pod_uid": "p",
+            "start_unix_ns": stop,
+            "end_unix_ns": stop + 1,
+        },
+    )
+    j9a_workflow.write(
+        tmp_path / "prometheus-samples.json",
+        {
+            name: [{"values": [[1_800_000_002, value], [1_800_000_003, value]]}]
+            for name, value in {
+                "up": "1",
+                "j2_query_ok": "1",
+                "j2_sample_timestamp_seconds": "1800000001",
+            }.items()
+        },
+    )
+    spec = {"origin_ns": origin, "stop_ns": stop}
+    if problem is None:
+        witness = j9a_workflow.replay_attempts(tmp_path, spec)
+        assert witness["records"] == 2 and witness["failure_classes"]["statement_timeout"] == 1
+    else:
+        with pytest.raises(ValueError, match="exporter attempt|DB timestamp|successful DB attempt"):
+            j9a_workflow.replay_attempts(tmp_path, spec)
+
+
+@pytest.mark.parametrize(
+    ("kind", "number", "attempt", "ref", "campaign", "accepted"),
+    [
+        ("observer-qualification", 0, "1", "main", "j9a-q7-aaaaaaaa", True),
+        ("observer-qualification", 1, "1", "main", "j9a-q7-aaaaaaaa", False),
+        ("observer-qualification", 0, "2", "main", "j9a-q7-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "codex/j9a-q7", "j9a-q7-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q7-bbbbbbbb", False),
+    ],
+)
+def test_q7_hosted_admission_uses_reviewed_merge_and_attempt_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    number: int,
+    attempt: str,
+    ref: str,
+    campaign: str,
+    accepted: bool,
+) -> None:
+    head = "a" * 40
+    for name, value in {
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_RUN_ATTEMPT": attempt,
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "GITHUB_SHA": head,
+        "GITHUB_REF": f"refs/heads/{ref}",
+        "GITHUB_REPOSITORY": "example/example",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(
+        j9a_hosted,
+        "run",
+        lambda args, **kw: "false" if args[0] == "gh" else j9a_hosted.J2_HEAD if kw else head,
+    )
+    args = Namespace(
+        kind=kind, job=number, campaign=campaign, reviewed_head=head, j2_source=tmp_path
+    )
+    if accepted:
+        assert j9a_hosted.admission(args) == head
+    else:
+        with pytest.raises(ValueError, match="job number|attempt-1 reviewed head|q7 campaign"):
+            j9a_hosted.admission(args)
+
+
+def test_observer_job_runs_off_on_workflow_only_with_pair_one_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = object.__new__(j9a_hosted.Job)
+    job.kind = j9a_hosted.OBSERVER
+    job.driver, job.finish = SimpleNamespace(), time.monotonic() + 9000
+    job.pending = ["off", "on"]
+    job.observed = {"reset-and-verification": 10}
+    calls: list[tuple[Any, ...]] = []
+    for name in ("bootstrap", "budget", "workflow", "reset", "seeded"):
+        monkeypatch.setattr(job, name, lambda *args, name=name: calls.append((name, *args)))
+    job.perform()
+    assert calls == [
+        ("bootstrap",),
+        ("budget", 1),
+        ("workflow", "off", 1, 1),
+        ("reset", "reset-observer"),
+        ("budget", 5),
+        ("workflow", "on", 2, 1),
+    ]
+    assert job.pending == [] and job.observed["reset-and-verification"] >= 11
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "missing",
+        "unreviewed_hash",
+        "swapped_run",
+        "attempt",
+        "partial",
+        "regular",
+        "packet",
+        "profile",
+        "coverage",
+    ],
+)
+def test_observer_receipt_replay_rejects_substitution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str | None,
+) -> None:
+    head, campaign = "a" * 40, "j9a-q7-aaaaaaaa"
+    job = object.__new__(j9a_hosted.Job)
+    job.head = head
+    job.binary = Path("synthetic")
+    job.args = Namespace(
+        campaign=campaign, j2_source=j9a_hosted.ROOT, qualification_run="121", observer_run="122"
+    )
+    profile = {
+        "runtime_reference": CANDIDATE,
+        "worker_reference": WORKER,
+        "exporter_reference": CANDIDATE_EXPORTER,
+        "observer": job.observer_inputs(),
+    }
+    selected = {"profile": "j9a-candidate", "reference": CANDIDATE_EXPORTER, **profile["observer"]}
+    cover = {"gate_maximum_gap_ns": 5_000_000_000, "failed_queries": 4}
+
+    def make(kind: str, run_id: str) -> Path:
+        observer = kind == j9a_hosted.OBSERVER
+        source = tmp_path / f"source-{run_id}"
+        evidence = source / "evidence"
+        meta = {
+            "kind": kind,
+            "job": 0,
+            "attempt": 1,
+            "head": head,
+            "campaign": campaign,
+            "run_id": run_id,
+            "workflow": ".github/workflows/j9a.yml",
+            "arms": [{"runtime": CANDIDATE.split("@")[1], "worker": WORKER.split("@")[1]}] * 2,
+        }
+        episodes = []
+        for index, mode in enumerate(("off", "on") if observer else ("on",), 1):
+            relative = f"profile/workflow-arm-{index}"
+            origin = 1_800_000_000_000_000_000 + index * 3_000_000_000_000
+            spec = j9a_workflow.schedule(campaign, 1, mode, "j2-harness", origin, kind)
+            episodes.append(
+                {
+                    **{key: spec[key] for key in ("seed", "run_id", "origin_ns", "stop_ns")},
+                    "mode": mode,
+                    "normalized_slots_sha256": "b" * 64,
+                    "checked_episode_path": relative,
+                }
+            )
+            preflight = {
+                "exporter": CANDIDATE_EXPORTER,
+                "pod_uid": mode,
+                "sql_sha256": selected["sql_sha256"],
+                "exporter_source_sha256": selected["source_sha256"],
+            }
+            j9a_workflow.write(evidence / relative / "step-coverage.json", cover)
+            j9a_workflow.write(evidence / relative / "pre-traffic-telemetry.json", preflight)
+            j9a_workflow.write(
+                evidence / relative / "exporter-attempt-capture.json", {"pod_uid": mode}
+            )
+        verdict = {"meta": meta, "workflow_drain": episodes}
+        j9a_workflow.write(source / "verdict.json", verdict)
+        for name, value in {
+            "status": {"status": "PASS"},
+            "qualification-profile": profile,
+            "observer-profile": selected,
+            "comparable-stage-seconds": {"load": 2220},
+        }.items():
+            j9a_workflow.write(evidence / f"{name}.json", value)
+        if observer:
+            j9a_workflow.write(evidence / "regular-qualification.json", job.regular_binding())
+        index = {
+            name: j9a_workflow.sha(path) for name, path in j9a_packet.files_under(evidence).items()
+        }
+        j9a_workflow.write(evidence / "index.json", {"schema": "j9a.bundle.v1", "inputs": index})
+        receipt_name = j9a_packet.OBSERVER_RECEIPT if observer else j9a_packet.RECEIPT
+        draft = {
+            "status": "PASS",
+            "index_sha256": j9a_workflow.sha(evidence / "index.json"),
+            **j9a_hosted.qualification_evidence(evidence, verdict),
+        }
+        j9a_workflow.write(source / receipt_name, draft)
+        packet = tmp_path / f"{run_id}.zip"
+        j9a_packet.pack(source, packet)
+        folder = tmp_path / f"unpack-{run_id}"
+        receipt_path = packet.with_suffix(f".{receipt_name}")
+        j9a_packet.unpack(packet, folder, receipt_path, observer=observer)
+        return folder
+
+    def run(args: list[str], **kwargs: Any) -> str:
+        return json.dumps(j9a_workflow.read(Path(args[2]).parent / "verdict.json"))
+
+    def replay(
+        path: Path, mode: str, bundle: Path, *, coverage_out: dict[str, Any], **kwargs: Any
+    ) -> dict[str, Any]:
+        coverage_out.update(cover)
+        if problem == "coverage" and bundle.parent.name == "unpack-122" and mode == "off":
+            coverage_out["gate_maximum_gap_ns"] = 4_000_000_000
+        return next(
+            row
+            for row in j9a_workflow.read(bundle.parent / "verdict.json")["workflow_drain"]
+            if row["mode"] == mode
+        )
+
+    monkeypatch.setattr(job, "run", run)
+    monkeypatch.setattr(j9a_hosted, "replay_episode", replay)
+    job.args.qualification = make("qualification", "121")
+    job.args.qualification_sha = j9a_workflow.sha(job.args.qualification / j9a_packet.RECEIPT)
+    job.load_qualification()
+    job.args.observer_qualification = make(j9a_hosted.OBSERVER, "122")
+    path = job.args.observer_qualification / j9a_packet.OBSERVER_RECEIPT
+    receipt = j9a_workflow.read(path)
+    if problem is None:
+        job.args.observer_sha = j9a_workflow.sha(path)
+        job.load_observer_qualification()
+        assert [row["mode"] for row in job.observer_qualification["episodes"]] == ["off", "on"]
+        assert job.observer_qualification["regular"] == job.regular_binding()
+        assert job.observer_qualification["packet"]["workflow_2_compressed_bytes"] > 0
+        return
+    if problem == "missing":
+        job.args.observer_qualification = None
+    elif problem == "swapped_run":
+        job.args.observer_run = "121"
+    elif problem == "attempt":
+        receipt["attempt"] = 2
+    elif problem == "partial":
+        receipt["episodes"].pop()
+    elif problem in {"regular", "packet"}:
+        receipt["regular"]["receipt_sha256" if problem == "regular" else "packet_sha256"] = "0" * 64
+    elif problem == "profile":
+        receipt["profile"]["observer"]["source_sha256"] = "0" * 64
+    j9a_workflow.write(path, receipt)
+    job.args.observer_sha = "0" * 64 if problem == "unreviewed_hash" else j9a_workflow.sha(path)
+    try:
+        job.load_observer_qualification()
+    except ValueError:
+        return
+    pytest.fail(f"J9A_MUT_OBSERVER_RECEIPT: admitted {problem} observer receipt")
+
+
+def test_observer_storage_forecast_counts_the_larger_arm() -> None:
+    limit = j9a_packet.MEASUREMENT_LIMIT
+    regular = {
+        "packet": {
+            "compressed_bytes": limit - 100,
+            "projected_pair_compressed_bytes": limit - 5,
+            "workflow_1_compressed_bytes": 90,
+        }
+    }
+    observer = {
+        "packet": {
+            "compressed_bytes": 200,
+            "projected_pair_compressed_bytes": 205,
+            "workflow_1_compressed_bytes": 95,
+            "workflow_2_compressed_bytes": 40,
+        }
+    }
+    j9a_packet.require_campaign_storage(regular, observer)
+    observer["packet"]["workflow_1_compressed_bytes"] += 1
+    try:
+        j9a_packet.require_campaign_storage(regular, observer)
+    except ValueError as error:
+        assert "larger observer arm" in str(error)
+    else:
+        pytest.fail("J9A_MUT_OBSERVER_STORAGE: admitted one byte over the projected pair limit")
+
+
+def test_explain_capture_uses_the_deployed_function_and_pinned_inner_select(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    destination = tmp_path / "explain.txt"
+    pinned = j9a_hosted.ROOT / j9a_hosted.J2_EXPORTER_SOURCE / "monitor.sql"
+    body = j9a_hosted.monitor_body(pinned)
+
+    def psql(command: list[str], **kwargs: Any) -> SimpleNamespace:
+        assert command == ["psql", "-X", "--no-password", "-v", "ON_ERROR_STOP=1", "-d", "fixture"]
+        sql = kwargs["input"].decode()
+        assert "BEGIN READ ONLY;" in sql and "SET LOCAL ROLE j2_exporter;" in sql
+        explain = "EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) "
+        assert explain + "SELECT * FROM j2_monitor.sample();" in sql
+        assert explain + body in sql
+        assert "pg_settings" in sql and "pg_stat_user_tables" in sql and "version()" in sql
+        kwargs["stdout"].write(b"fixture plans\n")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", psql)
+    assert (
+        j9a_hosted.explain_monitor(
+            [
+                "--disposable-database",
+                "fixture",
+                "--arm",
+                "off",
+                "--shape",
+                "legacy-residual",
+                "--cache-conditions",
+                "warm shared buffers",
+                "--output",
+                str(destination),
+            ]
+        )
+        == 0
+    )
+    header, plans = destination.read_text().splitlines()
+    assert json.loads(header) == {
+        "arm": "off",
+        "shape": "legacy-residual",
+        "cache_conditions": "warm shared buffers",
+        "sql_sha256": j9a_workflow.sha(pinned),
+    }
+    assert plans == "fixture plans"
+
+
+@pytest.mark.parametrize("problem", [None, "sql", "image", "sessions", "freshness"])
+def test_candidate_preflight_checks_the_live_pinned_profile(
+    tmp_path: Path,
+    problem: str | None,
+) -> None:
+    from j2_overlay import render
+
+    job = object.__new__(j9a_hosted.Job)
+    job.args = Namespace(j2_source=j9a_hosted.ROOT)
+    job.exporter = CANDIDATE_EXPORTER
+    job.observer_profile = job.observer_inputs()
+    sql = j9a_hosted.ROOT / j9a_hosted.J2_EXPORTER_SOURCE / "monitor.sql"
+    layout = render(telemetry.NS, "192.0.2.10", CANDIDATE_EXPORTER)
+    job.driver = SimpleNamespace(output=tmp_path)
+    job.driver.kube = lambda *args: next(
+        item for item in layout["items"] if item["kind"] == "ConfigMap"
+    )
+    job.driver.pod = lambda *args: {
+        "metadata": {"uid": "exporter-pod"},
+        "status": {
+            "containerStatuses": [
+                {
+                    "imageID": BRIDGE_EXPORTER if problem == "image" else CANDIDATE_EXPORTER,
+                    "restartCount": 0,
+                }
+            ],
+        },
+    }
+    live = {
+        "role_limit": 2 if problem == "sessions" else 1,
+        "max_connections": 100,
+        "client_backends": 3,
+        "exporter_sessions": ["j2-db-exporter"],
+        "settings": ["statement_timeout=2s", "default_transaction_read_only=on"],
+    }
+    job.driver.sql = lambda query, _: (
+        json.dumps(live)
+        if query == telemetry.PROFILE_SQL
+        else "SELECT 1"
+        if problem == "sql"
+        else j9a_hosted.monitor_body(sql)
+    )
+    j9a_workflow.write(tmp_path / "overlay-rendered.json", layout)
+    j9a_workflow.write(
+        tmp_path / "freshness.json",
+        {"distinct_samples": 4 if problem == "freshness" else 5, "max_gap_seconds": 5},
+    )
+    j9a_workflow.write(tmp_path / "prometheus-samples.json", {})
+    if problem is not None:
+        with pytest.raises(
+            ValueError, match="installed monitor|running candidate|observed exporter|freshness"
+        ):
+            job.candidate_preflight("fixture")
+        assert not (tmp_path / "pre-traffic-telemetry.json").exists()
+        return
+    job.candidate_preflight("fixture")
+    proof = j9a_workflow.read(tmp_path / "pre-traffic-telemetry.json")
+    assert proof["pod_uid"] == "exporter-pod" and proof["exporter"] == CANDIDATE_EXPORTER
+    assert proof["sql_sha256"] == j9a_workflow.sha(sql)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_capture_retains_observer_logs_and_marks_sequence_loss(tmp_path: Path, lost: bool) -> None:
+    job = object.__new__(j9a_hosted.Job)
+    rows = b'{"sequence":1}\n' + (b'{"sequence":3}\n' if lost else b'{"sequence":2}\n')
+    pod = {
+        "metadata": {"name": "exporter", "uid": "exporter-pod"},
+        "status": {"containerStatuses": [{"restartCount": 0}]},
+    }
+    fetch = Mock(return_value=SimpleNamespace(stdout=rows.decode()))
+    job.driver = SimpleNamespace(k=fetch, pod=Mock(return_value=pod))
+    j9a_workflow.write(tmp_path / "pre-traffic-telemetry.json", {"pod_uid": "exporter-pod"})
+    job.capture_attempts(tmp_path)
+    fetch.assert_called_once_with(
+        "-n", telemetry.NS, "logs", "exporter", "--limit-bytes=8388608", timeout=30, record=False
+    )
+    assert (tmp_path / "exporter-attempts.jsonl").read_bytes() == rows
+    capture = j9a_workflow.read(tmp_path / "exporter-attempt-capture.json")
+    assert capture["collector_loss"] is lost and capture["truncated"] is False
+    assert capture["first_sequence"] == 1 and capture["last_sequence"] == (3 if lost else 2)
+    assert capture["start_unix_ns"] <= capture["end_unix_ns"]
 
 
 def fixture_samples(name: str) -> list[dict[str, Any]]:
@@ -612,7 +1254,7 @@ def test_bootstrap_stop_retains_command_and_proves_ownership_absent(
         assert cleanup["owned_containers"] == cleanup["owned_nodes"] == []
 
 
-def candidate_pull(node: str) -> tuple[str, ...]:
+def candidate_pull(node: str, reference: str = CANDIDATE) -> tuple[str, ...]:
     return (
         "docker",
         "exec",
@@ -624,7 +1266,7 @@ def candidate_pull(node: str) -> tuple[str, ...]:
         "pull",
         "--hosts-dir",
         "/etc/containerd/certs.d",
-        CANDIDATE,
+        reference,
     )
 
 
@@ -656,15 +1298,17 @@ class FakeDriver:
             stdout = "\n".join(NODES)
         elif args[3] == "ctr":
             node = args[2]
-            assert node in NODES and tuple(args) == candidate_pull(node)
+            reference = args[-1]
+            assert reference in {CANDIDATE, CANDIDATE_EXPORTER}
+            assert node in NODES and tuple(args) == candidate_pull(node, reference)
             assert timeout == 180 and not allowed
-            self.pulled.add((node, CANDIDATE))
-            stdout = f"pulled {CANDIDATE}"
+            self.pulled.add((node, reference))
+            stdout = f"pulled {reference}"
         else:
             docker, exec_, node, crictl, inspecti, image = args
             assert (docker, exec_, crictl, inspecti) == ("docker", "exec", "crictl", "inspecti")
             assert node in NODES
-            assert image in {BASELINE, WORKER} or (node, image) in self.pulled
+            assert image in {BASELINE, WORKER, BRIDGE_EXPORTER} or (node, image) in self.pulled
             assert allowed and 0 < timeout <= 30
             key = (node, image)
             self.inspection_attempts[key] += 1
@@ -738,10 +1382,10 @@ def hosted_job(
 
     def start_profile(*args: Any) -> tuple[dict[str, str], str]:
         driver.events.append(("start_profile",))
-        return ADDRESSES, "exporter"
+        return ADDRESSES, BRIDGE_EXPORTER
 
     def restore(layout: Path, reference: str) -> None:
-        assert reference == CANDIDATE
+        assert reference in {CANDIDATE, CANDIDATE_EXPORTER}
         driver.events.append(("restore",))
 
     def fake_run(args: list[str], *, out: Path | None = None, **kwargs: Any) -> str:
@@ -752,7 +1396,7 @@ def hosted_job(
         if args[:2] == ["docker", "push"]:
             driver.events.append(("push",))
         if args[:2] == ["docker", "inspect"]:
-            return json.dumps([CANDIDATE])
+            return json.dumps([CANDIDATE_EXPORTER if "j9a-observer" in args[-1] else CANDIDATE])
         if out is not None:
             out.write_text('{"ordered_manifest": []}', encoding="utf-8")
         return ""
@@ -784,10 +1428,34 @@ def hosted_job(
     # The pre-arm runner screen reads /proc for a minute; its own tests exercise it.
     monkeypatch.setattr(j9a_hosted.Job, "screen_runner", lambda self: None)
     monkeypatch.setattr(j9a_hosted.Job, "budget", lambda self, completed: None)
+    binding = {"packet": {"sha256": "1" * 64}, "index_sha256": "2" * 64, "run_id": "101"}
+    pinned = tmp_path / "j2-source"
+    for name in (
+        "go.mod",
+        "go.sum",
+        j9a_hosted.J2_EXPORTER_SOURCE / "Dockerfile",
+        j9a_hosted.J2_EXPORTER_SOURCE / "monitor.sql",
+    ):
+        target = pinned / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(j9a_hosted.ROOT / name, target)
     monkeypatch.setattr(
         j9a_hosted.Job,
         "load_qualification",
-        lambda self: self.qualification.update(runtime_reference=CANDIDATE),
+        lambda self: self.qualification.update(
+            binding,
+            profile={
+                "runtime_reference": CANDIDATE,
+                "worker_reference": WORKER,
+                "exporter_reference": CANDIDATE_EXPORTER,
+                "observer": self.observer_inputs(),
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        j9a_hosted.Job,
+        "load_observer_qualification",
+        lambda self: self.observer_qualification.update(binding, run_id="102"),
     )
     job = j9a_hosted.Job(
         Namespace(
@@ -795,9 +1463,11 @@ def hosted_job(
             scratch=scratch,
             kind="qualification",
             job=0,
-            j2_source=tmp_path / "j2-source",
+            j2_source=pinned,
             campaign="j9a-test",
             reviewed_head="a" * 40,
+            qualification_sha="3" * 64,
+            observer_sha="4" * 64,
         )
     )
     return job, driver
@@ -1081,6 +1751,8 @@ def test_candidate_is_pulled_and_inspected_on_every_node_before_apply(
         inspections = [i for i, event in enumerate(events) if event == inspect]
         assert start < published < pull < inspections[0] <= inspections[-1] < render < apply
         assert (*cri, "inspecti", WORKER) in events[published:render]
+        assert candidate_pull(node, CANDIDATE_EXPORTER) in events[published:render]
+        assert (*cri, "inspecti", CANDIDATE_EXPORTER) in events[published:render]
         for index in (pull, inspections[-1]):
             log = job.out / "profile" / f"command-{index + 1:03d}.txt"
             assert CANDIDATE in log.read_text(encoding="utf-8")
@@ -1099,6 +1771,7 @@ def test_bridge_inspects_the_locked_runtime_before_apply(
     assert not driver.pulled
     assert driver.images["runtime"] == BASELINE
     assert job.inspected_images == {BASELINE, WORKER}
+    assert job.exporter == BRIDGE_EXPORTER and job.observer_profile["profile"] == "pinned-j2"
 
 
 @pytest.mark.parametrize("target", ["application", "overlay", "apply"])
@@ -1272,7 +1945,10 @@ def test_j9a_deduplicates_and_replays_verdict(
 ) -> None:
     source, arm = sealed_packet_source
     member = arm.relative_to(source).as_posix()
-    verdict = {"workflow_drain": [{"mode": "on", "checked_episode_path": "profile/workflow-arm-1"}]}
+    verdict = {
+        "meta": {"kind": "qualification", "job": 0, "head": "a" * 40, "campaign": "j9a-test"},
+        "workflow_drain": [{"mode": "on", "checked_episode_path": "profile/workflow-arm-1"}],
+    }
     j9a_hosted.write(source / "verdict.json", verdict)
     monkeypatch.setattr(j9a_packet, "LARGE_JSON", 8)
     packet = tmp_path / "j9a.zip"
@@ -1293,7 +1969,7 @@ def test_j9a_deduplicates_and_replays_verdict(
     for path in arm.iterdir():
         assert path.read_bytes() == (unpacked / member / path.name).read_bytes()
 
-    def replay(path: Path, mode: str, bundle: Path) -> dict[str, str]:
+    def replay(path: Path, mode: str, bundle: Path, **kwargs: Any) -> dict[str, str]:
         assert (path / "snapshot.json").read_bytes() == (
             path / "recomputed-snapshot.json"
         ).read_bytes()
@@ -1354,9 +2030,14 @@ def test_j9a_qualification_forecast_and_admission(
         "campaign": "j9a-synthetic",
         "status": "PASS",
         "attempt": 1,
+        "kind": "qualification",
+        "job": 0,
+        "run_id": "123",
+        "workflow": ".github/workflows/j9a.yml",
         "index_sha256": j9a_hosted.sha(source / "evidence/index.json"),
     }
     j9a_hosted.write(source / "qualification.json", draft)
+    j9a_hosted.write(source / "verdict.json", {})
     packet = tmp_path / "j9a.zip"
     j9a_packet.pack(source, packet)
     receipt = tmp_path / "j9a.qualification.json"
@@ -1390,14 +2071,21 @@ def test_j9a_qualification_forecast_and_admission(
         j9a_hosted, "verify", lambda *args, **kwargs: {"meta": {"kind": "qualification"}}
     )
     job = object.__new__(j9a_hosted.Job)
-    job.args = Namespace(qualification=folder)
+    monkeypatch.setattr(
+        j9a_hosted, "qualification_evidence", lambda *args: {"profile": {"observer": {}}}
+    )
+    monkeypatch.setattr(j9a_hosted.Job, "observer_inputs", lambda self: {})
+    job.args = Namespace(qualification=folder, qualification_run=draft["run_id"])
     job.binary = Path("synthetic")
     job.head = draft["head"]
     job.args.campaign = draft["campaign"]
     for size in (j9a_packet.MEASUREMENT_LIMIT, j9a_packet.MEASUREMENT_LIMIT + 1):
         report["projected_pair_compressed_bytes"] = size
         reviewed = folder / "qualification.json"
-        j9a_hosted.write(reviewed, {**draft, "packet": report})
+        j9a_hosted.write(
+            reviewed,
+            {**draft, "profile": {"observer": {}}, "packet": report, "packaging_seconds": 1},
+        )
         job.args.qualification_sha = j9a_hosted.sha(reviewed)
         if size == j9a_packet.MEASUREMENT_LIMIT:
             job.load_qualification()

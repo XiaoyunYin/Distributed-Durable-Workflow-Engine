@@ -18,18 +18,19 @@ type RunIdentity struct {
 	Mode, Campaign, Run, Revision, Candidate, Main string
 }
 type CellResult struct {
-	ID          string   `json:"id"`
-	Status      string   `json:"status"`
-	Stage       string   `json:"stage,omitempty"`
-	SubStep     CellStep `json:"sub_step,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Forecast    int      `json:"forecast_minutes,omitempty"`
-	VerdictSHA  string   `json:"verdict_sha256,omitempty"`
-	IndexSHA    string   `json:"index_sha256,omitempty"`
-	ResourceSHA string   `json:"resource_sha256,omitempty"`
-	Cleanup     bool     `json:"cleanup_verified"`
-	BrokerSHA   string   `json:"broker_sha256,omitempty"`
-	CleanupSHA  string   `json:"cleanup_sha256,omitempty"`
+	ID                   string   `json:"id"`
+	Status               string   `json:"status"`
+	Stage                string   `json:"stage,omitempty"`
+	SubStep              CellStep `json:"sub_step,omitempty"`
+	Reason               string   `json:"reason,omitempty"`
+	Forecast             int      `json:"forecast_minutes,omitempty"`
+	VerdictSHA           string   `json:"verdict_sha256,omitempty"`
+	IndexSHA             string   `json:"index_sha256,omitempty"`
+	ResourceSHA          string   `json:"resource_sha256,omitempty"`
+	Cleanup              bool     `json:"cleanup_verified"`
+	BrokerSHA            string   `json:"broker_sha256,omitempty"`
+	CleanupSHA           string   `json:"cleanup_sha256,omitempty"`
+	MarkerDiagnosticsSHA string   `json:"marker_diagnostics_sha256,omitempty"`
 }
 type CampaignReport struct {
 	Schema           string            `json:"schema"`

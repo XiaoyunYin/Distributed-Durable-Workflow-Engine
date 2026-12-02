@@ -55,6 +55,7 @@ func (d *promotionCell) startWorkload(ctx context.Context) error {
 		return err
 	}
 	d.workloadReady.Store(true)
+	d.captureMarkerNamespaces(ctx, "source")
 	if err = d.witnessSourceBroker(ctx); err != nil {
 		return err
 	}
@@ -237,32 +238,28 @@ func (d *promotionCell) ackMarker(ctx context.Context, seq int, target bool, at 
 	return nil
 }
 func (d *promotionCell) baselineMarkers(ctx context.Context) error {
-	at, err := d.h.now()
-	if err != nil {
-		return err
-	}
-	d.origin = at + int64(time.Second)
-	for i := range 6 {
-		if err = d.ackMarker(ctx, i+1, false, d.origin+d.work.markers.Markers[i].OffsetNS); err != nil {
+	if err := d.markerStep(ctx, ctx, j10.CellMarkerAck, &d.markers.Acknowledgment, func() error {
+		at, err := d.h.now()
+		if err != nil {
 			return err
 		}
-	}
-	if err = d.waitStableSource(ctx); err != nil {
+		d.origin = at + int64(time.Second)
+		for i := range baselineMarkerCount {
+			if err := d.ackMarker(ctx, i+1, false, d.origin+d.work.markers.Markers[i].OffsetNS); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	d.wal = j10.WAL{Schema: "j10.wal.v1"}
-	d.wal.Healthy, err = j10.ReadWAL(ctx, d.h.now, d.h.boot, d.primary, d.standby)
-	if err != nil {
+	if err := d.waitStableSource(ctx); err != nil {
 		return err
 	}
-	return d.waitReplay(ctx, d.wal.Healthy.PrimaryFlush)
-}
-func (d *promotionCell) waitStableSource(ctx context.Context) error {
-	return pollFixture(ctx, 3*time.Second, func(ctx context.Context) (bool, error) {
-		var count int
-		err := d.primary.QueryRow(ctx, `SELECT count(*) FROM engine.workflow_executions WHERE namespace=$1 AND state='SUCCEEDED'`, d.apps.markerNamespace).Scan(&count)
-		return count == 6, err
-	})
+	if err := d.readHealthyWAL(ctx, d.primary, d.standby); err != nil {
+		return err
+	}
+	return d.waitMarkerReplay(ctx, d.standby, d.wal.Healthy.PrimaryFlush)
 }
 func (d *promotionCell) waitReplay(ctx context.Context, lsn string) error {
 	return pollFixture(ctx, replayCatchupLimit, func(ctx context.Context) (bool, error) {
@@ -319,15 +316,6 @@ func (d *promotionCell) loseTakeover(ctx context.Context) error {
 	d.lostLease = lease
 	return d.createProbeAttempt(ctx, d.sourceStore, lease)
 }
-func (d *promotionCell) createProbeAttempt(ctx context.Context, store *state.Store, lease state.Lease) error {
-	w, err := store.GetWorkflow(ctx, d.scope.Workflow)
-	if err != nil {
-		return err
-	}
-	_, err = store.CreateAttempt(ctx, state.AttemptInput{Lease: leaseRef(lease), WorkflowID: w.WorkflowID, NodeID: d.scope.Node,
-		ExpectedRevision: w.Revision, EffectClass: state.EffectPure, DispatchLease: time.Minute, ActorID: "j10-fence-scheduler"})
-	return err
-}
 func leaseRef(l state.Lease) state.LeaseRef {
 	return state.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
 }
@@ -338,9 +326,10 @@ func (d *promotionCell) captureLostClaim(ctx context.Context) error {
 		return err
 	}
 	l := d.fences.Lost
+	d.subStep = j10.CellClaim
 	d.lostClaim, err = p.ClaimPromotionWorker(ctx, d.scope, d.workerControl(), d.topo.Primary.Name, l.Claim, 1)
 	if err != nil {
-		return err
+		return promotionWorkerError("claim the source L1 attempt", err)
 	}
 	if err = saveFixtureBytes(d.p.cfg("lost-claim-token"), []byte(d.lostClaim.Token)); err != nil {
 		return err
@@ -506,6 +495,7 @@ func (d *promotionCell) prepareEffect(ctx context.Context) error {
 		return err
 	}
 	s := d.work.submission("e1")
+	d.subStep = j10.CellClaim
 	d.heldEffect, _, err = claimFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, 1)
 	if err != nil {
 		return err
@@ -545,6 +535,7 @@ func (d *promotionCell) reconcileEffect(ctx context.Context) error {
 		return err
 	}
 	s := d.work.submission("e1")
+	d.subStep = j10.CellClaim
 	c, _, err := claimFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, 2)
 	if err != nil {
 		return err
@@ -558,6 +549,7 @@ func (d *promotionCell) reconcileEffect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	d.subStep = j10.CellResultSubmission
 	if err = resultFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, c, body); err != nil {
 		return err
 	}

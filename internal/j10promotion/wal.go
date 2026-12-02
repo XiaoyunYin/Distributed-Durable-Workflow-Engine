@@ -50,13 +50,29 @@ type WALConnection interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+type walReadError struct {
+	phase string
+	error
+}
+
+func (e *walReadError) Unwrap() error { return e.error }
+
+// WALReadFailure identifies the failed observation without rendering driver text.
+func WALReadFailure(err error) string {
+	var read *walReadError
+	if errors.As(err, &read) {
+		return read.phase
+	}
+	return "unknown"
+}
+
 func ReadWAL(ctx context.Context, now restoreledger.Clock, boot string, primary, standby WALConnection) (WALSample, error) {
 	var s WALSample
 	s.BootID = boot
 	var err error
 	s.StartedNS, err = now()
 	if err != nil {
-		return s, err
+		return s, &walReadError{"clock", err}
 	}
 	var standbySys uint64
 	var standbyTimeline uint32
@@ -66,7 +82,7 @@ func ReadWAL(ctx context.Context, now restoreledger.Clock, boot string, primary,
 		FROM pg_stat_wal_receiver WHERE status='streaming' AND pg_is_in_recovery()`).
 		Scan(&standbySys, &standbyTimeline, &s.Receive, &s.Flush, &s.Replay)
 	if err != nil {
-		return s, fmt.Errorf("observe named standby WAL receiver: %w", err)
+		return s, &walReadError{"standby-query", fmt.Errorf("observe named standby WAL receiver: %w", err)}
 	}
 	err = primary.QueryRow(ctx, `SELECT (SELECT system_identifier FROM pg_control_system()),
 		pg_walfile_name(pg_current_wal_insert_lsn()), pg_current_wal_flush_lsn()::text,
@@ -76,20 +92,27 @@ func ReadWAL(ctx context.Context, now restoreledger.Clock, boot string, primary,
 		Scan(&s.SystemID, &walFile, &s.PrimaryFlush, &s.Receiver, &s.SyncState,
 			&s.PrimaryPolicy.StandbyNames, &s.PrimaryPolicy.Commit)
 	if err != nil {
-		return s, fmt.Errorf("observe primary flush and named sender: %w", err)
+		return s, &walReadError{"primary-query", fmt.Errorf("observe primary flush and named sender: %w", err)}
 	}
 	s.Timeline, err = timelineFromWAL(walFile)
 	if err != nil {
-		return s, err
+		return s, &walReadError{"validation", err}
 	}
 	s.CompletedNS, err = now()
 	if err != nil {
-		return s, err
+		return s, &walReadError{"clock", err}
 	}
 	if s.SystemID != standbySys || s.Timeline != standbyTimeline {
-		return s, errors.New("primary and receiver WAL identities differ")
+		return s, &walReadError{"validation", errors.New("primary and receiver WAL identities differ")}
 	}
-	return s, s.validate()
+	if err := s.validate(); err != nil {
+		phase := "validation"
+		if s.StartedNS <= 0 || s.CompletedNS < s.StartedNS || s.CompletedNS-s.StartedNS > int64(ClockBound) {
+			phase = "clock"
+		}
+		return s, &walReadError{phase, err}
+	}
+	return s, nil
 }
 
 func timelineFromWAL(name string) (uint32, error) {

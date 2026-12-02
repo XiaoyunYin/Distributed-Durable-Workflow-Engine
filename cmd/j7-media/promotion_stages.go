@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	stageCompleteProbe = j10.StageCompleteProbe
+
 	promotionDataCap   = 512 << 20
 	promotionWALCap    = 512 << 20
 	replayCatchupLimit = 30 * time.Second

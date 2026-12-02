@@ -29,18 +29,26 @@ func run(ctx context.Context, args []string) error {
 		}
 		return printJSON(fixture)
 	case len(args) == 1 && args[0] == "dry-run":
-		for _, kind := range []string{"qualification", "pair", "bridge", "tuning-pair"} {
+		for _, kind := range []string{"qualification", j9aharness.ObserverQualification, "pair", "bridge", "tuning-pair"} {
 			stages, capMinutes, _ := j9aharness.Plan(kind)
 			remaining, err := j9aharness.Forecast(kind, 0, 0, nil)
 			if err != nil {
 				return err
 			}
-			if err := printJSON(map[string]any{
+			entry := map[string]any{
 				"kind": kind, "forecast_minutes": remaining / 60, "cap_minutes": capMinutes, "stages": stages,
 				"arm_order": j9aharness.Orders, "seeded_rows": j9aharness.FixtureRows,
 				"cutoff_seconds": j9aharness.Cutoff.Seconds(), "quiet_seconds": j9aharness.Quiet.Seconds(),
 				"source_archive": j9aharness.GridArchiveURL, "source_archive_sha256": j9aharness.GridArchiveSHA,
-			}); err != nil {
+			}
+			if kind == j9aharness.ObserverQualification {
+				entry["job"], entry["arm_order"], entry["seeded_rows"] = 0, j9aharness.Orders[0], 0
+				entry["workflow_checks"], entry["measured_pairs"] = 2, 0
+				entry["offered_per_arm"], entry["load_seed_job"] = j9aharness.ABound, 1
+				delete(entry, "source_archive")
+				delete(entry, "source_archive_sha256")
+			}
+			if err := printJSON(entry); err != nil {
 				return err
 			}
 		}
