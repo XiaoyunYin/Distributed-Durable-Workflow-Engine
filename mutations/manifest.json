@@ -21790,7 +21790,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_pid]"
+        "tests/test_k6_phase_c.py::test_phase_c_startup_authorization_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid startup authorization evidence",
       "requires_database": false,
@@ -22011,7 +22011,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[missing_session-DB_STARTUP_VANISHED_ENGINE]"
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_receipt_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid pre-auth exit evidence",
       "requires_database": false,

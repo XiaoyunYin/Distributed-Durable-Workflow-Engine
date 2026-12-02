@@ -17,6 +17,7 @@ from threading import Event
 from typing import Any
 
 import pytest
+from psycopg import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import dur053_k6_c_deploy as deployment  # noqa: E402
@@ -208,3 +209,33 @@ def test_phase_c_postgres_startup_vanishes_before_password(
         assert [entry["reason"] for entry in trace.rejections] == ["DB_STARTUP_VANISHED_ENGINE"]
         assert trace.startups[0]["observations"][-1]["backends"] == []
         evidence.report.update(status="PASS", reason="FIXTURE_COMPLETE")
+
+
+def test_phase_c_postgres_engine_log_proves_pre_auth_exit(
+    postgres: tuple[FixtureDeployment, int, str],
+) -> None:
+    smoke, port, password = postgres
+    with connect(
+        host="127.0.0.1",
+        port=port,
+        user=ENGINE_ROLE,
+        dbname="postgres",
+        password=password,
+        sslmode="disable",
+        connect_timeout=3,
+    ) as client:
+        peer = client.execute("SELECT host(inet_client_addr());").fetchone()
+        assert peer is not None and peer[0]
+        smoke.trace_host = peer[0]
+
+    with smoke.evidence.step("prove-pre-auth-exit-from-engine-log"):
+        with smoke.trace_connection_logging("engine"):
+            trace, report = observe(postgres, authenticate=False)
+        assert report["outcome"] == "resolved"
+        assert trace.rejections == []
+        [vanished] = trace.startups[0]["terminal_startups"]
+        assert vanished["resolution"] == "pre_auth_exit"
+        witness = vanished["startup_log"]
+        assert witness["high_water_us"] > vanished["vanished_at_us"]
+        assert any("connection received:" in line for line in witness["lines"])
+        smoke.evidence.report.update(status="PASS", reason="FIXTURE_COMPLETE")
