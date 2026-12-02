@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import Any
 from uuid import uuid4
 
 from workers.recorded_wire import (
+    CALLER_READY,
     CALLER_UID,
     EXPECTED_HASH,
     IDENTITY,
@@ -36,6 +37,7 @@ from workers.recorded_wire import (
 )
 
 CORE_TIMEOUT_NS = 10_000_000_000
+CALLER_START_TIMEOUT_NS = 10_000_000_000
 CONFIG_PATH = Path("/etc/j4/worker.json")
 EGRESS_PROOF = Path("/run/j4-egress/installed.json")
 RESILIENCE_MODE = "J4_PROVIDER_RESILIENCE"
@@ -90,10 +92,12 @@ class ProviderConfig:
 
 @contextmanager
 def isolated_caller(
-    config: ProviderConfig, *, probe: bool = False
+    config: ProviderConfig, *, probe: bool = False, await_permit: bool = False
 ) -> Iterator[tuple[socket.socket, subprocess.Popen[bytes]]]:
     if sys.platform != "linux":
         raise RuntimeError("J4 provider caller requires Linux")
+    if probe and await_permit:
+        raise ValueError("a J4 caller probe cannot await a permit")
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     with parent, child:
         process = subprocess.Popen(
@@ -106,6 +110,7 @@ def isolated_caller(
                 str(child.fileno()),
                 str(config.stub_ipv4),
                 *(["--probe"] if probe else []),
+                *(["--await-permit"] if await_permit else []),
             ],
             env=caller_environment(Path(__file__).resolve().parents[1]),
             user=CALLER_UID,
@@ -126,12 +131,41 @@ def isolated_caller(
                 process.wait()
 
 
+@contextmanager
+def ready_caller(config: ProviderConfig) -> Iterator[tuple[socket.socket, subprocess.Popen[bytes]]]:
+    """Start a B2 caller and wait until it has finished every pre-network step.
+
+    The child runs its identity, descriptor and inventory checks, reports
+    readiness, and then blocks for one envelope. It sends nothing until the
+    worker writes a permit's envelope, and exits without sending on EOF. So a
+    reservation is requested only after the process start and imports have
+    been paid, never between a committed permit and its first outbound byte.
+    """
+    deadline_ns = time.monotonic_ns() + CALLER_START_TIMEOUT_NS
+    with isolated_caller(config, await_permit=True) as (parent, process):
+        reader = DeadlineReader(parent, deadline_ns)
+        received = bytearray()
+        try:
+            while len(received) < len(CALLER_READY):
+                chunk = bytearray(len(CALLER_READY) - len(received))
+                if not (count := reader.readinto(chunk)):
+                    break
+                received += chunk[:count]
+        except TimeoutError:
+            pass
+        if received != CALLER_READY or process.poll() is not None:
+            raise RuntimeError("fixture HTTP caller did not become ready")
+        yield parent, process
+
+
 def call_provider(
     config: ProviderConfig,
     call: CallIdentity,
     value: dict[str, str],
     deadline_ns: int,
     trace: Trace,
+    *,
+    caller: tuple[socket.socket, subprocess.Popen[bytes]] | None = None,
 ) -> ProviderReply:
     envelope = (
         json.dumps(
@@ -142,7 +176,8 @@ def call_provider(
     )
     if len(envelope) > MAX_IPC:
         raise ValueError("fixture IPC request too large")
-    with isolated_caller(config) as (parent, process):
+    connection = isolated_caller(config) if caller is None else nullcontext(caller)
+    with connection as (parent, process):
         # The network deadline is enforced inside the child. Leave a short IPC
         # tail for it to return the witnessed deadline event and exit.
         ipc_deadline = deadline_ns + 1_000_000_000
