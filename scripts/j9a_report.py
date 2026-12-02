@@ -33,7 +33,10 @@ PLANNED_PAIRS = tuple(ORDERS)
 STEP_VERDICTS = {"pass", "failed_gate", "overload_unconfirmed"}
 EVIDENCE = "evidence"
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?Z")
-ARTIFACT = re.compile(r"j9a-(pair|bridge)-([1-9][0-9]*)-([0-3])")
+QUALIFICATIONS = {"qualification", "observer-qualification"}
+ARTIFACT = re.compile(
+    r"j9a-(pair|bridge|qualification|observer-qualification)-([1-9][0-9]*)-([0-3])"
+)
 
 
 class ReportError(ValueError):
@@ -310,6 +313,14 @@ def stopped_identity(packet: Packet) -> tuple[str, int]:
     if packet.has(f"{EVIDENCE}/job.json"):
         meta = packet.json(f"{EVIDENCE}/job.json")
         job, kind = meta.get("job"), meta.get("kind")
+    if packet.has(f"{EVIDENCE}/status.json"):
+        status = packet.json(f"{EVIDENCE}/status.json")
+        status_job, status_kind = status.get("job", job), status.get("kind", kind)
+        require(
+            job in (None, status_job) and kind in (None, status_kind),
+            f"{packet.label}: conflicting stopped job identity",
+        )
+        job, kind = status_job, status_kind
     if job is None:
         for name in sorted(packet.infos):
             if re.fullmatch(rf"{EVIDENCE}/seed-identity-\d+\.json", name):
@@ -327,9 +338,10 @@ def stopped_identity(packet: Packet) -> tuple[str, int]:
     if kind is None:
         kind = "bridge" if job == 0 else "pair"
     if type(job) is not int or not (  # bool is not a job number
-        (kind == "pair" and job in PLANNED_PAIRS) or (kind == "bridge" and job == 0)
+        (kind == "pair" and job in PLANNED_PAIRS)
+        or ((kind == "bridge" or kind in QUALIFICATIONS) and job == 0)
     ):
-        raise ReportError(f"{packet.label}: no registered pair or bridge identity")
+        raise ReportError(f"{packet.label}: no registered job identity")
     return str(kind), job
 
 
@@ -354,6 +366,56 @@ def build_packet(packet: Packet, campaign: str) -> dict[str, Any]:
         detail = invalid_reason(packet)
         stop = detail.get("stop", {})
         status = detail.get("status", {})
+        require(
+            status.get("campaign", campaign) == campaign,
+            f"{packet.label}: stopped campaign differs",
+        )
+        step = stop.get("step_stop")
+        if step is not None:
+            require(
+                step["schema"] == "j9a.step-stop.v1"
+                and step["campaign"] == campaign
+                and (step["kind"], step["job"]) == (kind, job)
+                and status["status"] == "INVALID"
+                and status["reason"] == step["reason"]
+                and status["head"] == step["head"]
+                and status["arm_verdict"] == "incomplete"
+                and (status["arm_index"], status["mode"], status["run_id"])
+                == (step["arm_index"], step["mode"], step["run_id"]),
+                f"{packet.label}: inconsistent structured step stop",
+            )
+            require(
+                step["episode_path"] == f"profile/workflow-arm-{step['arm_index']}",
+                f"{packet.label}: unexpected raw episode path",
+            )
+            report.update(
+                step_stop=step,
+                head=step["head"],
+                arm_verdict="incomplete",
+                unstarted_cells=status["unstarted_cells"],
+                cleanup_verified=status["cleanup_verified"],
+            )
+            residual = f"{EVIDENCE}/{step['episode_path']}/drain-result.json"
+            if packet.has(residual):
+                drain = packet.json(residual)
+                report["checked_residual"] = {
+                    name: drain[name]
+                    for name in (
+                        "classification",
+                        "drain_seconds",
+                        "check_status",
+                        "admitted",
+                        "succeeded",
+                        "unpublished",
+                        "claimed",
+                    )
+                    if name in drain
+                }
+            report["completed_workflow_arms"] = [
+                workflow_summary(packet.json(member))
+                for index in range(1, step["arm_index"])
+                if packet.has(member := f"{EVIDENCE}/workflow-{index}.json")
+            ]
         early = (
             stop.get("stage") in {"preflight", "bootstrap"}
             and not stop.get("classification")
@@ -366,9 +428,12 @@ def build_packet(packet: Packet, campaign: str) -> dict[str, Any]:
             valid=False,
             passing=False,
             detail=detail,
-            campaign_verified=False,
+            campaign_verified=step is not None or "campaign" in status,
             note="No verdict.json: the harness did not seal a verdict for this packet.",
         )
+        for key in ("actions_run_id", "harness_elapsed_seconds"):
+            if key in status:
+                report[key] = status[key]
         return report
     verdict = packet.json("verdict.json")
     meta = verdict["meta"]
@@ -474,14 +539,15 @@ def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
         key = (kind, item["job"])
         require(key not in by_job, f"two packets for {kind} job {item['job']}")
         by_job[key] = item
+        if kind in QUALIFICATIONS:
+            reasons.append(f"{kind} job 0 stopped: {stop_reason(item)}")
     pairs = []
     for job in PLANNED_PAIRS:
         found = by_job.get(("pair", job))
         if found is None:
             state, why = "unperformed", "no packet supplied"
         elif found["classification"] in {"invalid", "unperformed"}:
-            stop = found.get("detail", {}).get("stop", {})
-            state, why = found["classification"], stop.get("detail") or "no verdict.json"
+            state, why = found["classification"], stop_reason(found)
         elif not found["valid"]:
             state, why = "invalid", "; ".join(found["problems"])
         elif found["passing"]:
@@ -499,7 +565,7 @@ def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
     else:
         bridge_state = "unperformed" if bridge["classification"] == "unperformed" else "invalid"
     if bridge_state != "valid":
-        stop_detail = bridge.get("detail", {}).get("stop", {}).get("detail") if bridge else None
+        stop_detail = stop_reason(bridge) if bridge else None
         suffix = f": {stop_detail}" if stop_detail else ""
         reasons.append(f"bridge is {bridge_state}{suffix}")
     return {
@@ -513,6 +579,13 @@ def disposition(packets: list[dict[str, Any]]) -> dict[str, Any]:
             "seeded release bracket, batch order and wakeup-count replay",
         ],
     }
+
+
+def stop_reason(item: dict[str, Any]) -> str:
+    stop = item.get("detail", {}).get("stop", {})
+    step = item.get("step_stop", {})
+    reason: str = step.get("reason") or stop.get("detail") or "no verdict.json"
+    return reason
 
 
 def render(report: dict[str, Any]) -> str:
@@ -536,6 +609,24 @@ def render(report: dict[str, Any]) -> str:
     decision = report["campaign_disposition"]
     lines += ["", f"Registered gain: {decision['gain_claim']}"]
     lines += [f"- {reason}" for reason in decision["withheld_reasons"]]
+    for item in [*report["packets"], *report.get("qualification_stops", [])]:
+        if (step := item.get("step_stop")) is None:
+            continue
+        affected = (
+            ", ".join(
+                f"{name} (gap {step['series'][name]['maximum_gap_ns']} ns, "
+                f"empty bins {step['series'][name]['empty_bins']})"
+                for name in step["affected_series"]
+            )
+            or "none"
+        )
+        lines.append(
+            f"- {step['kind']} job {step['job']} {step['mode']} arm {step['arm_index']} "
+            f"{step['cohort']} status {step['j2_status']}, gap {step['gate_maximum_gap_ns']} ns "
+            f"(allowed {step['allowed_maximum_gap_ns']} ns), affected metrics {affected}, "
+            f"failed queries {step['failed_queries']}, failed scrapes {step['failed_scrapes']}. "
+            f"Raw episode {item['packet']}!/{EVIDENCE}/{step['episode_path']}/"
+        )
     return "\n".join(lines)
 
 
@@ -552,7 +643,8 @@ def main() -> int:
             "campaign": args.campaign,
             "tolerance": TOLERANCE,
             "max_member_bytes": MAX_MEMBER,
-            "packets": packets,
+            "packets": [item for item in packets if item.get("kind") not in QUALIFICATIONS],
+            "qualification_stops": [item for item in packets if item.get("kind") in QUALIFICATIONS],
             "campaign_disposition": disposition(packets),
         }
     except (ReportError, OSError, zipfile.BadZipFile) as error:
