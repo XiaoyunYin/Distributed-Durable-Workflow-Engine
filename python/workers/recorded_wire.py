@@ -28,6 +28,7 @@ EXPECTED_HASH = "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e75
 MISMATCH = "RECORDED_REQUEST_MISMATCH"
 MAX_BODY = 4096
 MAX_IPC = 16384
+CALLER_READY = b"ready\n"
 IDENTITY = re.compile(r"[A-Za-z0-9._:-]{1,160}", re.ASCII)
 Trace = Callable[[dict[str, Any]], None]
 

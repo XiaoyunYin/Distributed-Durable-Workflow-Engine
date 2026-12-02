@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	j10 "durable-agent-execution-engine/internal/j10promotion"
 	"durable-agent-execution-engine/internal/k6auth"
 )
 
@@ -59,17 +60,20 @@ func (h fixtureHost) applyFixture(ctx context.Context, p drillPaths, objects ...
 func kubeNamespace(id string) string    { return "j7-" + id }
 func fixtureImage(h fixtureHost) string { return "j7-fixture:" + h.runID + "-1" }
 func (h fixtureHost) loadFixtureImage(ctx context.Context) error {
+	fail := func(message string, err error) error {
+		return bootstrapProblem(j10.BootstrapFixtureImage, message, err)
+	}
 	dir := filepath.Join(h.private, "image")
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
+		return fail("create private fixture image build directory", err)
 	}
 	for _, build := range []struct{ name, path string }{{"runtime", "./cmd/runtime"}, {"sink", "./cmd/dur053-sink"}} {
 		path := filepath.Join(dir, build.name)
 		if _, err := h.run(ctx, "env", "CGO_ENABLED=0", "go", "-C", h.root, "build", "-p", "1", "-buildvcs=false", "-o", path, build.path); err != nil {
-			return fmt.Errorf("build J7 %s: %w", build.name, err)
+			return fail("build fixture "+build.name+" binary", err)
 		}
 		if err := os.Chmod(path, 0o555); err != nil {
-			return err
+			return fail("mark fixture "+build.name+" binary executable", err)
 		}
 	}
 	// Check the staged binary before pulling any workload pod. The invalid
@@ -80,30 +84,32 @@ func (h fixtureHost) loadFixtureImage(ctx context.Context) error {
 	cancel()
 	var exit *exec.ExitError
 	if !errors.As(probeErr, &exit) || !strings.Contains(string(exit.Stderr), repairedRelaySwitch+" must be 0 or 1") {
-		return errors.New("J9A_ADMISSION: staged runtime did not reject a nonregistered relay value")
+		return fail("J9A_ADMISSION: staged runtime did not reject a nonregistered relay value", probeErr)
 	}
 	binary, err := os.ReadFile(filepath.Join(h.private, "j7-media"))
 	if err != nil {
-		return err
+		return fail("read staged fixture controller binary", err)
 	}
 	if err := secureWrite(filepath.Join(dir, "j7"), binary, 0o755); err != nil {
-		return err
+		return fail("stage fixture controller binary", err)
 	}
 	if err := os.Chmod(filepath.Join(dir, "j7"), 0o755); err != nil {
-		return err
+		return fail("mark staged fixture controller binary executable", err)
 	}
 	if err := os.Chmod(filepath.Join(h.private, "j7-media"), 0o755); err != nil {
-		return err
+		return fail("mark private fixture controller binary executable", err)
 	}
 	script := []byte("FROM scratch\nCOPY j7 runtime sink /\nUSER 65532:65532\nENTRYPOINT [\"/j7\"]\n")
 	if err := secureWrite(filepath.Join(dir, "Dockerfile"), script, 0o600); err != nil {
-		return err
+		return fail("write fixture Dockerfile", err)
 	}
 	if _, err := h.docker(ctx, "build", "--network=none", "--label=j7.restore.run="+h.runID, "--label=j7.restore.attempt=1", "--label=j7.restore.campaign="+h.campaign, "-t", fixtureImage(h), dir); err != nil {
-		return err
+		return fail("build fixture application image", err)
 	}
-	_, err = h.kind(ctx, "load", "docker-image", fixtureImage(h))
-	return err
+	if _, err = h.kind(ctx, "load", "docker-image", fixtureImage(h)); err != nil {
+		return fail("load fixture application image into kind", err)
+	}
+	return nil
 }
 func fixtureEnv(m map[string]string) []fixtureObject {
 	names := make([]string, 0, len(m))
@@ -402,13 +408,25 @@ func (h fixtureHost) teardownNamespace(ctx context.Context, drill string) error 
 	var failures []error
 	for _, resource := range []string{"namespace/" + ns, "clusterrolebinding/" + h.cluster + "-" + ns + "-review",
 		"clusterrole/" + h.cluster + "-" + ns + "-review"} {
+		kind, _, _ := strings.Cut(resource, "/")
 		_, err := h.kubectl(ctx, "delete", resource, "--ignore-not-found", "--wait=true", "--timeout=40s")
 		if err != nil {
+			if h.promotion {
+				err = j10.OperationError("delete the owned Kubernetes "+kind, err)
+			}
 			failures = append(failures, err)
 		}
 		raw, err := h.kubectl(ctx, "get", resource, "--ignore-not-found", "-o", "name")
 		if err != nil || len(strings.TrimSpace(string(raw))) > 0 {
-			failures = append(failures, fmt.Errorf("unverified fixture resource removal: %s", resource))
+			unverified := fmt.Errorf("unverified fixture resource removal: %s", resource)
+			if h.promotion {
+				if err != nil {
+					unverified = j10.OperationError("verify the owned Kubernetes "+kind+" is absent", err)
+				} else {
+					unverified = j10.OperationError("owned Kubernetes "+kind+" is still present", unverified)
+				}
+			}
+			failures = append(failures, unverified)
 		}
 	}
 	return errors.Join(failures...)

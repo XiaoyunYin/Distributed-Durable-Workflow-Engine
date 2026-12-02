@@ -37,33 +37,298 @@ def fixture_samples(name: str) -> list[dict[str, Any]]:
     return json.loads(RUNNER_IO.read_bytes())[name]
 
 
-def test_runner_io_classifies_pair_1_and_leaves_q3_running() -> None:
+def pair_1_confirming() -> list[dict[str, Any]]:
+    """Q3 pair 1's first crossing plus a synthetic repeat of the same interval.
+
+    The retained fixture holds only the two readings around the first of 78 joint
+    crossings. The third reading repeats that interval's tick deltas and pressure
+    15.5 s later, which is what the registered persistence rule needs to confirm.
+    """
+    first, second = fixture_samples("pair_1")
+    before = list(map(int, first["value"]["stat"].split()[1:9]))
+    after = list(map(int, second["value"]["stat"].split()[1:9]))
+    ticks = [b + 2 * (a - b) for a, b in zip(after, before, strict=True)]
+    third = {
+        "upper_mono_ns": second["upper_mono_ns"] + 15_500_000_000,
+        "value": {
+            "pressure/io": second["value"]["pressure/io"],
+            "stat": "cpu  " + " ".join(map(str, ticks)) + " 0 0",
+        },
+    }
+    return [first, second, third]
+
+
+def test_runner_io_requires_two_consecutive_crossings_on_pair_1_and_leaves_q3_running() -> None:
     for name in ("pair_1", "q3"):
         cancelled = Event()
         watcher = diagnostics.RunnerIOWatch(cancelled)
         first, second = fixture_samples(name)
         assert watcher.observe(first) is None
         assert not cancelled.is_set()
-        fault = watcher.observe(second)
-        if name == "pair_1":
-            assert fault["some_avg10_percent"] == 16.10
-            assert fault["iowait_percent"] == pytest.approx(11.69997)
-            assert cancelled.is_set()
-            with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault"):
-                watcher.check()
-        else:
-            assert fault is None and not cancelled.is_set()
-            watcher.check()
+        # One joint crossing is recorded but is not a fault.
+        assert watcher.observe(second) is None, "J9A_MUT_SINGLE_CROSSING"
+        assert not cancelled.is_set()
+        watcher.check()
+        assert len(watcher.crossings) == (1 if name == "pair_1" else 0)
+    cancelled = Event()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    first, second, third = pair_1_confirming()
+    assert watcher.observe(first) is None and watcher.observe(second) is None
+    fault = watcher.observe(third)
+    assert fault is not None
+    assert fault["some_avg10_percent"] == 16.10
+    assert fault["iowait_percent"] == pytest.approx(11.69997)
+    assert fault["required_consecutive_crossings"] == 2
+    first_interval, second_interval = fault["confirming_intervals"]
+    assert first_interval["upper_mono_ns"] == second_interval["previous_upper_mono_ns"]
+    assert first_interval["previous_upper_mono_ns"] == first["upper_mono_ns"]
+    assert second_interval["upper_mono_ns"] == fault["upper_mono_ns"] == third["upper_mono_ns"]
+    assert watcher.crossings == [first_interval, second_interval]
+    assert cancelled.is_set()
+    with pytest.raises(diagnostics.RunnerIOFault, match="runner-io-fault"):
+        watcher.check()
 
 
 def test_runner_io_does_not_join_samples_across_a_read_gap() -> None:
-    cancelled = Event()
-    watcher = diagnostics.RunnerIOWatch(cancelled)
-    first, second = fixture_samples("pair_1")
+    first, second, third = pair_1_confirming()
+    for gap in ("missing", "malformed"):
+        cancelled = Event()
+        watcher = diagnostics.RunnerIOWatch(cancelled)
+        watcher.observe(first)
+        assert watcher.observe(second) is None
+        if gap == "missing":
+            watcher.observe(None)
+        else:
+            with pytest.raises(ValueError, match="invalid runner CPU counters"):
+                watcher.observe(
+                    {
+                        "upper_mono_ns": third["upper_mono_ns"],
+                        "value": {
+                            "pressure/io": third["value"]["pressure/io"],
+                            "stat": "cpu  " + " ".join(["-1"] * 8),
+                        },
+                    }
+                )
+        # The pending crossing no longer has an adjacent partner.
+        assert watcher.observe(third) is None
+        assert not cancelled.is_set()
+    # A gap before the first crossing also leaves the next pair without a streak.
+    watcher = diagnostics.RunnerIOWatch(Event())
     watcher.observe(first)
     watcher.observe(None)
-    assert watcher.observe(second) is None
-    assert not cancelled.is_set()
+    watcher.observe(second)
+    assert watcher.observe(third) is None
+
+
+def test_single_crossings_like_q4_and_q5_do_not_stop() -> None:
+    """q4 pair 2 and q5 stopped at their first crossing; the registered rule would not.
+
+    q5 holds three readings verbatim from its packet. The q4 pair 2 fixture is
+    derived: it is built to reproduce only that stop's published crossing
+    values (21.08% and 16.35%), and its counters are synthetic. See the
+    fixture's _provenance entry.
+    """
+    for name in ("q4_pair_2_derived", "q5"):
+        cancelled = Event()
+        watcher = diagnostics.RunnerIOWatch(cancelled)
+        rows = fixture_samples(name)
+        assert [watcher.observe(row) for row in rows] == [None] * len(rows), name
+        watcher.check()
+        assert not cancelled.is_set()
+        assert len(watcher.crossings) == 1 and watcher.crossings[0]["eligible"] is True
+    assert watcher.crossings[0]["some_avg10_percent"] == 10.62
+    assert watcher.crossings[0]["iowait_percent"] == pytest.approx(11.41576, abs=1e-5)
+
+
+class Counters:
+    """Synthetic cumulative /proc/stat and PSI readings on a controllable clock."""
+
+    def __init__(self, origin_ns: int = 10**12) -> None:
+        self.now = origin_ns
+        self.ticks = [100_000, 0, 30_000, 400_000, 10_000, 0, 5_000, 0]
+
+    def read(
+        self, after_s: float, *, pressure: float, iowait: float, total: int = 10_000
+    ) -> dict[str, Any]:
+        """Advance after_s seconds; iowait and pressure are percentages."""
+        io = round(iowait * total / 100)
+        self.now += round(after_s * 10**9)
+        self.ticks[4] += io
+        self.ticks[3] += total - io
+        return {
+            "upper_mono_ns": self.now,
+            "value": {
+                "pressure/io": f"some avg10={pressure:.2f} avg60=0.00 avg300=0.00 total=1",
+                "stat": "cpu  " + " ".join(map(str, self.ticks)) + " 0 0",
+            },
+        }
+
+
+def feed(
+    watcher: diagnostics.RunnerIOWatch, steps: list[tuple[float, float, float]]
+) -> tuple[list[dict[str, Any] | None], Counters]:
+    counters = Counters()
+    results = [watcher.observe(counters.read(0, pressure=0, iowait=0))]
+    for after_s, pressure, iowait in steps:
+        results.append(watcher.observe(counters.read(after_s, pressure=pressure, iowait=iowait)))
+    return results, counters
+
+
+@pytest.mark.parametrize(
+    ("pressure", "iowait", "crosses"),
+    [
+        (10.00, 10.00, True),
+        (9.99, 10.00, False),
+        (10.00, 9.99, False),
+        (9.99, 9.99, False),
+        (100.0, 100.0, True),
+    ],
+)
+def test_runner_io_exact_thresholds(pressure: float, iowait: float, crosses: bool) -> None:
+    watcher = diagnostics.RunnerIOWatch(Event())
+    results, _ = feed(watcher, [(15, pressure, iowait), (15, pressure, iowait)])
+    assert (results[2] is not None) is crosses
+    assert len(watcher.crossings) == (2 if crosses else 0)
+
+
+def test_runner_io_single_and_separated_crossings_do_not_stop_but_consecutive_ones_do() -> None:
+    cross, quiet = (15, 12.0, 11.0), (15, 1.0, 1.0)
+    for steps in (
+        [cross],
+        [cross, quiet],
+        [quiet, cross, quiet],
+        [cross, quiet, cross],
+        [cross, quiet, cross, quiet, cross],
+        [(15, 12.0, 9.99), (15, 12.0, 9.99), (15, 9.99, 12.0), (15, 12.0, 9.99)],
+    ):
+        watcher = diagnostics.RunnerIOWatch(Event())
+        results, _ = feed(watcher, steps)
+        assert results == [None] * len(results), steps
+        watcher.check()
+    cancelled = Event()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    results, _ = feed(watcher, [quiet, cross, quiet, cross, cross, cross])
+    assert [r is not None for r in results] == [False] * 5 + [True, False]
+    assert cancelled.is_set()
+    # The two adjacent crossings confirm. The earlier isolated crossing stays in the
+    # retained record and the read after the stop adds nothing.
+    assert len(watcher.crossings) == 3
+    assert watcher.fault is not None
+    assert watcher.fault["confirming_intervals"] == watcher.crossings[1:3]
+    assert watcher.fault["required_consecutive_crossings"] == 2
+
+
+@pytest.mark.parametrize(
+    ("first_s", "second_s", "stops"),
+    [
+        (15, 14.0, True),
+        (15, 13.9, False),
+        (15, 29.9, True),
+        (15, 30.0, False),
+        (14.0, 15, True),
+        (13.9, 15, False),
+        (29.9, 15, True),
+        (30.0, 15, False),
+        (14.0, 14.0, True),
+        (29.9, 29.9, True),
+        (30.0, 30.0, False),
+        (45, 15, False),
+    ],
+)
+def test_runner_io_confirming_intervals_respect_the_cadence_window(
+    first_s: float, second_s: float, stops: bool
+) -> None:
+    watcher = diagnostics.RunnerIOWatch(Event())
+    results, _ = feed(watcher, [(first_s, 12.0, 11.0), (second_s, 12.0, 11.0)])
+    assert (results[2] is not None) is stops
+    assert [row["eligible"] for row in watcher.crossings] == [
+        14.0 <= first_s < 30.0,
+        14.0 <= second_s < 30.0,
+    ]
+
+
+def test_runner_io_short_final_read_is_retained_but_cannot_confirm() -> None:
+    watcher = diagnostics.RunnerIOWatch(Event())
+    results, _ = feed(watcher, [(15, 12.0, 11.0), (3.2, 12.0, 11.0)])
+    assert results == [None, None, None]
+    assert [row["eligible"] for row in watcher.crossings] == [True, False]
+    assert watcher.crossing is watcher.crossings[-1]
+    # An ineligible interval also breaks the streak for the next full interval.
+    watcher = diagnostics.RunnerIOWatch(Event())
+    results, _ = feed(watcher, [(15, 12.0, 11.0), (3.2, 12.0, 11.0), (15, 12.0, 11.0)])
+    assert results == [None, None, None, None]
+    assert [row["eligible"] for row in watcher.crossings] == [True, False, True]
+
+
+def test_runner_io_malformed_regressing_or_stalled_counters_break_the_streak() -> None:
+    cross = (15, 12.0, 11.0)
+    # Malformed reads raise to the sampler, which then reports the gap with observe(None).
+    eight = " ".join(["1"] * 8)
+    for bad in (
+        {"stat": "cpu  1 2 3", "pressure/io": "some avg10=1.0"},
+        {"stat": f"cpu  {eight}", "pressure/io": "some avg10=oops"},
+        {"stat": "cpu  " + " ".join(["-1"] * 8), "pressure/io": "some avg10=1.0"},
+        {"stat": f"cpu  {eight}", "pressure/io": "some avg10=100.5"},
+        {"stat": "intr 1", "pressure/io": "some avg10=1.0"},
+        {"stat": f"cpu  {eight}", "pressure/io": "full avg10=1.0"},
+    ):
+        watcher = diagnostics.RunnerIOWatch(Event())
+        _, counters = feed(watcher, [cross])
+        with pytest.raises(ValueError):
+            watcher.observe({"upper_mono_ns": counters.now + 15 * 10**9, "value": bad})
+        assert watcher.previous is None and watcher.streak is None
+        assert watcher.observe(counters.read(30, pressure=12.0, iowait=11.0)) is None
+        assert watcher.observe(counters.read(15, pressure=12.0, iowait=11.0)) is None
+        assert len(watcher.crossings) == 2
+        # A fresh adjacent pair after the gap can still confirm.
+        assert watcher.observe(counters.read(15, pressure=12.0, iowait=11.0)) is not None
+    # Regressing counters, a zero tick interval and a non-advancing stamp cannot cross.
+    watcher = diagnostics.RunnerIOWatch(Event())
+    _, counters = feed(watcher, [cross])
+    assert len(watcher.crossings) == 1
+    regressed = {
+        "upper_mono_ns": counters.now + 15 * 10**9,
+        "value": {
+            "stat": f"cpu  {eight}",
+            "pressure/io": "some avg10=50.00 avg60=0 avg300=0 total=1",
+        },
+    }
+    assert watcher.observe(regressed) is None
+    assert watcher.crossing is None and len(watcher.crossings) == 1
+    stalled = {**regressed, "upper_mono_ns": regressed["upper_mono_ns"] + 15 * 10**9}
+    assert watcher.observe(stalled) is None
+    assert watcher.crossing is None  # zero tick change
+    assert watcher.observe({**regressed, "upper_mono_ns": regressed["upper_mono_ns"]}) is None
+    assert watcher.crossing is None  # the stamp did not advance
+    assert len(watcher.crossings) == 1
+
+
+def test_runner_io_each_watcher_starts_a_fresh_streak() -> None:
+    """A seeded window or workflow episode never inherits another one's crossing."""
+    for _ in range(3):
+        watcher = diagnostics.RunnerIOWatch(Event())
+        results, _ = feed(watcher, [(15, 12.0, 11.0)])
+        assert results == [None, None]
+        assert len(watcher.crossings) == 1
+    assert diagnostics.RunnerIOWatch(Event()).crossings == []
+
+
+def test_runner_io_sampler_error_and_cancellation_path_are_preserved() -> None:
+    cancelled = Event()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    watcher.sampler_error = OSError("probe")
+    with pytest.raises(RuntimeError, match="J9A_ATTRIBUTION_SAMPLER_FAILED"):
+        watcher.check()
+    watcher = diagnostics.RunnerIOWatch(cancelled)
+    results, counters = feed(watcher, [(15, 12.0, 11.0), (15, 12.0, 11.0)])
+    assert results[2] is not None and cancelled.is_set()
+    # After confirmation the watcher keeps its first fault and ignores later reads.
+    fault = watcher.fault
+    assert watcher.observe(counters.read(15, pressure=50, iowait=50)) is None
+    assert watcher.fault is fault and watcher.error is not None
+    with pytest.raises(diagnostics.RunnerIOFault) as raised:
+        watcher.check()
+    assert raised.value.evidence is fault
 
 
 @pytest.mark.parametrize("mode", ["off", "on"])
@@ -80,7 +345,7 @@ def test_workflow_runner_fault_signals_sender_and_keeps_concurrent_main_error(
     def drain(driver: Any, schedule: Any, **kwargs: Any) -> None:
         cancelled = kwargs["cancelled"]
         assert kwargs["execute"].keywords["cancelled"] is cancelled
-        for row in fixture_samples("pair_1"):
+        for row in pair_1_confirming():
             watchers[0].observe(row)
         assert cancelled.is_set()
         with pytest.raises(diagnostics.RunnerIOFault):
@@ -202,7 +467,7 @@ def test_stop_json_retains_all_errors_and_marks_runner_fault_invalid(
             worker.start()
             worker.join()
         watcher = diagnostics.RunnerIOWatch(Event())
-        for row in fixture_samples("pair_1"):
+        for row in pair_1_confirming():
             watcher.observe(row)
         try:
             raise TimeoutError("command-119-docker-timeout")
@@ -516,6 +781,8 @@ def hosted_job(
     monkeypatch.setattr(j9a_hosted, "load_hosted_tools", lambda _: {})
     monkeypatch.setattr(j9a_hosted, "schedule", lambda *args: {"seed": 1})
     monkeypatch.setattr(j9a_hosted.Job, "accepted_baseline", lambda self: None)
+    # The pre-arm runner screen reads /proc for a minute; its own tests exercise it.
+    monkeypatch.setattr(j9a_hosted.Job, "screen_runner", lambda self: None)
     monkeypatch.setattr(j9a_hosted.Job, "budget", lambda self, completed: None)
     monkeypatch.setattr(
         j9a_hosted.Job,
@@ -618,7 +885,7 @@ def test_seeded_runner_io_stops_only_on_crossing(
     marker_path = "/j9a-marker/activation.json"
     marker = {"activation": "2026-12-01T12:00:00Z"}
     result = {"evidence": {"clock": {**marker, "release_upper": "2026-12-01T12:00:00.001Z"}}}
-    reads = fixture_samples("pair_1" if crossing else "q3")
+    reads = pair_1_confirming() if crossing else fixture_samples("q3")
     if not crossing:
         final = {**reads[-1], "upper_mono_ns": reads[-1]["upper_mono_ns"] + 1}
         reads.append(final)
@@ -639,10 +906,12 @@ def test_seeded_runner_io_stops_only_on_crossing(
 
     process = Mock(returncode=0)
     process.poll.return_value = None if crossing else 0
-    process.communicate.side_effect = [
-        j9a_hosted.subprocess.TimeoutExpired("kubectl", 15),
-        (b"partial" if crossing else j9a_hosted.json_bytes(result), b""),
-    ]
+    timeout = j9a_hosted.subprocess.TimeoutExpired("kubectl", 15)
+    process.communicate.side_effect = (
+        [timeout, timeout, (b"partial", b"")]
+        if crossing
+        else [timeout, (j9a_hosted.json_bytes(result), b"")]
+    )
     popen = MagicMock()
     popen.return_value.__enter__.return_value = process
     monkeypatch.setattr(j9a_hosted.subprocess, "Popen", popen)
@@ -715,7 +984,7 @@ def test_seeded_runner_io_stops_only_on_crossing(
             timeout=5,
         )
         assert driver.k.call_count == 3
-        assert process.communicate.call_args_list[1] == call()
+        assert process.communicate.call_args_list[2] == call()
         receipt = j9a_hosted.read(job.out / "stop.json")
         status = j9a_hosted.read(job.out / "status.json")
         assert status["status"] == "INVALID"
@@ -748,10 +1017,20 @@ def test_seeded_runner_io_stops_only_on_crossing(
     assert j9a_hosted.read(job.out / "activation-1.json") == marker
     path = job.out / "seed-1" / "runner-io-samples.jsonl"
     retained = [json.loads(line) for line in path.read_bytes().splitlines()]
-    expected = ["armed", "interval"] if crossing else ["armed", "interval", "returned"]
+    expected = ["armed", "interval", "interval"] if crossing else ["armed", "interval", "returned"]
     assert [row["phase"] for row in retained] == expected
     if crossing:
+        # The first crossing is retained and does not stop the window.
+        assert "runner_io_crossing" in retained[1] and "runner_io_fault" not in retained[1]
         assert retained[-1]["runner_io_fault"] == status["runner_io_fault"]
+        assert (
+            retained[-1]["runner_io_crossing"]
+            == status["runner_io_fault"]["confirming_intervals"][1]
+        )
+        assert (
+            status["runner_io_fault"]["confirming_intervals"][0]
+            == retained[1]["runner_io_crossing"]
+        )
     else:
         assert all("runner_io_fault" not in row for row in retained)
 
@@ -1125,3 +1404,339 @@ def test_j9a_qualification_forecast_and_admission(
         else:
             with pytest.raises(ValueError, match=r"80%"):
                 job.load_qualification()
+
+
+class ScreenClock:
+    """A fake clock whose sleep advances time, standing in for ``j9a_hosted.time``."""
+
+    def __init__(self) -> None:
+        self.now_ns = 5 * 10**12
+        self.sleeps: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now_ns += round(seconds * 10**9)
+
+    def monotonic(self) -> float:
+        return self.now_ns / 1e9
+
+    def monotonic_ns(self) -> int:
+        return self.now_ns
+
+    def time(self) -> float:
+        return 1.8e9 + self.now_ns / 1e9
+
+    def time_ns(self) -> int:
+        return round(1.8e18) + self.now_ns
+
+
+def screened_runner(
+    monkeypatch: pytest.MonkeyPatch,
+    reads: list[tuple[float, float] | Exception | float],
+) -> tuple[ScreenClock, list[int]]:
+    """Patch the clock and runner source. A float entry is extra seconds the read takes."""
+    clock = ScreenClock()
+    counters = Counters()
+    calls: list[int] = []
+    monkeypatch.setattr(j9a_hosted, "time", clock)
+
+    def probe() -> dict[str, str]:
+        calls.append(clock.now_ns)
+        step = reads[len(calls) - 1]
+        if isinstance(step, Exception):
+            raise step
+        if isinstance(step, float):
+            clock.now_ns += round(step * 10**9)
+            step = (1.0, 1.0)
+        pressure, iowait = step
+        return dict(counters.read(0, pressure=pressure, iowait=iowait)["value"])
+
+    monkeypatch.setattr(j9a_hosted, "seeded_runner_io", probe)
+    return clock, calls
+
+
+SCREEN = j9a_hosted.Job.screen_runner
+QUIET, NOISY = (1.0, 1.0), (12.0, 11.0)
+
+
+def test_screen_reads_five_adjacent_samples_over_one_minute_and_passes(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    clock, calls = screened_runner(monkeypatch, [QUIET] * 5)
+    SCREEN(job)
+    assert len(calls) == 5
+    assert [round((b - a) / 1e9) for a, b in zip(calls, calls[1:], strict=False)] == [15] * 4
+    assert sum(clock.sleeps) == pytest.approx(60, abs=1e-6)
+    record = j9a_hosted.read(job.out / "runner-screen.json")
+    assert record["outcome"] == "pass" and record["complete_coverage"] is True
+    assert record["offsets_seconds"] == [0, 15, 30, 45, 60]
+    assert [row["offset_seconds"] for row in record["readings"]] == [0, 15, 30, 45, 60]
+    assert record["crossings"] == [] and record["runner_io_fault"] is None
+    assert len(record["interval_spans_ns"]) == 4
+    assert all(14e9 <= span < 30e9 for span in record["interval_spans_ns"])
+    assert not job.errors
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [QUIET, NOISY, QUIET, QUIET, QUIET],
+        [NOISY, QUIET, NOISY, QUIET, NOISY],
+        [QUIET, QUIET, QUIET, QUIET, NOISY],
+        [(12.0, 9.99), (12.0, 9.99), (9.99, 12.0), (12.0, 9.99), (9.99, 12.0)],
+    ],
+)
+def test_screen_single_or_separated_crossings_pass_and_are_retained(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    monkeypatch: pytest.MonkeyPatch,
+    reads: list[tuple[float, float]],
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    _, calls = screened_runner(monkeypatch, list(reads))
+    SCREEN(job)
+    record = j9a_hosted.read(job.out / "runner-screen.json")
+    assert len(calls) == 5 and record["outcome"] == "pass"
+    assert len(record["crossings"]) == sum(read == NOISY for read in reads[1:])
+    assert all("runner_io_fault" not in row for row in record["readings"])
+
+
+def test_screen_noisy_runner_stops_on_two_consecutive_crossings_without_rescreening(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    _, calls = screened_runner(monkeypatch, [QUIET, NOISY, NOISY, QUIET, QUIET])
+    with pytest.raises(j9a_hosted.RunnerScreenStop, match="J9A_RUNNER_SCREEN_PRESSURE") as raised:
+        SCREEN(job)
+    # Stops at the confirming reading (30 s) and never reads again: zero retries.
+    assert len(calls) == 3
+    record = j9a_hosted.read(job.out / "runner-screen.json")
+    assert record["outcome"] == "pressure" and raised.value.reason == "J9A_RUNNER_SCREEN_PRESSURE"
+    assert [row["offset_seconds"] for row in record["readings"]] == [0, 15, 30]
+    assert len(record["crossings"]) == 2
+    assert record["runner_io_fault"]["confirming_intervals"] == record["crossings"]
+    assert "runner_io_crossing" in record["readings"][1]
+    assert "runner_io_fault" in record["readings"][2]
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [QUIET, QUIET, OSError("proc unavailable"), QUIET, QUIET],
+        [QUIET, QUIET, ValueError("malformed"), QUIET, QUIET],
+        [QUIET, QUIET, 20.0, QUIET, QUIET],  # a 35 s read span skips a poll
+        [QUIET, NOISY, OSError("proc unavailable"), NOISY, QUIET],  # crossings not adjacent
+    ],
+)
+def test_screen_incomplete_coverage_stops_after_the_whole_minute(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    monkeypatch: pytest.MonkeyPatch,
+    reads: list[Any],
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    _, calls = screened_runner(monkeypatch, reads)
+    with pytest.raises(j9a_hosted.RunnerScreenStop, match="J9A_RUNNER_SCREEN_INCOMPLETE"):
+        SCREEN(job)
+    assert len(calls) == 5  # every slot is attempted once; none is repeated
+    record = j9a_hosted.read(job.out / "runner-screen.json")
+    assert record["outcome"] == "incomplete" and record["complete_coverage"] is False
+    assert record["runner_io_fault"] is None
+    if isinstance(reads[2], Exception):
+        assert record["readings"][2]["error"] == str(reads[2])
+        assert [row["source"] for row in job.errors] == ["runner-screen"]
+
+
+def test_screen_confirmed_pressure_takes_precedence_over_incomplete_coverage(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _ = hosted_job
+    job.stage = "bootstrap"
+    screened_runner(monkeypatch, [OSError("early"), NOISY, NOISY, NOISY, NOISY])
+    with pytest.raises(j9a_hosted.RunnerScreenStop, match="J9A_RUNNER_SCREEN_PRESSURE"):
+        SCREEN(job)
+
+
+@pytest.mark.parametrize("guard", ["stage", "driver", "arm"])
+def test_screen_is_pre_arm_setup_only(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    monkeypatch: pytest.MonkeyPatch,
+    guard: str,
+) -> None:
+    job, driver = hosted_job
+    job.stage = "preflight" if guard == "stage" else "bootstrap"
+    if guard == "driver":
+        job.driver = driver
+    if guard == "arm":
+        job.seed_rows.append({"mode": "off"})
+    _, calls = screened_runner(monkeypatch, [QUIET] * 5)
+    with pytest.raises(ValueError, match="pre-arm setup only"):
+        SCREEN(job)
+    assert calls == []
+
+
+def test_bootstrap_screens_the_runner_before_any_build_or_restore(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _ = hosted_job
+    order: list[str] = []
+
+    def stopped(self: j9a_hosted.Job) -> None:
+        order.append("screen")
+        raise j9a_hosted.RunnerScreenStop("J9A_RUNNER_SCREEN_PRESSURE", "test", {})
+
+    run = Mock(side_effect=lambda args, **kwargs: order.append(args[0]) or "")
+    monkeypatch.setattr(j9a_hosted.Job, "screen_runner", stopped)
+    monkeypatch.setattr(j9a_hosted, "run", run)
+    with pytest.raises(j9a_hosted.RunnerScreenStop):
+        job.bootstrap()
+    assert order == ["screen"]
+    assert job.stage == "bootstrap" and job.driver is None
+
+
+@pytest.mark.parametrize("outcome", ["pressure", "incomplete"])
+def test_screen_stop_marks_every_arm_unperformed_and_proves_ownership_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    output = tmp_path / "evidence"
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: "a" * 40)
+    monkeypatch.setenv("J9A_STARTED", "1800000000")  # matches ScreenClock.time()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted",
+            "--kind",
+            "pair",
+            "--job",
+            "2",
+            "--campaign",
+            "j9a-test",
+            "--reviewed-head",
+            "a" * 40,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(output),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+    reads: list[Any] = (
+        [QUIET, NOISY, NOISY, QUIET, QUIET]
+        if outcome == "pressure"
+        else [QUIET, OSError("proc unavailable"), QUIET, QUIET, QUIET]
+    )
+    clock, calls = screened_runner(monkeypatch, reads)
+    commands: list[list[str]] = []
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(args)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(j9a_hosted.subprocess, "run", Mock(side_effect=invoke))
+    assert j9a_hosted.main() == 1
+    # No build, restore or cluster command ran; closeout only proved ownership absent.
+    assert [args[:3] for args in commands] == [["docker", "ps", "-aq"]] * 2
+    assert len(calls) == (3 if outcome == "pressure" else 5)
+    stop = j9a_hosted.read(output / "stop.json")
+    status = j9a_hosted.read(output / "status.json")
+    reason = "J9A_RUNNER_SCREEN_" + outcome.upper()
+    assert stop["reason"] == reason and stop["detail"].startswith(reason)
+    assert stop["type"] == "RunnerScreenStop" and stop["stage"] == "bootstrap"
+    assert stop["unperformed"] == ["on", "off"] == status["unperformed"]
+    assert stop["runner_screen"]["outcome"] == outcome
+    assert stop["runner_screen"] == j9a_hosted.read(output / "runner-screen.json")
+    assert status["status"] == "STOPPED" and status["cleanup_verified"] is True
+    assert "classification" not in status
+    assert j9a_hosted.read(output / "profile" / "cleanup.json")["status"] == "PASS"
+    assert clock.sleeps  # the fake clock, not wall time, paced the screen
+
+
+def test_each_seeded_window_and_workflow_episode_gets_a_fresh_watcher(
+    hosted_job: tuple[j9a_hosted.Job, FakeDriver],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, fake = hosted_job
+    counters = Counters()
+    reads = [
+        counters.read(0, pressure=1.0, iowait=1.0),
+        counters.read(15, pressure=12.0, iowait=11.0),  # window 1 ends on one crossing
+        counters.read(15, pressure=12.0, iowait=11.0),  # window 2 starts adjacent to it
+        counters.read(15, pressure=12.0, iowait=11.0),
+    ]
+    stamps = iter(reads)
+
+    def bracketed(probe: Any) -> tuple[dict[str, str], dict[str, int]]:
+        row = next(stamps)
+        return row["value"], {"upper_mono_ns": row["upper_mono_ns"]}
+
+    watchers: list[Any] = []
+
+    class Recording(diagnostics.RunnerIOWatch):
+        def __init__(self, cancelled: Event) -> None:
+            super().__init__(cancelled)
+            watchers.append(self)
+
+    tools = {
+        "j2_integrated_diagnostics": SimpleNamespace(
+            RunnerIOWatch=Recording, INTERVAL_SECONDS=diagnostics.INTERVAL_SECONDS
+        ),
+        "j2_relay_diagnostics": SimpleNamespace(bracketed=bracketed),
+    }
+    monkeypatch.setattr(j9a_hosted, "tool", tools.__getitem__)
+    process = Mock(returncode=0)
+    process.communicate.return_value = (b"{}", b"")
+    popen = MagicMock()
+    popen.return_value.__enter__.return_value = process
+    monkeypatch.setattr(j9a_hosted.subprocess, "Popen", popen)
+    driver = SimpleNamespace(
+        env=fake.env,
+        output=tmp_path,
+        exec_args=Mock(return_value=["kubectl", "exec"]),
+        time_left=Mock(return_value=700),
+        command_output=Mock(return_value=1),
+    )
+    job.driver = driver
+    for _ in range(2):
+        job.run_seeded_window("pod", "seeded", "off", "/marker", b"[]")
+    assert len(watchers) == 2 and watchers[0] is not watchers[1]
+    assert [len(w.crossings) for w in watchers] == [1, 1]
+    assert all(w.error is None and w.fault is None for w in watchers)
+
+    # The same holds for workflow episodes: run_episode builds its own watcher.
+    episodes: list[Any] = []
+
+    def samples(driver: Any, *, campaign: bool, runner_io: Any) -> Any:
+        episodes.append(runner_io)
+        return nullcontext()
+
+    def drain(driver: Any, schedule: Any, **kwargs: Any) -> None:
+        kwargs["check_abort"]()
+
+    episode_tools = {
+        "j2_step_rehearsal": SimpleNamespace(exercise_drain=drain),
+        "j2_schedule_rehearsal": SimpleNamespace(STEP_JOURNAL="journal", run_precommitted=Mock()),
+        "j2_harness": SimpleNamespace(APP="app"),
+        "j2_integrated_diagnostics": SimpleNamespace(
+            RunnerIOWatch=diagnostics.RunnerIOWatch, attribution_samples=samples
+        ),
+        "j2_drain": SimpleNamespace(DrainExpired=type("DrainExpired", (Exception,), {})),
+    }
+    monkeypatch.setattr(j9a_workflow, "tool", episode_tools.__getitem__)
+    monkeypatch.setattr(j9a_workflow, "install", Mock())
+    episode_driver = SimpleNamespace(
+        pod=lambda *_: {"metadata": {"name": "observer"}},
+        kube=lambda *_: {"items": []},
+        install_checker=Mock(),
+        record_observation_error=Mock(),
+    )
+    for _ in range(2):
+        j9a_workflow.run_episode(
+            episode_driver, tmp_path / "sender", tmp_path / "pin", "campaign", 1, "off", "pair"
+        )
+    assert len(episodes) == 2 and episodes[0] is not episodes[1]

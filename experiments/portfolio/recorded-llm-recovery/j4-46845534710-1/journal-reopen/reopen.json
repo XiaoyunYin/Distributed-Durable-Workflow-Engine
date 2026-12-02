@@ -1,0 +1,159 @@
+{
+  "after": [
+    {
+      "at_ns": 362370527824,
+      "attempt": 1,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "branch": "success",
+      "call_id": "j4-qualification-journal-probe",
+      "cell": "j4-journal",
+      "event": "receipt",
+      "header_names": [
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "x-j4-attempt",
+        "x-j4-call",
+        "x-j4-cell",
+        "x-j4-iteration",
+        "x-j4-node",
+        "x-j4-ordinal",
+        "x-j4-workflow"
+      ],
+      "iteration": 0,
+      "matched": true,
+      "node_id": "j4.recorded-llm",
+      "ordinal": 1,
+      "request_sha256": "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751",
+      "sequence": 1,
+      "workflow_id": "j4-qualification-stub-reopen"
+    },
+    {
+      "at_ns": 362370983513,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "event": "response",
+      "payload": {
+        "completion": "fixture alpha",
+        "provider_call_id": "j4-qualification-journal-probe",
+        "request_sha256": "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751"
+      },
+      "receipt_sequence": 1,
+      "retry_after": null,
+      "sequence": 2,
+      "status": 200
+    },
+    {
+      "at_ns": 362371147289,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "disposition": "response_complete",
+      "event": "close",
+      "receipt_sequence": 1,
+      "sequence": 3
+    },
+    {
+      "at_ns": 366416726270,
+      "attempt": 1,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "branch": "duplicate_id",
+      "call_id": "j4-qualification-journal-probe",
+      "cell": "j4-journal",
+      "event": "receipt",
+      "header_names": [
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "x-j4-attempt",
+        "x-j4-call",
+        "x-j4-cell",
+        "x-j4-iteration",
+        "x-j4-node",
+        "x-j4-ordinal",
+        "x-j4-workflow"
+      ],
+      "iteration": 0,
+      "matched": true,
+      "node_id": "j4.recorded-llm",
+      "ordinal": 1,
+      "request_sha256": "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751",
+      "sequence": 4,
+      "workflow_id": "j4-qualification-stub-reopen"
+    },
+    {
+      "at_ns": 366417136525,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "event": "response",
+      "payload": {
+        "reason": "UNEXPECTED_FIXTURE_REQUEST"
+      },
+      "receipt_sequence": 4,
+      "retry_after": null,
+      "sequence": 5,
+      "status": 400
+    },
+    {
+      "at_ns": 366417382798,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "disposition": "response_complete",
+      "event": "close",
+      "receipt_sequence": 4,
+      "sequence": 6
+    }
+  ],
+  "before": [
+    {
+      "at_ns": 362370527824,
+      "attempt": 1,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "branch": "success",
+      "call_id": "j4-qualification-journal-probe",
+      "cell": "j4-journal",
+      "event": "receipt",
+      "header_names": [
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "x-j4-attempt",
+        "x-j4-call",
+        "x-j4-cell",
+        "x-j4-iteration",
+        "x-j4-node",
+        "x-j4-ordinal",
+        "x-j4-workflow"
+      ],
+      "iteration": 0,
+      "matched": true,
+      "node_id": "j4.recorded-llm",
+      "ordinal": 1,
+      "request_sha256": "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751",
+      "sequence": 1,
+      "workflow_id": "j4-qualification-stub-reopen"
+    },
+    {
+      "at_ns": 362370983513,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "event": "response",
+      "payload": {
+        "completion": "fixture alpha",
+        "provider_call_id": "j4-qualification-journal-probe",
+        "request_sha256": "92b3bc136a6617117cfac28e4324b272b6bf6b72ab5d137a948cb9fc0d25e751"
+      },
+      "receipt_sequence": 1,
+      "retry_after": null,
+      "sequence": 2,
+      "status": 200
+    },
+    {
+      "at_ns": 362371147289,
+      "boot_id": "2d7270d7-9207-4606-839a-c3d26b89a893",
+      "disposition": "response_complete",
+      "event": "close",
+      "receipt_sequence": 1,
+      "sequence": 3
+    }
+  ],
+  "new_pod": "6b7e840c-a3ff-499a-b1c7-4f4d1f618585",
+  "old_pod": "1c2ceb51-453f-45c0-81ae-6a0df5229682"
+}

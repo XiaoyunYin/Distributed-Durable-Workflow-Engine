@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"durable-agent-execution-engine/internal/restoreledger"
 )
@@ -116,7 +117,7 @@ func TestQualificationCampaignPassesAndSealsReceipt(t *testing.T) {
 		t.Fatal(got)
 	}
 	r := readCampaign(t, dir)
-	if r.Status != "PASS" || r.Stage != "complete" || !r.Cleanup || r.Fencing != "UNTESTED_OPEN" || r.JobCap != JobCapMinutes ||
+	if r.Status != "PASS" || r.Stage != "complete" || r.BootstrapFailure != nil || !r.Cleanup || r.Fencing != "UNTESTED_OPEN" || r.JobCap != JobCapMinutes ||
 		r.InitialForecast != 115 || len(r.Cells) != 2 {
 		t.Fatal(r)
 	}
@@ -242,22 +243,74 @@ func TestCampaignCleanupFailureIsNotAPass(t *testing.T) {
 func TestCampaignBootstrapFailureStillTearsDown(t *testing.T) {
 	dir := t.TempDir()
 	clock := &campaignClock{at: int64(time.Minute)}
-	b := &fakeBackend{clock: clock, bootstrap: 5, failBoot: errors.New("kind did not start")}
+	cause := errors.New("untrusted output with token")
+	b := &fakeBackend{clock: clock, bootstrap: 5, failBoot: cause}
 	err := RunCampaign(t.Context(), clock.now, int64(time.Minute), campaignIdentity("measurement"), dir, b)
-	if err == nil {
-		t.Fatal("bootstrap failure was ignored")
+	if !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
+		t.Fatalf("untyped bootstrap error was lost or exposed: %v", err)
 	}
 	if got := strings.Join(b.calls, ","); got != "bootstrap,teardown" {
 		t.Fatal(got)
 	}
 	r := readCampaign(t, dir)
-	if r.Status != "STOPPED" || r.Stage != "bootstrap" || len(r.Cells) != 10 {
+	if r.Status != "STOPPED" || r.Stage != "bootstrap" || len(r.Cells) != 10 ||
+		r.BootstrapFailure == nil || r.BootstrapFailure.Stage != BootstrapUnknown ||
+		r.BootstrapFailure.Message != "unclassified bootstrap failure" {
 		t.Fatal(r)
 	}
 	for _, c := range r.Cells {
 		if c.Status != "UNPERFORMED" {
 			t.Fatal(c)
 		}
+	}
+}
+
+func TestCampaignRetainsBootstrapCause(t *testing.T) {
+	for _, stage := range []BootstrapStage{BootstrapCapacity, BootstrapTools, BootstrapImages, BootstrapCluster, BootstrapFixtureImage, BootstrapWitness} {
+		t.Run(string(stage), func(t *testing.T) {
+			const secret = "private-env-value-or-token"
+			dir := t.TempDir()
+			clock := &campaignClock{at: int64(time.Minute)}
+			cause := &os.PathError{Op: "open", Path: secret, Err: os.ErrPermission}
+			failure := BootstrapFailure{Stage: stage, Message: "injected bootstrap operation"}
+			want := "injected bootstrap operation: permission denied"
+			if stage == BootstrapCapacity {
+				failure.Capacity = &CapacitySample{CPUs: 4, InstalledKiB: 16 << 20, AvailableKiB: 3 << 20,
+					Filesystems: map[string]int64{"workspace": 5 << 20, "docker": 7 << 20}}
+			}
+			if stage == BootstrapTools {
+				failure.Message = "\xff" + strings.Repeat("界", 2048)
+				// The 2 KiB boundary cuts the next rune in the middle.
+				want = "\uFFFD" + strings.Repeat("界", 681)
+			}
+			b := &fakeBackend{clock: clock, failBoot: errors.Join(failure.Wrap(cause), errors.New("cleanup detail: "+secret))}
+			err := RunCampaign(t.Context(), clock.now, int64(time.Minute), campaignIdentity("qualification"), dir, b)
+			if !errors.Is(err, cause) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), secret) {
+				t.Fatalf("bootstrap error chain or public rendering differs: %v", err)
+			}
+			r := readCampaign(t, dir)
+			got := r.BootstrapFailure
+			if got == nil || got.Stage != stage || got.Message != want {
+				t.Fatalf("J10_BOOTSTRAP_CAUSE_MISSING: stage %s retained %#v", stage, got)
+			}
+			if !utf8.ValidString(got.Message) || len(got.Message) > 2048 {
+				t.Fatalf("unsafe message length %d", len(got.Message))
+			}
+			if stage == BootstrapCapacity {
+				if got.Capacity == nil || got.Capacity.CPUs != 4 || got.Capacity.InstalledKiB != 16<<20 ||
+					got.Capacity.AvailableKiB != 3<<20 || got.Capacity.Filesystems["workspace"] != 5<<20 ||
+					got.Capacity.Filesystems["docker"] != 7<<20 {
+					t.Fatalf("missing capacity sample: %#v", got.Capacity)
+				}
+			}
+			if r.Status != "STOPPED" || r.Stage != "bootstrap" || !r.Cleanup || len(r.Cells) != 2 ||
+				r.Cells[0].Status != "UNPERFORMED" || r.Cells[1].Status != "UNPERFORMED" {
+				t.Fatalf("bootstrap failure changed stop or cleanup: %#v", r)
+			}
+			if _, err = os.Stat(filepath.Join(dir, "qualification.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("bootstrap failure produced a qualification receipt")
+			}
+		})
 	}
 }
 

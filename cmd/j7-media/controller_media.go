@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,7 +78,11 @@ func (h fixtureHost) postgresCommand(drill string, d controllerDependency) ([]st
 
 func (h fixtureHost) sourceKafkaCommand(drill string, d controllerDependency, clusterID string) ([]string, error) {
 	p := kafkaPlacement{Volume: d.Volume, Alias: d.Endpoint, Port: d.HostPort}
-	if !h.validCell(drill) || d.Role != sourceKafkaRole || !kafkaNames(p) || clusterID == "" {
+	bound := kafkaNames(p)
+	if h.promotion {
+		bound = slices.Contains(h.dependencies(drill), d)
+	}
+	if !h.validCell(drill) || d.Role != sourceKafkaRole || !bound || clusterID == "" {
 		return nil, errors.New("source Kafka requires sealed placement and a fresh cluster identity")
 	}
 	args := []string{"container", "create", "--pull=never", "--name=" + p.Alias, "--network=kind",
