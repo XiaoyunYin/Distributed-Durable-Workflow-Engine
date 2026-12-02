@@ -6,6 +6,7 @@ import json
 import time
 
 from deploy.j4.checker import check
+from deploy.j4.diagnostics import ForwardPace, HealthProbe
 from deploy.j4.evidence import CELL, SECOND, read_jsonl, write_json
 from deploy.j4.host import DEFINITION, PROVIDER, request, wait_for
 from deploy.j4.qualification import live_clock_proof, require_clock_continuity
@@ -258,6 +259,12 @@ class Cell:
         if self.arm != "B3" and cut["request_ns"] - boundary > SECOND // 2:
             raise TimeoutError("J4 worker kill missed the acknowledged boundary")
 
+        # kubectl port-forward exits when the pod refuses a connection, as the dead worker does.
+        # The wait revives it under the same pacing as http_ready, inside the registered 18 s.
+        replace_by = cut["death_ns"] + 18 * SECOND
+        probe, pace = HealthProbe(), ForwardPace()
+        started = len(self.t.forward_logs.get("worker", ()))
+
         def replaced():
             status = self.container_status()
             terminated = status.get("lastState", {}).get("terminated", {})
@@ -269,15 +276,29 @@ class Cell:
                 or terminated["containerID"] != f"containerd://{old}"
             ):
                 raise ValueError("J4 did not witness the registered SIGKILL")
-            health = self.t.health("worker")
+            if not self.t.keep_forward("worker", pace, probe, replace_by):
+                return None
+            health = self.t.health("worker", probe=probe)
             if not health or health["process_session"] == old_session:
                 return None
             return container, health
 
         self.host.mark("cell.replacement")
-        container, health = wait_for(
-            replaced, cut["death_ns"] + 18 * SECOND, "J4 replacement readiness", interval=0.1
-        )
+        try:
+            container, health = wait_for(
+                replaced, replace_by, "J4 replacement readiness", interval=0.1
+            )
+        finally:
+            # forward-logs.json holds the streams of each start listed here.
+            cut["replacement_forward"] = {
+                "role": "worker",
+                "live_at_kill": started - 1,
+                "started_in_window": list(
+                    range(started, len(self.t.forward_logs.get("worker", ())))
+                ),
+                "restarts": probe.forward_restarts,
+                "health_attempts": probe.attempts,
+            }
         cut.update(
             {
                 "ready_ns": time.monotonic_ns(),

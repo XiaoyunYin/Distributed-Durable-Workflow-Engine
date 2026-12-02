@@ -10054,8 +10054,8 @@
       "id": "j4-forward-restart-pacing",
       "kind": "behavioral",
       "file": "deploy/j4/host.py",
-      "old": "if now < next_forward:",
-      "new": "if now < next_forward and False:  # mutation: restart the forward without pacing",
+      "old": "if now < pace.next_ns:",
+      "new": "if now < pace.next_ns and False:  # mutation: restart the forward without pacing",
       "command": [
         "uv",
         "run",
@@ -10066,6 +10066,24 @@
         "-q"
       ],
       "expected": "forward restarts must be paced",
+      "requires_database": false
+    },
+    {
+      "id": "j4-replacement-reforward",
+      "kind": "behavioral",
+      "file": "deploy/j4/cells.py",
+      "old": "if not self.t.keep_forward(\"worker\", pace, probe, replace_by):",
+      "new": "if False:  # mutation: poll the replacement through the forward the kill terminated",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_diagnostics.py::test_replacement_wait_revives_the_forward_the_kill_terminated",
+        "-q"
+      ],
+      "expected": "J4 replacement readiness",
       "requires_database": false
     },
     {
