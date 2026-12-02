@@ -12916,6 +12916,26 @@
       "requires_database": false
     },
     {
+      "id": "j10-r507-held-probe-scheduling",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_probe.go",
+      "old": "if err := store.ApplyOwnerTransition(ctx, transition); err != nil {\n\t\t\treturn d.probeStoreFailure(ctx, store, w.Revision, err)\n\t\t}",
+      "new": "// mutation: omit the fenced ACTIVITY_SCHEDULED transition",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionHeldL1CompletionPostgres$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J10_HELD_L1_COMPLETION: probe stopped at create-attempt",
+      "requires_database": true
+    },
+    {
       "id": "k4b2-log-loss",
       "kind": "behavioral",
       "file": "scripts/dur053_k4_collectors.py",

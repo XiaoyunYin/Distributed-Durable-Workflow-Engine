@@ -49,19 +49,30 @@ func (p *Probe) ObservePromotion(ctx context.Context, scope Scope, db Database) 
 	out = PromotionState{Scope: scope, Database: db, StartedNS: s.StartedNS, CompletedNS: s.CompletedNS,
 		DBTime: s.DBTime, Lease: l.ref(scope.Partition), Expires: l.Expires, Revision: w.Revision, RowsSHA: restoreledger.SHA256(rows)}
 	attempts, err := s.attempts()
+	if err != nil || len(attempts) == 0 {
+		return out, err
+	}
+	n, err := s.node()
 	if err != nil {
 		return out, err
 	}
 	for _, a := range attempts {
-		if a.Node != scope.Node || a.Iteration != scope.Iteration || !a.Current || a.TokenSHA == "" {
+		// RecordResultReceipt retires the claim before the scheduler consumes
+		// the result and clears the node's attempt pointer. Keep that receipt
+		// bound to the same attempt in the challenge's after-snapshot.
+		if a.Node != scope.Node || a.Iteration != scope.Iteration || a.Number != n.Current || a.TokenSHA == "" {
+			continue
+		}
+		recorded := a.State == state.AttemptSucceeded && hasResult(a.Result)
+		if !a.Current && !recorded {
 			continue
 		}
 		if out.Claim != nil {
-			return out, errors.New("multiple current claims in promotion witness")
+			return out, errors.New("multiple scoped claims in promotion witness")
 		}
 		ref := a.ref()
 		out.Claim = &ref
-		out.ResultRecorded = hasResult(a.Result)
+		out.ResultRecorded = recorded
 	}
 	return out, nil
 }
@@ -71,6 +82,12 @@ type PromotionMutation struct {
 	Before  PromotionState `json:"before"`
 	After   PromotionState `json:"after"`
 }
+
+const (
+	PromotionBeforeSnapshot = "before-snapshot"
+	PromotionWriteOutcome   = "write-outcome"
+	PromotionAfterSnapshot  = "after-snapshot"
+)
 
 func (p *Probe) promotionOperation(authority string, op restoreledger.Operation, raw []byte) (operation, error) {
 	op.Authority = authority
@@ -114,15 +131,17 @@ func (p *Probe) AcquirePromotionLeaseUsing(ctx context.Context, scope Scope, aut
 // ChallengePromotionOwner deliberately supplies the current workflow revision
 // with the selected reference. A successful stale mutation is retained as an
 // observation so the independent verifier can classify the unsafe outcome.
-func (p *Probe) ChallengePromotionOwner(ctx context.Context, scope Scope, db Database, ref restoreledger.LeaseRef, request string) (PromotionMutation, error) {
+func (p *Probe) ChallengePromotionOwner(ctx context.Context, scope Scope, db Database, ref restoreledger.LeaseRef, request string, step func(string)) (PromotionMutation, error) {
 	out := PromotionMutation{Request: request}
 	var err error
+	step(PromotionBeforeSnapshot)
 	out.Before, err = p.ObservePromotion(ctx, scope, db)
 	if err != nil {
 		return out, err
 	}
 	input := state.OwnerTransitionInput{Lease: stateRef(ref), WorkflowID: scope.Workflow, ExpectedRevision: out.Before.Revision,
 		NewState: state.StateRunnable, ActorID: "j10-owner-probe", Reason: "J10_OWNER_PROBE"}
+	step(PromotionWriteOutcome)
 	op, err := p.promotionOperation(p.journal.Header().Target, restoreledger.Operation{RequestID: request,
 		Kind: restoreledger.OwnerWrite, Phase: "j10-owner", WorkflowID: scope.Workflow, Namespace: scope.Namespace, Lease: &ref}, payload(input))
 	if err != nil {
@@ -143,6 +162,7 @@ func (p *Probe) ChallengePromotionOwner(ctx context.Context, scope Scope, db Dat
 	if err != nil {
 		return out, err
 	}
+	step(PromotionAfterSnapshot)
 	out.After, err = p.ObservePromotion(ctx, scope, db)
 	return out, err
 }

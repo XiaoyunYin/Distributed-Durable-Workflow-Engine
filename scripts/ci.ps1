@@ -72,7 +72,7 @@ try {
     }
 
     if ($WithServices) {
-        Write-Host "Running DUR-053 sink contract tests in isolated PostgreSQL databases."
+        Write-Host "Running required J10 promotion checks and DUR-053 sink contracts."
         $values = @{}
         foreach ($line in (Get-Content -LiteralPath '.env')) {
             if ($line -match '^([^#=]+)=(.*)$') { $values[$matches[1]] = $matches[2] }
@@ -82,14 +82,44 @@ try {
         $user = [uri]::EscapeDataString($values['POSTGRES_USER'])
         $password = [uri]::EscapeDataString($values['POSTGRES_PASSWORD'])
         $database = [uri]::EscapeDataString($values['POSTGRES_DB'])
+        $databaseURL = "postgresql://${user}:${password}@127.0.0.1:${port}/${database}?sslmode=disable"
+        $previousDatabaseURL = $env:DURABLE_DATABASE_URL
         $previousSinkAdminURL = $env:DUR053_SINK_TEST_ADMIN_URL
-        $sinkTestArgs = @('test', '-p', '1')
-        if ($WithRace -or $RaceOnly) { $sinkTestArgs += '-race' }
+        $serviceTestArgs = @('test', '-p', '1', '-count=1', '-v')
+        if ($WithRace -or $RaceOnly) { $serviceTestArgs += '-race' }
         try {
-            $env:DUR053_SINK_TEST_ADMIN_URL = "postgresql://${user}:${password}@127.0.0.1:${port}/${database}?sslmode=disable"
-            & go @sinkTestArgs ./internal/effects/k6sink -run 'K6Sink' -count=1 -v
-            if ($LASTEXITCODE -ne 0) { throw "DUR-053 sink PostgreSQL checks failed." }
+            $env:DURABLE_DATABASE_URL = $databaseURL
+            $promotionTests = @(
+                'TestPromotionMarkerDeliveryPostgres',
+                'TestPromotionHeldL1CompletionPostgres',
+                'TestPromotionResumesScheduledL1Postgres',
+                'TestPromotionLostL1Postgres',
+                'TestPromotionFreshAfterSnapshotStopPostgres',
+                'TestPromotionProbeStopDiagnostics',
+                'TestPromotionQ4MarkerNamespaceRender',
+                'TestJ7MarkerNamespaceRenderBytes'
+            )
+            $promotionSelector = '^(' + ($promotionTests -join '|') + ')$'
+            $promotionResults = & go @serviceTestArgs ./cmd/j7-media -run $promotionSelector
+            $promotionExit = $LASTEXITCODE
+            $promotionResults | Write-Host
+            if ($promotionExit -ne 0) { throw "J10 promotion checks failed." }
+            foreach ($testName in $promotionTests) {
+                if (-not ($promotionResults -cmatch "^--- PASS: $testName \(")) {
+                    throw "Required PostgreSQL promotion test did not pass ($testName)."
+                }
+            }
+
+            $env:DUR053_SINK_TEST_ADMIN_URL = $databaseURL
+            $sinkResults = & go @serviceTestArgs ./internal/effects/k6sink -run 'K6Sink'
+            $sinkExit = $LASTEXITCODE
+            $sinkResults | Write-Host
+            if ($sinkExit -ne 0) { throw "DUR-053 sink PostgreSQL checks failed." }
+            if (-not ($sinkResults -cmatch '^--- PASS: TestK6SinkPromotionEffectPostgres \(')) {
+                throw "Required J10 E1 apply and lookup test did not pass."
+            }
         } finally {
+            $env:DURABLE_DATABASE_URL = $previousDatabaseURL
             $env:DUR053_SINK_TEST_ADMIN_URL = $previousSinkAdminURL
         }
 

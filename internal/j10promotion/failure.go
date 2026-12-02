@@ -41,6 +41,12 @@ const (
 	CellHealthyWAL       CellStep = "healthy-wal-read"
 	CellMarkerReplay     CellStep = "marker-replay"
 	CellRetainMarkers    CellStep = "retain-marker-diagnostics"
+	CellReadWorkflow     CellStep = "read-workflow"
+	CellScheduleActivity CellStep = "schedule-activity"
+	CellReadScheduled    CellStep = "read-scheduled-revision"
+	CellCreateAttempt    CellStep = "create-attempt"
+	CellClaim            CellStep = "claim"
+	CellResultSubmission CellStep = "result"
 )
 
 type operationError struct {

@@ -316,15 +316,6 @@ func (d *promotionCell) loseTakeover(ctx context.Context) error {
 	d.lostLease = lease
 	return d.createProbeAttempt(ctx, d.sourceStore, lease)
 }
-func (d *promotionCell) createProbeAttempt(ctx context.Context, store *state.Store, lease state.Lease) error {
-	w, err := store.GetWorkflow(ctx, d.scope.Workflow)
-	if err != nil {
-		return err
-	}
-	_, err = store.CreateAttempt(ctx, state.AttemptInput{Lease: leaseRef(lease), WorkflowID: w.WorkflowID, NodeID: d.scope.Node,
-		ExpectedRevision: w.Revision, EffectClass: state.EffectPure, DispatchLease: time.Minute, ActorID: "j10-fence-scheduler"})
-	return err
-}
 func leaseRef(l state.Lease) state.LeaseRef {
 	return state.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
 }
@@ -335,9 +326,10 @@ func (d *promotionCell) captureLostClaim(ctx context.Context) error {
 		return err
 	}
 	l := d.fences.Lost
+	d.subStep = j10.CellClaim
 	d.lostClaim, err = p.ClaimPromotionWorker(ctx, d.scope, d.workerControl(), d.topo.Primary.Name, l.Claim, 1)
 	if err != nil {
-		return err
+		return promotionWorkerError("claim the source L1 attempt", err)
 	}
 	if err = saveFixtureBytes(d.p.cfg("lost-claim-token"), []byte(d.lostClaim.Token)); err != nil {
 		return err
@@ -503,6 +495,7 @@ func (d *promotionCell) prepareEffect(ctx context.Context) error {
 		return err
 	}
 	s := d.work.submission("e1")
+	d.subStep = j10.CellClaim
 	d.heldEffect, _, err = claimFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, 1)
 	if err != nil {
 		return err
@@ -542,6 +535,7 @@ func (d *promotionCell) reconcileEffect(ctx context.Context) error {
 		return err
 	}
 	s := d.work.submission("e1")
+	d.subStep = j10.CellClaim
 	c, _, err := claimFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, 2)
 	if err != nil {
 		return err
@@ -555,6 +549,7 @@ func (d *promotionCell) reconcileEffect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	d.subStep = j10.CellResultSubmission
 	if err = resultFixture(ctx, d.apps.control, s.ID, s.InitialNode, 0, c, body); err != nil {
 		return err
 	}
