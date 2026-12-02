@@ -21684,7 +21684,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_pid]"
+        "tests/test_k6_phase_c.py::test_phase_c_startup_authorization_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid startup authorization evidence",
       "requires_database": false,

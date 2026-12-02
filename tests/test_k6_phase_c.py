@@ -806,6 +806,45 @@ def test_phase_c_startup_server_outcomes(
         pytest.fail("accepted invalid startup authorization evidence")
 
 
+@pytest.mark.parametrize("variant", ["own_session", "other_session"])
+def test_phase_c_startup_authorization_stays_in_own_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    # Two backends vanish in one sample and both sessions appear in the logs.
+    # The first backend's peer shows up on an authorization line, but in the
+    # second backend's session; that line must not authorize the first backend.
+    first = {**trace_backend(42), "client_addr": "172.18.0.1", "client_port": 45678}
+    second = {**trace_backend(43), "client_addr": "172.18.0.1", "client_port": 45679}
+    trace, _ = synthetic_trace(
+        tmp_path, monkeypatch, trace_snapshot(0, first, second), trace_snapshot(100_000)
+    )
+    smoke: Any = trace.smoke
+    seconds = int(datetime.fromisoformat(first["backend_start"]).timestamp())
+    authorized = (
+        f"LOG:  connection authorized: user={EXPORTER} database=effects "
+        "application_name=dur053-k6-sink-exporter"
+    )
+    first_session = "2a" if variant == "own_session" else "2b"
+    smoke.startup_logs.return_value = "\n".join(
+        [
+            f"dur053-k6 {seconds:x}.2b 172.18.0.1(45679) 00000 {seconds}.020|{authorized}",
+            f"dur053-k6 {seconds:x}.{first_session} 172.18.0.1(45678) 00000 {seconds}.021|"
+            f"{authorized}",
+        ]
+    )
+    if variant == "own_session":
+        sample_synthetic(trace)
+        outcomes = trace.startups[0]["terminal_startups"]
+        assert [outcome["pid"] for outcome in outcomes] == [42, 43]
+        return
+    try:
+        sample_synthetic(trace)
+    except SmokeFailure as error:
+        assert str(error) == "DB_STARTUP_VANISHED_SINK"
+    else:
+        pytest.fail("accepted invalid startup authorization evidence")
+
+
 @pytest.mark.parametrize(
     ("variant", "failure"),
     [
