@@ -12282,6 +12282,25 @@
       "requires_database": false
     },
     {
+      "id": "j10-drop-basebackup-class",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_db.go",
+      "old": "return j10.OperationError(j10.ClassifyBaseBackup(commandStderr(err)).Message(\"take the physical streaming base backup\"), err)",
+      "new": "return j10.OperationError(\"take the physical streaming base backup\", err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsBaseBackupClass$/^hba-rejected$",
+        "-count=1"
+      ],
+      "expected": "J10_BASEBACKUP_CLASS_MISSING",
+      "requires_database": false
+    },
+    {
       "id": "k4b2-log-loss",
       "kind": "behavioral",
       "file": "scripts/dur053_k4_collectors.py",
