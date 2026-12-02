@@ -6384,6 +6384,22 @@
       "requires_database": false
     },
     {
+      "id": "k3-r498-node-image-pull-retry",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k3.py",
+      "old": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 4):",
+      "new": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 2):",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_k3_repairs.py::K3RepairTests::test_kind_node_image_pull_retries_once_and_records_each_attempt",
+        "-q"
+      ],
+      "expected": "node-image pull retry bypassed",
+      "requires_database": false
+    },
+    {
       "id": "k3-engineering-ledger-scope",
       "kind": "behavioral",
       "file": "scripts/dur053_k3.py",
