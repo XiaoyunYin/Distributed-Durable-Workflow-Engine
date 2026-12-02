@@ -10087,6 +10087,24 @@
       "requires_database": false
     },
     {
+      "id": "j4-r489-caller-ready-before-reserve",
+      "kind": "behavioral",
+      "file": "python/workers/recorded_retry.py",
+      "old": "reply = call_provider(config, call, value, deadline_ns, record_send, caller=caller)",
+      "new": "reply = call_provider(config, call, value, deadline_ns, record_send)  # mutation: spawn the caller after the reservation",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_recorded_retry.py::test_slow_caller_is_ready_before_reservation_and_sends_after_commit",
+        "-q"
+      ],
+      "expected": "caller startup consumed the send bound",
+      "requires_database": false
+    },
+    {
       "id": "k3b-b63-command-run",
       "kind": "behavioral",
       "file": "scripts/dur053_sustained.py",

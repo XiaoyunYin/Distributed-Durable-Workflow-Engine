@@ -12,6 +12,7 @@ from pathlib import Path
 
 from workers.recorded_probe import caller_probe, inventory
 from workers.recorded_wire import (
+    CALLER_READY,
     CALLER_UID,
     MAX_IPC,
     CallIdentity,
@@ -66,11 +67,17 @@ def main() -> None:
         if flags == ["--probe"]:
             ipc.sendall(json.dumps(caller_probe(host), separators=(",", ":")).encode() + b"\n")
             return
-        if flags:
+        await_permit = flags == ["--await-permit"]
+        if flags and not await_permit:
             raise ValueError("unexpected J4 caller options")
         inventory("caller")
+        if await_permit:
+            ipc.sendall(CALLER_READY)
         with ipc.makefile("rb") as reader:
-            envelope = strict_json(reader.readline(MAX_IPC + 1))
+            line = reader.readline(MAX_IPC + 1)
+            if await_permit and not line:
+                return  # The worker closed IPC without granting a permit.
+            envelope = strict_json(line)
             if envelope.keys() != {"call", "input", "deadline_ns"} or reader.read(1):
                 raise ValueError("expected exactly one fixture IPC request")
         call = CallIdentity(**envelope["call"])
