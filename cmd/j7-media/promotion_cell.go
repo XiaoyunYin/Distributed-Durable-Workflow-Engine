@@ -34,6 +34,7 @@ type promotionCell struct {
 	initial                          j10.WALSample
 	clock                            j10.PromotionClock
 	stage                            string
+	subStep                          j10.CellStep
 	kube                             bool
 	runContext                       context.Context
 	stop                             context.CancelCauseFunc
@@ -63,49 +64,64 @@ type promotionCell struct {
 }
 
 func (h *promotionHost) newCell(c j10.Cell) (*promotionCell, error) {
-	if !c.Valid() || !h.validCell(c.ID) {
-		return nil, errors.New("J10 cell is not registered")
-	}
 	p, err := ownedDrillPaths(h.fixtureHost, c.ID, filepath.Join(h.private, c.ID))
 	if err != nil {
-		return nil, err
+		return nil, j10.OperationError("resolve owned cell paths", err)
 	}
 	if err = os.Mkdir(p.evidence, 0700); err != nil {
-		return nil, err
+		return nil, j10.OperationError("create private cell evidence directory", err)
 	}
 	if err = os.Mkdir(p.secret, 0700); err != nil {
-		return nil, err
+		return nil, j10.OperationError("create private cell configuration directory", err)
 	}
 	db := initDrillDB(h.fixtureHost, c.ID, p)
 	return &promotionCell{h: h, cell: c, p: p, db: &db,
 		resourceProbe: liveDrill{h: h.fixtureHost, id: c.ID}}, nil
 }
 
-func (h *promotionHost) Cell(ctx context.Context, c j10.Cell) (result j10.CellResult, verdict j10.Verdict, err error) {
-	result = j10.CellResult{ID: c.ID, Status: "STOPPED", Stage: "setup"}
-	d, err := h.newCell(c)
-	if err != nil {
+func (h *promotionHost) Cell(ctx context.Context, c j10.Cell) (j10.CellResult, j10.Verdict, error) {
+	return h.runCell(ctx, c, (*promotionCell).run)
+}
+
+func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*promotionCell, context.Context) error) (result j10.CellResult, verdict j10.Verdict, err error) {
+	result = j10.CellResult{ID: c.ID, Status: "STOPPED", Stage: "setup", SubStep: j10.CellCreatePaths}
+	if !c.Valid() || !h.validCell(c.ID) {
+		const message = "J10 cell is not registered"
+		err = j10.OperationError(message, errors.New(message))
+		result.Reason = message
 		return result, verdict, err
 	}
+	d, setupErr := h.newCell(c)
 	out := filepath.Join(h.retained, c.ID)
 	if err = os.Mkdir(out, 0700); err != nil {
+		result.SubStep = j10.CellRetainDirectory
+		err = j10.OperationError("create retained cell directory", err)
+		result.Reason = err.Error()
 		return result, verdict, err
+	}
+	if setupErr != nil {
+		result.Reason = setupErr.Error()
+		return result, verdict, errors.Join(setupErr, retainPromotionStop(out, c, result, j10.WAL{}, j10.Phases{}))
 	}
 	run, stop := context.WithCancelCause(ctx)
 	d.runContext, d.stop = run, stop
-	err = d.run(run)
+	err = execute(d, run)
 	if err == nil && context.Cause(run) != nil {
 		err = context.Cause(run)
 	}
 	if err == nil {
 		d.stage = "reconcile-and-seal"
+		d.subStep = j10.CellSampler
 		err = d.sampler.take(run, "export")
 		if err == nil {
+			d.subStep = j10.CellFinalize
 			var seal string
 			verdict, seal, err = j10.Finalize(d.p.evidence, d.ledger, j10.Inputs{Policy: j10.CellPolicy(c), Topology: d.topo, Plan: d.work.markers,
 				WAL: d.wal, Phases: d.phases, Visible: d.visible, Fences: d.fences, Effects: d.effects, Engine: d.engine})
+			err = j10.OperationError("finalize and verify the promotion evidence", err)
 			if verdict.Status == "PASS" && (!reflect.DeepEqual(verdict.MarkerCheck, d.markerCheck) || !reflect.DeepEqual(verdict.ProbeCheck, d.probeCheck)) {
-				err = errors.Join(err, errors.New("independent replay differs from live terminal checks"))
+				const message = "independent replay differs from live terminal checks"
+				err = errors.Join(err, j10.OperationError(message, errors.New(message)))
 			}
 			if seal != "" {
 				publishErr := j10.RetainBundle(d.p.evidence, filepath.Join(out, "bundle"), seal)
@@ -113,48 +129,66 @@ func (h *promotionHost) Cell(ctx context.Context, c j10.Cell) (result j10.CellRe
 					result.IndexSHA = seal
 					result.VerdictSHA, publishErr = promotionReceipt(filepath.Join(out, "verdict.json"), verdict)
 				}
-				err = errors.Join(err, publishErr)
+				if err == nil && publishErr != nil {
+					d.subStep = j10.CellRetainBundle
+				}
+				err = errors.Join(err, j10.OperationError("retain the sealed bundle and verdict", publishErr))
 			}
 		}
 	}
-	if samplerCause := context.Cause(run); samplerCause != nil {
-		err = errors.Join(err, samplerCause)
+	if cause := context.Cause(run); cause != nil {
+		var sampleErr *promotionSampleError
+		if errors.As(cause, &sampleErr) {
+			d.subStep = j10.CellSampler
+			err = errors.Join(sampleErr, err)
+		} else {
+			err = errors.Join(err, cause)
+		}
 	}
 	runErr := err
 	if err == nil {
 		if err = d.sampler.take(run, "teardown"); err != nil {
 			d.stage = "capacity-at-teardown"
+			d.subStep = j10.CellSampler
 		}
 	}
+	failure := j10.OperationError("could not complete "+d.stage, err)
 	stop(nil)
 	d.sampler.stop()
-	result.Stage = d.stage
-	err = errors.Join(err, d.finishHeld())
+	result.Stage, result.SubStep = d.stage, d.subStep
+	heldErr := j10.OperationError("finish the outstanding cut marker", d.finishHeld())
+	err = errors.Join(err, heldErr)
 	d.close()
 
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Minute)
 	defer cancel()
-	var teardownErr error
+	var namespaceErr error
 	if d.kube {
-		teardownErr = h.teardownNamespace(cleanup, c.ID)
+		namespaceErr = h.teardownNamespace(cleanup, c.ID)
 	}
 	w, obs := h.observeTeardown(cleanup, c.ID)
-	if teardownErr != nil {
+	if heldErr != nil {
+		h.recordCleanupCause(&w, "held-request", "finish the outstanding cut marker", heldErr)
+	}
+	if namespaceErr != nil {
 		w.Verified = false
 		w.Residuals = append(w.Residuals, "kubernetes-namespace-or-rbac")
+		h.recordCleanupCause(&w, "namespace", "remove and verify owned Kubernetes namespace and RBAC", namespaceErr)
 	}
-	teardownErr = errors.Join(teardownErr, obs)
+	teardownErr := errors.Join(namespaceErr, obs)
 	result.Cleanup = teardownErr == nil && w.Verified
 	cleanupSHA, savedCleanup := promotionReceipt(filepath.Join(out, "cleanup.json"), w)
 	result.CleanupSHA = cleanupSHA
 	resourceSHA, resErr := d.retainResources(filepath.Join(out, "resources.json"))
 	result.ResourceSHA = resourceSHA
+	var brokerErr error
 	if d.broker.Source.Cluster != "" {
-		result.BrokerSHA, resErr = addBrokerReceipt(out, d.broker, resErr)
+		result.BrokerSHA, brokerErr = promotionReceipt(filepath.Join(out, "broker.json"), d.broker)
 	}
-	err = errors.Join(err, teardownErr, savedCleanup, resErr)
+	err = errors.Join(err, teardownErr, savedCleanup, resErr, brokerErr)
 	if err == nil && verdict.Status == "PASS" && result.Cleanup && result.BrokerSHA != "" && result.ResourceSHA != "" {
 		result.Status, result.Stage = "PASS", "complete"
+		result.SubStep = ""
 		return result, verdict, nil
 	}
 	if err == nil {
@@ -162,6 +196,25 @@ func (h *promotionHost) Cell(ctx context.Context, c j10.Cell) (result j10.CellRe
 	}
 	if runErr == nil && teardownErr != nil {
 		result.Stage = "owned-teardown"
+		result.SubStep = j10.CellInventory
+		failure = j10.OperationError("verify removal of owned fixtures", obs)
+		if namespaceErr != nil {
+			result.SubStep = j10.CellNamespace
+			failure = j10.OperationError("remove and verify owned Kubernetes namespace and RBAC", namespaceErr)
+		}
+	} else if failure == nil {
+		switch {
+		case heldErr != nil:
+			result.SubStep, failure = j10.CellHeldRequest, heldErr
+		case savedCleanup != nil:
+			result.SubStep, failure = j10.CellRetainCleanup, j10.OperationError("retain cell cleanup receipt", savedCleanup)
+		case resErr != nil:
+			result.SubStep, failure = j10.CellRetainResources, j10.OperationError("retain cell resource samples", resErr)
+		case brokerErr != nil:
+			result.SubStep, failure = j10.CellRetainBroker, j10.OperationError("retain the broker receipt", brokerErr)
+		default:
+			result.SubStep, failure = j10.CellEvidence, j10.OperationError("cell verdict or evidence receipt was incomplete", err)
+		}
 	}
 	if verdict.Status == "UNSAFE" && result.IndexSHA != "" && result.VerdictSHA != "" {
 		result.Status = "UNSAFE"
@@ -169,20 +222,14 @@ func (h *promotionHost) Cell(ctx context.Context, c j10.Cell) (result j10.CellRe
 	if result.IndexSHA == "" {
 		verdict = j10.Verdict{}
 	}
-	result.Reason = "stage incomplete; see retained observations"
-	record := stopRecord{Schema: "j10.cell-stop.v1", Cell: c, Stage: result.Stage, Reason: result.Reason, Cleanup: result.Cleanup,
-		WAL: d.wal, Phases: d.phases}
-	retainedErr := writeControllerJSON(filepath.Join(out, "stop.json"), record)
+	result.Reason = failure.Error()
+	retainedErr := retainPromotionStop(out, c, result, d.wal, d.phases)
 	if result.IndexSHA == "" && d.ledger != nil {
 		retainedErr = errors.Join(retainedErr, j10.RetainLedgerPrefix(d.p.raw("ack.jsonl"), filepath.Join(out, "ack-prefix")))
 	}
-	return result, verdict, errors.Join(err, retainedErr)
+	return result, verdict, j10.OperationError("cell did not complete", errors.Join(failure, err, retainedErr))
 }
 
-func addBrokerReceipt(out string, value retainedBroker, prior error) (string, error) {
-	sha, err := promotionReceipt(filepath.Join(out, "broker.json"), value)
-	return sha, errors.Join(prior, err)
-}
 func promotionReceipt[T any](path string, value T) (string, error) {
 	if err := writeControllerJSON(path, value); err != nil {
 		return "", err
@@ -195,13 +242,20 @@ func promotionReceipt[T any](path string, value T) (string, error) {
 }
 
 type stopRecord struct {
-	Schema  string     `json:"schema"`
-	Cell    j10.Cell   `json:"cell"`
-	Stage   string     `json:"stage"`
-	Reason  string     `json:"reason"`
-	Cleanup bool       `json:"cleanup_verified"`
-	WAL     j10.WAL    `json:"observed_wal"`
-	Phases  j10.Phases `json:"observed_phases"`
+	Schema  string       `json:"schema"`
+	Cell    j10.Cell     `json:"cell"`
+	Stage   string       `json:"stage"`
+	SubStep j10.CellStep `json:"sub_step"`
+	Reason  string       `json:"reason"`
+	Cleanup bool         `json:"cleanup_verified"`
+	WAL     j10.WAL      `json:"observed_wal"`
+	Phases  j10.Phases   `json:"observed_phases"`
+}
+
+func retainPromotionStop(out string, c j10.Cell, result j10.CellResult, wal j10.WAL, phases j10.Phases) error {
+	record := stopRecord{Schema: "j10.cell-stop.v1", Cell: c, Stage: result.Stage, SubStep: result.SubStep,
+		Reason: result.Reason, Cleanup: result.Cleanup, WAL: wal, Phases: phases}
+	return writeControllerJSON(filepath.Join(out, "stop.json"), record)
 }
 
 func (d *promotionCell) close() {
@@ -251,7 +305,7 @@ func (d *promotionCell) run(ctx context.Context) error {
 	steps = append(steps, liveStep{"offer-cut-marker", d.offerCut},
 		liveStep{"freeze-old-admission", d.cutover})
 	for _, s := range steps {
-		d.stage = s.name
+		d.stage, d.subStep = s.name, j10.CellExecute
 		if err := ctx.Err(); err != nil {
 			return err
 		}

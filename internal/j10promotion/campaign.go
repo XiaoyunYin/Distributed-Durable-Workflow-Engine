@@ -18,17 +18,18 @@ type RunIdentity struct {
 	Mode, Campaign, Run, Revision, Candidate, Main string
 }
 type CellResult struct {
-	ID          string `json:"id"`
-	Status      string `json:"status"`
-	Stage       string `json:"stage,omitempty"`
-	Reason      string `json:"reason,omitempty"`
-	Forecast    int    `json:"forecast_minutes,omitempty"`
-	VerdictSHA  string `json:"verdict_sha256,omitempty"`
-	IndexSHA    string `json:"index_sha256,omitempty"`
-	ResourceSHA string `json:"resource_sha256,omitempty"`
-	Cleanup     bool   `json:"cleanup_verified"`
-	BrokerSHA   string `json:"broker_sha256,omitempty"`
-	CleanupSHA  string `json:"cleanup_sha256,omitempty"`
+	ID          string   `json:"id"`
+	Status      string   `json:"status"`
+	Stage       string   `json:"stage,omitempty"`
+	SubStep     CellStep `json:"sub_step,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Forecast    int      `json:"forecast_minutes,omitempty"`
+	VerdictSHA  string   `json:"verdict_sha256,omitempty"`
+	IndexSHA    string   `json:"index_sha256,omitempty"`
+	ResourceSHA string   `json:"resource_sha256,omitempty"`
+	Cleanup     bool     `json:"cleanup_verified"`
+	BrokerSHA   string   `json:"broker_sha256,omitempty"`
+	CleanupSHA  string   `json:"cleanup_sha256,omitempty"`
 }
 type CampaignReport struct {
 	Schema           string            `json:"schema"`
@@ -185,14 +186,24 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		if got.Status == "" {
 			got.Status = "STOPPED"
 		}
-		report.Cells[i] = got
 		verdicts = append(verdicts, v)
-		if e != nil || !cellPassed(got, c) || v.Status != "PASS" || v.Cell != c || v.Campaign != id.Campaign || v.Revision != id.Revision {
+		cellFailed := e != nil || !cellPassed(got, c) || v.Status != "PASS" || v.Cell != c || v.Campaign != id.Campaign || v.Revision != id.Revision
+		if cellFailed {
 			report.Stage = got.Stage
 			if report.Stage == "" {
 				report.Stage = "cell"
 			}
-			return errors.New("J10 cell " + c.ID + " stopped at " + report.Stage)
+			if got.SubStep == "" {
+				got.SubStep = CellExecute
+			}
+			got.Reason = FailureMessage("cell execution or evidence was incomplete", e)
+		}
+		report.Cells[i] = got
+		if cellFailed {
+			return &operationError{
+				message: fmt.Sprintf("J10 cell %s stopped at %s (%s): %s", c.ID, report.Stage, got.SubStep, got.Reason),
+				cause:   e,
+			}
 		}
 		after, e := elapsed()
 		if e != nil {

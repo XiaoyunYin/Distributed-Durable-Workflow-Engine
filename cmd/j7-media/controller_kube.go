@@ -408,13 +408,25 @@ func (h fixtureHost) teardownNamespace(ctx context.Context, drill string) error 
 	var failures []error
 	for _, resource := range []string{"namespace/" + ns, "clusterrolebinding/" + h.cluster + "-" + ns + "-review",
 		"clusterrole/" + h.cluster + "-" + ns + "-review"} {
+		kind, _, _ := strings.Cut(resource, "/")
 		_, err := h.kubectl(ctx, "delete", resource, "--ignore-not-found", "--wait=true", "--timeout=40s")
 		if err != nil {
+			if h.promotion {
+				err = j10.OperationError("delete the owned Kubernetes "+kind, err)
+			}
 			failures = append(failures, err)
 		}
 		raw, err := h.kubectl(ctx, "get", resource, "--ignore-not-found", "-o", "name")
 		if err != nil || len(strings.TrimSpace(string(raw))) > 0 {
-			failures = append(failures, fmt.Errorf("unverified fixture resource removal: %s", resource))
+			unverified := fmt.Errorf("unverified fixture resource removal: %s", resource)
+			if h.promotion {
+				if err != nil {
+					unverified = j10.OperationError("verify the owned Kubernetes "+kind+" is absent", err)
+				} else {
+					unverified = j10.OperationError("owned Kubernetes "+kind+" is still present", unverified)
+				}
+			}
+			failures = append(failures, unverified)
 		}
 	}
 	return errors.Join(failures...)
