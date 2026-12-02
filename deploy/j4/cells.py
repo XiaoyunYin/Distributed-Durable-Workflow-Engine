@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 
-from deploy.j4.checker import check
+from deploy.j4.checker import GROUP, check
 from deploy.j4.diagnostics import ForwardPace, HealthProbe
 from deploy.j4.evidence import CELL, SECOND, read_jsonl, write_json
 from deploy.j4.host import DEFINITION, PROVIDER, request, wait_for
@@ -14,6 +14,10 @@ from deploy.j4.qualification import live_clock_proof, require_clock_continuity
 CUTS = {"C1", "C2", "C4", "B1", "B2", "B3"}
 # Leave time for the B4 terminal window and both duplicate-delivery observations.
 CELL_SETUP_SECONDS = 110
+# The witness samples the committed offset about every 60 ms. Bound the wait for it to reach the
+# durable offset so a lagging witness fails as BROKER_COMMITTED_OFFSET instead of hanging.
+WITNESS_SETTLE_SECONDS = 5
+WITNESS_POLL_SECONDS = 0.05
 TERMINAL = {"SUCCEEDED", "FAILED", "REJECTED", "CANCELED", "ABANDONED"}
 KILL_SCRIPT = """
 pid="$1"
@@ -116,6 +120,19 @@ def boundary_ready(arm: str, traces: dict, db: dict, session: str, workflow: str
         and r["fields"].get("at_ns") == str(reservation["observed_ns"])
         for r in worker
     )
+
+
+def witness_caught_up(db: dict, broker: list[dict]) -> bool:
+    """Whether the last witnessed committed offset equals the durable worker-group offset.
+
+    Mirrors the transport join in the checker. Without a durable row there is nothing to wait
+    for, so the checker reports the missing row.
+    """
+    durable = [row for row in db["offsets"] if row["consumer_id"] == GROUP]
+    if len(durable) != 1:
+        return True
+    witnessed = [r for r in broker if r["kind"] == "offset" and r["offset"] is not None]
+    return bool(witnessed) and witnessed[-1]["offset"] == durable[0]["next_offset"]
 
 
 def sleep_until(target: int) -> None:
@@ -408,7 +425,7 @@ class Cell:
         self.host.mark("cell.final-observation")
         sleep_until(end)
         # Results and task publications can finish just after the terminal state.
-        sample = self.t.snapshot()
+        sample = self.settled_snapshot()
         self.run["db"] = sample["db"]
         self.run["observation_end_ns"] = sample["observed_ns"]
         self.run["clock_end"] = self.clocks()
@@ -416,6 +433,23 @@ class Cell:
         self.persist()
         self.host.mark("cell.checker")
         return check(self.run)
+
+    def settled_snapshot(self) -> dict:
+        """Take the final snapshot once the Kafka witness has sampled the durable offset (R497).
+
+        The witness polls the committed group offset about every 60 ms, so a commit made just
+        before the terminal state can be durable but not yet witnessed. The wait is bounded and
+        never raises: on expiry the latest snapshot is returned and the checker reports the
+        mismatch as BROKER_COMMITTED_OFFSET.
+        """
+        limit = time.monotonic_ns() + WITNESS_SETTLE_SECONDS * SECOND
+        while True:
+            sample = self.t.snapshot()
+            if witness_caught_up(sample["db"], read_jsonl(self.t.broker_file)):
+                return sample
+            if time.monotonic_ns() >= limit:
+                return sample
+            time.sleep(WITNESS_POLL_SECONDS)
 
     def prepare(self, selection, revision):
         self.t.setup_infra()

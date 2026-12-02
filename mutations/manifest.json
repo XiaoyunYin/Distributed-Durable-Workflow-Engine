@@ -10087,6 +10087,42 @@
       "requires_database": false
     },
     {
+      "id": "j4-r489-caller-ready-before-reserve",
+      "kind": "behavioral",
+      "file": "python/workers/recorded_retry.py",
+      "old": "reply = call_provider(config, call, value, deadline_ns, record_send, caller=caller)",
+      "new": "reply = call_provider(config, call, value, deadline_ns, record_send)  # mutation: spawn the caller after the reservation",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_recorded_retry.py::test_slow_caller_is_ready_before_reservation_and_sends_after_commit",
+        "-q"
+      ],
+      "expected": "caller startup consumed the send bound",
+      "requires_database": false
+    },
+    {
+      "id": "j4-r497-witness-settle",
+      "kind": "behavioral",
+      "file": "deploy/j4/cells.py",
+      "old": "if witness_caught_up(sample[\"db\"], read_jsonl(self.t.broker_file)):",
+      "new": "if True:  # mutation: take the final observation without waiting for the Kafka witness",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_campaign.py::test_final_observation_waits_for_the_witness_to_sample_the_durable_offset",
+        "-q"
+      ],
+      "expected": "BROKER_COMMITTED_OFFSET",
+      "requires_database": false
+    },
+    {
       "id": "k3b-b63-command-run",
       "kind": "behavioral",
       "file": "scripts/dur053_sustained.py",
@@ -12279,6 +12315,25 @@
         "-count=1"
       ],
       "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-drop-basebackup-class",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_db.go",
+      "old": "return j10.OperationError(j10.ClassifyBaseBackup(commandStderr(err)).Message(\"take the physical streaming base backup\"), err)",
+      "new": "return j10.OperationError(\"take the physical streaming base backup\", err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsBaseBackupClass$/^hba-rejected$",
+        "-count=1"
+      ],
+      "expected": "J10_BASEBACKUP_CLASS_MISSING",
       "requires_database": false
     },
     {
@@ -21772,7 +21827,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_pid]"
+        "tests/test_k6_phase_c.py::test_phase_c_startup_authorization_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid startup authorization evidence",
       "requires_database": false,
@@ -21993,7 +22048,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[missing_session-DB_STARTUP_VANISHED_ENGINE]"
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_receipt_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid pre-auth exit evidence",
       "requires_database": false,

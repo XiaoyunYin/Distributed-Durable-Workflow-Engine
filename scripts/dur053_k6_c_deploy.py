@@ -37,6 +37,8 @@ ENGINE_PEER = "spiffe://dur053-k6/worker-control"
 RELAY_PEER = "spiffe://dur053-k6/ingress"
 SINK_PEER = "spiffe://dur053-k6/sink"
 TOKEN_FILE = "/identity/token"
+TRACE_LOG_CONNECTIONS = "receipt,authentication,authorization"
+TRACE_LOG_PREFIX = "dur053-k6 %c %r %e %n|"
 
 
 def encoded(data: bytes) -> str:
@@ -352,43 +354,69 @@ class Deployment(Smoke):
             .decode()
             .strip()
         )
-        enabled = []
+        with self.trace_connection_logging("engine"), self.trace_connection_logging("sink"):
+            yield
+
+    @contextmanager
+    def trace_connection_logging(self, server: str) -> Iterator[None]:
         try:
-            for server in ("engine", "sink"):
-                enabled.append(server)
-                self.psql(
+            self.psql(
+                server,
+                "admin",
+                f"ALTER SYSTEM SET log_connections='{TRACE_LOG_CONNECTIONS}'; "
+                f"ALTER SYSTEM SET log_line_prefix='{TRACE_LOG_PREFIX}'; "
+                "SELECT pg_reload_conf();",
+            )
+            # Reload is asynchronous. Check a fresh session on the same server.
+            deadline = time.monotonic() + 2
+            while True:
+                settings = self.psql(
                     server,
                     "admin",
-                    "ALTER SYSTEM SET log_connections='receipt,authentication,authorization'; "
-                    "ALTER SYSTEM SET log_line_prefix='dur053-k6 %c %r %e %n|'; "
-                    "SELECT pg_reload_conf();",
+                    "SELECT json_build_array(current_setting('log_connections'), "
+                    "current_setting('log_line_prefix'), current_setting('log_destination'), "
+                    "current_setting('logging_collector'));",
                 )
+                connections, prefix, destination, collector = json.loads(settings)
+                require(
+                    "stderr" in (part.strip() for part in destination.split(","))
+                    and collector == "off",
+                    "DB_TRACE_LOG_DESTINATION_" + server.upper(),
+                )
+                if connections == TRACE_LOG_CONNECTIONS and prefix == TRACE_LOG_PREFIX:
+                    break
+                require(time.monotonic() < deadline, "DB_TRACE_LOG_SETTINGS_" + server.upper())
+                time.sleep(0.05)
             yield
         finally:
-            for server in enabled:
-                self.psql(
-                    server,
-                    "admin",
-                    "ALTER SYSTEM RESET log_connections; "
-                    "ALTER SYSTEM RESET log_line_prefix; SELECT pg_reload_conf();",
-                )
+            self.psql(
+                server,
+                "admin",
+                "ALTER SYSTEM RESET log_connections; "
+                "ALTER SYSTEM RESET log_line_prefix; SELECT pg_reload_conf();",
+            )
 
-    def startup_logs(self, server: str, earliest: str) -> str:
+    def startup_logs(self, server: str, earliest: str, *, timeout: float) -> str:
         if not self.trace_host:
             return ""
         container = self.sink_container if server == "sink" else ENGINE_CONTAINER
         since = datetime.fromisoformat(earliest).replace(microsecond=0).isoformat()
         # Keep raw log output private even if the command fails or times out.
-        output = subprocess.run(
-            ["docker", "logs", "--since", since, container],
-            cwd=ROOT,
-            env=self.env,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=1,
-            check=False,
-        )
+        try:
+            output = subprocess.run(
+                ["docker", "logs", "--since", since, container],
+                cwd=ROOT,
+                env=self.env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise SmokeFailure("DB_TRACE_LOGS_TIMEOUT") from None
+        except OSError:
+            raise SmokeFailure("DB_TRACE_LOGS_UNAVAILABLE") from None
         require(output.returncode == 0, "DB_TRACE_LOGS")
         return output.stderr + "\n" + output.stdout
 
