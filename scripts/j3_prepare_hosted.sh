@@ -15,8 +15,17 @@ for lock in experiments/portfolio/load-envelope/images.lock.json experiments/por
 done
 exporter_layout="$RUNNER_TEMP/j3-exporter-layout"
 exporter_lock=experiments/portfolio/observability/exporter.lock.json
-sha256sum -c "$exporter_layout/source.sha256"
-diff <(jq -er .build_head "$exporter_lock") "$exporter_layout/source.txt"
+build_head=$(jq -er .build_head "$exporter_lock")
+diff <(echo "$build_head") "$exporter_layout/source.txt"
+# The retained layout was built from the locked commit, so check its source
+# hashes there. Dependency upgrades since then change go.mod and go.sum without
+# touching the sealed binary. The exporter program itself must still match.
+exporter_source=$(mktemp -d "$RUNNER_TEMP/j3-exporter-source.XXXXXX")
+bash scripts/j3_export_source.sh "$build_head" "$exporter_source"
+(cd "$exporter_source" && sha256sum -c "$exporter_layout/source.sha256")
+cmp "$exporter_source/experiments/portfolio/observability/exporter/main.go" \
+  experiments/portfolio/observability/exporter/main.go
+rm -rf "$exporter_source"
 diff <(jq -er .binary_sha256 "$exporter_lock") "$exporter_layout/binary.sha256"
 CGO_ENABLED=0 go build -p 1 -trimpath -buildvcs=false -o "$RUNNER_TEMP/j3-loadgen" ./cmd/dur053-loadgen
 sha256sum "$RUNNER_TEMP/j3-loadgen" > "$evidence/sender.sha256"
