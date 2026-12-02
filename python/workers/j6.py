@@ -17,7 +17,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from kafka import KafkaConsumer, TopicPartition
 from kafka.errors import KafkaError, for_code
@@ -36,6 +36,8 @@ TASK_EVENTS = {"attempt.dispatch", "attempt.redispatch"}
 DUPLICATES = {"DUPLICATE_ALREADY_CLAIMED", "STALE_SUPERSEDED"}
 CLAIMED = "CLAIMED"
 MAX_FETCH_BYTES = 1 << 20
+FETCH_WAIT_MS = 100
+FETCH_MIN_BYTES = 1
 MAX_CONTROL_BYTES = 8192
 ATTEMPT_KEYS = ("workflow_id", "node_id", "iteration", "attempt_number")
 
@@ -278,6 +280,35 @@ def serve_direct(
     lifecycle: WorkerLifecycle,
 ) -> threading.Thread:
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            url = urlsplit(self.path)
+            if url.path != "/j6/probe":
+                self.send_error(404)
+                return
+            authorization = self.headers.get("Authorization", "").encode()
+            if not hmac.compare_digest(authorization, f"Bearer {config.permit_token}".encode()):
+                self.send_error(401)
+                return
+            try:
+                query = parse_qs(url.query, strict_parsing=True)
+                (lane,) = query["lane"]
+                lane_number = int(lane)
+                slot = slots[lane_number // 2]
+            except (ValueError, KeyError):
+                self.send_error(400)
+                return
+            if not lifecycle.can_start():
+                self.send_error(503)
+                return
+            body = json.dumps(
+                {"lane": lane_number, "slot": slot.number, "worker_id": slot.worker}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self) -> None:  # noqa: N802
             if self.path != "/j6/deliver":
                 self.send_error(404)
@@ -407,8 +438,8 @@ class StaticKafka:
         # request carries one partition and both bounds cover the same buffer.
         request = FetchRequest[4](
             -1,
-            100,
-            1,
+            FETCH_WAIT_MS,
+            FETCH_MIN_BYTES,
             MAX_FETCH_BYTES,
             0,
             [(lane.topic, [(lane.partition, offset, MAX_FETCH_BYTES)])],
@@ -542,6 +573,28 @@ def start_workers(
             ledger,
             lifecycle,
         )
+    settings: dict[str, Any] = {
+        "slots": list(config.slots),
+        "heartbeat_ms": int(slots[config.slots[0]].execution.heartbeat_interval * 1000),
+        "activity": "pure.echo/v1",
+        "queue": 0,
+        "in_flight_per_slot": 1,
+        "claim_before_ack": True,
+    }
+    if config.arm == "kafka":
+        settings.update(
+            adapter="kafka-static",
+            fetch_max_wait_ms=FETCH_WAIT_MS,
+            fetch_min_bytes=FETCH_MIN_BYTES,
+            fetch_max_bytes=MAX_FETCH_BYTES,
+            auto_commit=False,
+        )
+    else:
+        settings["adapter"] = "pg-direct"
+    print(
+        json.dumps({"msg": "j6 effective settings", "component": "consumer", "settings": settings}),
+        flush=True,
+    )
     if config.arm == "pg":
         return [serve_direct(config, slots, lifecycle)]
     threads = [

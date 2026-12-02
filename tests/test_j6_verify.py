@@ -1,0 +1,507 @@
+import copy
+import hashlib
+import json
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import j6_verify as j6  # noqa: E402
+
+ID = "dur053-fixture-0-000000"
+EVENT = "00000000-0000-0000-0000-000000000001"
+ATTEMPT = {"workflow_id": ID, "node_id": "pure.echo", "iteration": 0, "attempt_number": 1}
+CREATED = "2026-12-02T00:00:01Z"
+RESTART = "2026-12-02T00:00:02Z"
+PROOF = "2026-12-02T00:00:03Z"
+FINALIZED = "2026-12-02T00:00:04Z"
+END = "2026-12-02T00:00:05Z"
+
+
+def packets(arm):
+    payload = {"run_id": "fixture", "sequence": 0}
+    request = {
+        "workflow_id": ID,
+        "submission_key": ID,
+        "definition_id": "fixture-pure",
+        "definition_version": 1,
+        "initial_node_id": "pure.echo",
+        "initial_input": payload,
+        "payload": payload,
+    }
+    sender = [
+        {
+            "workflow_id": ID,
+            "key": ID,
+            "request": request,
+            "activity": "pure.echo",
+            "sender_outcome": "accepted",
+            "expected": payload,
+        }
+    ]
+    wf = {
+        k: request[k]
+        for k in ("workflow_id", "submission_key", "definition_id", "definition_version")
+    }
+    wf.update(submission_payload_hash=j6.submission_hash(request), state="SUCCEEDED", revision=3)
+    claim = dict(
+        ATTEMPT,
+        worker_id="worker:0",
+        claim_request_id="request",
+        claim_token_sha256="a" * 64,
+        lower_bound=PROOF,
+    )
+    lane = j6.lane_for(EVENT)
+    binding = dict(
+        ATTEMPT,
+        worker_id=claim["worker_id"],
+        claim_request_id="request",
+        claim_token_sha256="a" * 64,
+        disposition="CLAIMED",
+        delivery_id="delivery",
+        transport=arm,
+        event_id=EVENT,
+        event_type="attempt.dispatch",
+        lane=lane,
+        slot=lane // 2,
+    )
+    if arm == "kafka":
+        binding["offset"] = 0
+    else:
+        binding.update(
+            relay_owner="relay",
+            relay_attempt=1,
+            delivery_id=str(uuid.uuid5(uuid.NAMESPACE_OID, f"j6/pg/{EVENT}/relay/1")),
+        )
+    permits = [
+        {
+            "permit_id": "permit",
+            "pod_uid": "uid",
+            "binding": binding,
+            "proof": {
+                "attempt": ATTEMPT,
+                "claim": claim,
+                "read_lower": PROOF,
+                "read_upper": PROOF,
+                "state": "CLAIMED",
+                "current_attempt_number": 1,
+            },
+        }
+    ]
+    worker = [
+        dict(binding, stage=stage, permit_id="permit", monotonic_ns=i)
+        for i, stage in enumerate(
+            (
+                "admitted",
+                "disposition",
+                "permit",
+                "ack_issue",
+                "ack_complete",
+                "execute_start",
+                "execute_end",
+            )
+        )
+    ]
+    row = {
+        "event_id": EVENT,
+        "workflow_id": ID,
+        "event_type": "attempt.dispatch",
+        "topic": "durable-agent.tasks.v1",
+        "publish_state": "PUBLISHED",
+        "relay_attempts": 1,
+        "payload": ATTEMPT,
+        "created_at": CREATED,
+        "published_at": FINALIZED,
+        "aggregate_revision": 1,
+    }
+    tables = {
+        "workflows": [wf],
+        "claims": [claim],
+        "attempts": [
+            dict(
+                ATTEMPT,
+                has_claim=True,
+                is_current=False,
+                state="SUCCEEDED",
+                result=payload,
+                worker_request_id="request",
+                worker_id="worker:0",
+                claim_token_sha256="a" * 64,
+            )
+        ],
+        "outbox": [row],
+        "outbox_inventory": [{"event_id": EVENT}],
+        "publications": [
+            {
+                "event_id": EVENT,
+                "relay_attempt": 1,
+                "relay_owner": "relay",
+                "broker_acknowledged": True,
+                "published_at": FINALIZED,
+            }
+        ],
+        "history": [
+            dict(ATTEMPT, revision=i, reason=reason, new_state=state)
+            for i, (reason, state) in enumerate(
+                (
+                    ("ATTEMPT_CREATED", "WAITING_ACTIVITY"),
+                    ("ATTEMPT_RESULT_RECORDED", "WAITING_ACTIVITY"),
+                    ("RESULT_CONSUMED", "SUCCEEDED"),
+                ),
+                1,
+            )
+        ],
+        "receipts": [dict(ATTEMPT, revision=2, result=payload)],
+    }
+    records = [dict(ATTEMPT, lane=lane, offset=0, event_id=EVENT, event_type="attempt.dispatch")]
+    if arm == "pg":
+        records = []
+
+    def cut(label, when, close_tables, next_offset=0):
+        vector = {
+            "db_lower": when,
+            "db_upper": when,
+            "lanes": [
+                {
+                    "lane": i,
+                    "earliest": 0,
+                    "next": next_offset if i == lane and records else 0,
+                    "end": int(i == lane and bool(records)),
+                    "has_commit": bool(next_offset and i == lane and records),
+                }
+                for i in range(8)
+            ],
+        }
+        return {
+            "label": label,
+            "before": copy.deepcopy(vector),
+            "after": copy.deepcopy(vector),
+            "records": copy.deepcopy(records),
+            "snapshot": {
+                "snapshot_id": "1:2:",
+                "db_lower": when,
+                "db_upper": when,
+                "tables": close_tables,
+            },
+        }
+
+    cut_tables = {
+        "workflows": [dict(wf, state="WAITING_ACTIVITY", revision=1)],
+        "claims": [],
+        "attempts": [dict(ATTEMPT, is_current=True, state="DISPATCHABLE")],
+        "outbox": [dict(row, publish_state="CLAIMED", published_at=None)],
+        "outbox_inventory": [{"event_id": EVENT}],
+        "publications": [],
+        "history": [],
+        "receipts": [],
+    }
+    return (
+        sender,
+        cut("restart", RESTART, cut_tables),
+        cut("terminal", END, tables, 1),
+        worker,
+        permits,
+    )
+
+
+@pytest.mark.parametrize("arm", ["kafka", "pg"])
+def test_restart_separates_outbox_and_broker_and_controls(arm):
+    sender, restart, terminal, worker, permits = packets(arm)
+
+    def verify(a, b):
+        return j6.verify(arm, sender, a, b, worker, permits)
+
+    result = verify(restart, terminal)
+    assert result["status"] == "PASS"
+    report = result["restart"]
+    assert report["unpublished"]["task"] == 1
+    assert report["published_unread"]["definite"] == int(arm == "kafka")
+    assert report["backlog_union_definite"] == 1
+    assert len(report["overlap_attempts"]) == int(arm == "kafka")
+    controls = {r["control"]: r for r in j6.checker_controls(verify, restart, terminal)}
+    assert controls["omit_accepted_id"] == {
+        "control": "omit_accepted_id",
+        "reason": "MISSING_ACCEPTED_ID",
+        "identity": ID,
+    }
+    assert controls["omit_receipt"]["reason"] == "MISSING_RECEIPT"
+    assert controls["duplicate_receipt"]["reason"] == "DUPLICATE_RECEIPT"
+    assert "hide_unread" in controls if arm == "kafka" else "hide_unpublished" in controls
+
+
+def test_missing_accepted_work_cannot_pass_empty_reconciliation():
+    sender, _, _, _, _ = packets("pg")
+    with pytest.raises(j6.EvidenceError, match="MISSING_ACCEPTED_ID") as failure:
+        j6.reconcile_work(sender, {"workflows": []})
+    assert failure.value.identity == ID
+    assert failure.value.status == "INTEGRITY_FAILURE"
+
+
+@pytest.mark.parametrize(
+    ("arm", "change", "reason"),
+    [
+        ("kafka", "offset", "INVALID_OFFSET_RANGE"),
+        ("kafka", "record", "MISSING_BROKER_RECORD"),
+        ("pg", "no_permit", "MISSING_ACK_PERMIT"),
+        ("pg", "early", "PREMATURE_FINALISATION"),
+        ("pg", "forged", "PERMIT_CLAIM_BINDING"),
+        ("pg", "ack_order", "DELIVERY_CAUSAL_ORDER"),
+        ("pg", "result", "RECEIPT_BINDING"),
+    ],
+)
+def test_invalid_or_violating_arm(arm, change, reason):
+    sender, restart, terminal, worker, permits = packets(arm)
+    if change == "offset":
+        lane = j6.lane_for(EVENT)
+        restart["after"]["lanes"][lane].update(next=1, has_commit=True)
+    elif change == "record":
+        restart["records"].clear()
+    elif change == "no_permit":
+        worker.clear()
+    elif change == "early":
+        terminal["snapshot"]["tables"]["publications"][0]["published_at"] = RESTART
+    elif change == "forged":
+        permits[0]["proof"]["claim"] = dict(permits[0]["proof"]["claim"], worker_id="bad")
+    elif change == "ack_order":
+        next(row for row in worker if row["stage"] == "ack_issue")["monotonic_ns"] = 1
+    elif change == "result":
+        terminal["snapshot"]["tables"]["receipts"][0]["result"] = "wrong"
+    with pytest.raises(j6.EvidenceError, match=reason):
+        j6.verify(arm, sender, restart, terminal, worker, permits)
+
+
+def test_kafka_crossing_retained_as_possible():
+    sender, restart, terminal, worker, permits = packets("kafka")
+    restart["before"]["lanes"][j6.lane_for(EVENT)]["end"] = 0
+    result = j6.verify("kafka", sender, restart, terminal, worker, permits)["restart"]
+    assert result["published_unread"]["definite"] == 0
+    assert result["published_unread"]["possible"] == 1
+    assert result["crossings"][0]["record"]["event_id"] == EVENT
+
+
+def test_restart_offset_inventory_requires_the_exact_missing_notice():
+    _, restart, _, _, _ = packets("kafka")
+    restart["records"].clear()
+    with pytest.raises(j6.EvidenceError, match="MISSING_BROKER_RECORD") as failure:
+        j6.read_cut("kafka", restart)
+    assert failure.value.identity == (j6.lane_for(EVENT), 0)
+
+
+def test_unreadable_direct_ack_cannot_pass_the_transport_join():
+    _, _, terminal, _, permits = packets("pg")
+    with pytest.raises(j6.EvidenceError, match="MISSING_ACK_PERMIT"):
+        j6.reconcile_delivery(
+            "pg", terminal["snapshot"]["tables"], [], permits, {}, set(), "terminal"
+        )
+
+
+def test_relay_publications_follow_serial_task_batch_order():
+    item = {
+        "event_type": "attempt.dispatch",
+        "relay_owner": "owner",
+        "pass_id": "pass",
+        "topic": "durable-agent.tasks.v1",
+        "at": PROOF,
+        "created_at": CREATED,
+        "relay_attempt": 1,
+        "event_id": EVENT,
+        "batch_index": 0,
+    }
+    later = dict(item, event_id="00000000-0000-0000-0000-000000000002", batch_index=1)
+    batch = [
+        dict(item, stage="pass_start"),
+        dict(item, stage="batch_member"),
+        dict(later, stage="batch_member"),
+        dict(item, stage="publish_start"),
+        dict(item, stage="publish_end"),
+        dict(item, stage="finalize_ack"),
+        dict(later, stage="publish_start"),
+    ]
+    receipts = [{"broker_acknowledged": True, "event_id": EVENT, "relay_attempt": 1}]
+    j6.check_relay_trace(batch, receipts)
+    bad = copy.deepcopy(batch)
+    bad[4], bad[6] = bad[6], bad[4]
+    with pytest.raises(j6.EvidenceError, match="RELAY_SERIAL_ORDER"):
+        j6.check_relay_trace(bad, receipts)
+    bad = copy.deepcopy(batch)
+    bad[1]["event_id"], bad[2]["event_id"] = bad[2]["event_id"], bad[1]["event_id"]
+    with pytest.raises(j6.EvidenceError, match="RELAY_BATCH_ORDER"):
+        j6.check_relay_trace(bad, receipts)
+    with pytest.raises(j6.EvidenceError, match="MISSING_RELAY_FINALISATION"):
+        j6.check_relay_trace(batch[:5], receipts)
+
+
+def test_slot_occupancy_rejects_a_second_admission():
+    sender, restart, terminal, worker, permits = packets("pg")
+    worker = [dict(row, worker="pod") for row in worker]
+    worker.insert(1, dict(worker[0], delivery_id="other"))
+    with pytest.raises(j6.EvidenceError, match="SLOT_OCCUPANCY"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+def sender_fixture(activity="pure.echo"):
+    workload = "a" * 32
+    at = 1_800_000_000_000_000_000
+    schedule = {
+        "workload_id": workload,
+        "execution_id": "j6-kafka",
+        "origin_ns": at,
+        "arm": "pure",
+        "rate": "1",
+        "count": 1,
+        "cap": 16,
+        "seed": 0,
+        "namespace": "j6",
+        "stop_ns": at + 10**9,
+        "request_timeout": "10s",
+        "dispatch_journal": "j2.dispatch-journal.v1",
+    }
+    schedule_bytes = json.dumps(schedule).encode()
+    identity = f"dur053-{workload}-0-000000"
+    payload = {"run_id": workload, "sequence": 0}
+    request = {
+        "submission_key": identity,
+        "workflow_id": identity,
+        "namespace": "j6",
+        "actor_id": "dur053-loadgen",
+        "definition_version": 1,
+        "definition_id": f"dur053-{workload}-pure.echo",
+        "initial_node_id": "pure.echo",
+        "payload": payload,
+        "initial_input": payload,
+    }
+    request_bytes = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
+    line = lambda row: json.dumps(row, separators=(",", ":")).encode() + b"\n"  # noqa: E731
+    plan = {
+        "sequence": 0,
+        "key": identity,
+        "workflow_id": identity,
+        "outcome": "NOT_SENT",
+        "scheduled_ns": 0,
+        "scheduled_at": "2027-01-15T08:00:00Z",
+        "request": request,
+        "activity": activity,
+        "expected": payload,
+    }
+    result = [
+        line(
+            {
+                "event": "plan",
+                "schema": "j2.dispatch-journal.v1",
+                "execution_id": "j6-kafka",
+                "schedule_sha256": hashlib.sha256(schedule_bytes).hexdigest(),
+                "origin_ns": at,
+                "plan": {
+                    "arm": "pure",
+                    "concurrency": 16,
+                    "schema": "dur053.arrivals.v1",
+                    "status": "IN_PROGRESS",
+                    "offered": 1,
+                    "run_id": workload,
+                    "namespace": "j6",
+                    "seed": 0,
+                    "rate": 1,
+                    "rows": [plan],
+                },
+            }
+        ),
+        line(
+            {
+                "event": "intent",
+                "sequence": 0,
+                "key": identity,
+                "workflow_id": identity,
+                "at_ns": 0,
+                "cutoff_ns": 10**9,
+                "prepared_ns": -3 * 10**9,
+                "request_sha256": hashlib.sha256(request_bytes).hexdigest(),
+            }
+        ),
+    ]
+    result.append(
+        line(
+            {
+                "event": "precommit",
+                "count": 1,
+                "sha256": hashlib.sha256(b"".join(result)).hexdigest(),
+            }
+        )
+    )
+
+    def flush(batch, stamp):
+        return {
+            "event": "flush",
+            "batch": batch,
+            "sync_entry_ns": stamp,
+            "sync_return_ns": stamp,
+            "lock_acquired_ns": None,
+            "directory_sync_return_ns": stamp,
+        }
+
+    result += [
+        line(flush(0, -3 * 10**9)),
+        line(
+            {
+                "event": "outcome",
+                "sequence": 0,
+                "key": identity,
+                "batch": 1,
+                "dispatch_intent_ns": 0,
+                "transport_entry_ns": 1,
+                "request_written_ns": 2,
+                "completed_ns": 3,
+                "refusal_ns": None,
+                "in_flight_at_release": 1,
+                "write_callbacks": 1,
+                "status": 200,
+                "outcome": "accepted",
+                "error": "",
+                "acknowledged_workflow_id": identity,
+            }
+        ),
+        line(flush(1, 4)),
+    ]
+    result.append(
+        line(
+            {
+                "event": "closed",
+                "count": 1,
+                "sha256": hashlib.sha256(b"".join(result[3:])).hexdigest(),
+            }
+        )
+    )
+    return b"".join(result), schedule_bytes
+
+
+def test_sender_replays_the_sealed_plan_and_matches_schedule():
+    journal, schedule = sender_fixture()
+    assert j6.sender_rows(journal, schedule)[0]["sender_outcome"] == "accepted"
+    with pytest.raises(j6.EvidenceError, match="SENDER_PLAN"):
+        j6.sender_rows(journal, schedule + b" ")
+    with pytest.raises(j6.EvidenceError, match="SENDER_SEALS"):
+        j6.sender_rows(journal.replace(b'"status":200', b'"status":201'), schedule)
+
+
+def test_sender_rejects_a_resealed_non_pure_plan():
+    journal, schedule = sender_fixture("other")
+    with pytest.raises(j6.EvidenceError, match="SENDER_PURE_WORKLOAD"):
+        j6.sender_rows(journal, schedule)
+
+
+def test_durable_claim_hash_must_match_the_immutable_witness():
+    sender, restart, terminal, worker, permits = packets("pg")
+    terminal["snapshot"]["tables"]["attempts"][0]["claim_token_sha256"] = "b" * 64
+    with pytest.raises(j6.EvidenceError, match="DURABLE_CLAIM_BINDING"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+def test_claim_commit_uses_the_first_positive_independent_read():
+    _, _, terminal, _, permits = packets("pg")
+    rows = [{"kind": "cut", "data": terminal}, {"kind": "permit", "data": permits[0]}]
+    report = j6.claim_brackets(rows, terminal)
+    assert report[0]["first_positive_upper_ns"] == j6.stamp(PROOF)
+    rows[1]["data"]["proof"]["read_upper"] = CREATED
+    with pytest.raises(j6.EvidenceError, match="CLAIM_COMMIT_BRACKET"):
+        j6.claim_brackets(rows, terminal)

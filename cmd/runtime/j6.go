@@ -16,6 +16,11 @@ type j6RelayConfig struct {
 	arm, topic string
 }
 
+func emitJ6Settings(component string, settings any) {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger.Info("j6 effective settings", "component", component, "settings", settings)
+}
+
 func loadJ6RelayConfig(relay, repaired bool) (j6RelayConfig, error) {
 	scope := os.Getenv("RUNTIME_J6_RELAY_SCOPE")
 	arm := os.Getenv("RUNTIME_J6_TASK_TRANSPORT")

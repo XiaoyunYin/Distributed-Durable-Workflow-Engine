@@ -71,9 +71,15 @@ func TestJ6TopicClaimSelection(t *testing.T) {
 	}
 	for _, topic := range []string{TaskTopic, EventTopic} {
 		scoped, args := outboxClaimQuery(topic)
-		if len(args) != 1 || args[0] != topic || !strings.Contains(scoped, "AND topic = $5") ||
-			strings.Index(scoped, "AND topic = $5") > strings.Index(scoped, "ORDER BY created_at, event_id") {
-			t.Fatalf("J6 topic predicate must constrain candidate selection: %s, %v", scoped, args)
+		if len(args) != 1 || args[0] != topic {
+			t.Fatalf("J6 topic predicate must constrain candidate selection for %q: expected one topic binding", topic)
+		}
+		predicate := strings.Index(scoped, "AND topic = $5")
+		if predicate < 0 {
+			t.Fatalf("J6 topic predicate must constrain candidate selection for %q: topic predicate is missing", topic)
+		}
+		if predicate > strings.Index(scoped, "ORDER BY created_at, event_id") {
+			t.Fatalf("J6 topic predicate must constrain candidate selection for %q: topic predicate must precede candidate ordering", topic)
 		}
 	}
 }

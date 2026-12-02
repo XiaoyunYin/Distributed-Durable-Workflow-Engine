@@ -49,6 +49,9 @@ func TestJ6DirectBroker(t *testing.T) {
 						w.WriteHeader(400)
 						return
 					}
+					if notice.DeliveryID != j6.DirectDeliveryID(event.EventID, event.ClaimOwner, event.RelayAttempts) {
+						t.Error("J6 direct delivery identity did not bind the durable try")
+					}
 					switch tc.name {
 					case "busy":
 						w.WriteHeader(409)

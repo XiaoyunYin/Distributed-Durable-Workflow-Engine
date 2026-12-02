@@ -21,6 +21,33 @@ type ScopedRelayTrace struct {
 	Error        string     `json:"error,omitempty"`
 }
 
+// J6Settings describes the constructed relay and its concrete writer, after
+// NewRelay has applied defaults. The witness associates this log with a pod.
+func (r *Relay) J6Settings() map[string]any {
+	c := r.Config
+	settings := map[string]any{
+		"topic": c.TopicScope, "partition_id": c.PartitionID, "batch_size": c.BatchSize,
+		"poll_ms": c.PollInterval.Milliseconds(), "retry_ms": c.RetryBackoff.Milliseconds(),
+		"claim_lease_ms": c.ClaimLease.Milliseconds(), "full_batch_loop": c.FullBatchLoop,
+		"selection": "created_at,event_id", "wake_sources": []string{"postgres_notify:" + outboxNotifyChannel, "ticker"},
+		"continue": "err_nil_and_full_batch_and_zero_failures", "serial": true,
+		"trace": c.TraceScopedPass != nil, "task_sort": c.TopicScope == state.TaskTopic,
+	}
+	switch broker := r.Broker.(type) {
+	case *KafkaBroker:
+		settings["broker"] = "kafka"
+		settings["acks"] = int(broker.writer.RequiredAcks)
+		settings["write_attempts"] = broker.writer.MaxAttempts
+		settings["batch_timeout_ms"] = broker.writer.BatchTimeout.Milliseconds()
+		settings["async"] = broker.writer.Async
+	case *J6TaskBroker:
+		settings["broker"] = "pg"
+		settings["delivery_timeout_ms"] = j6DeliveryTimeout.Milliseconds()
+		settings["slots"] = len(broker.slots)
+	}
+	return settings
+}
+
 type scopedRelayPass struct {
 	id, owner, topic string
 	trace            func(ScopedRelayTrace)

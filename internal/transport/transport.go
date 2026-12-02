@@ -382,6 +382,8 @@ func (r *Relay) ErrorCount() uint64 {
 	return r.runErrors
 }
 
+const outboxNotifyChannel = "durable_agent_outbox"
+
 func (r *Relay) listen(ctx context.Context, group *errgroup.Group) <-chan struct{} {
 	wakeups := make(chan struct{}, 1)
 	group.Go(func() error {
@@ -390,7 +392,7 @@ func (r *Relay) listen(ctx context.Context, group *errgroup.Group) <-chan struct
 			return nil
 		}
 		defer connection.Release()
-		if _, err := connection.Exec(ctx, `LISTEN durable_agent_outbox`); err != nil {
+		if _, err := connection.Exec(ctx, "LISTEN "+outboxNotifyChannel); err != nil {
 			return nil
 		}
 		for {

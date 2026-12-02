@@ -3228,6 +3228,988 @@
       "requires_database": false
     },
     {
+      "id": "j6-i3-direct-delivery-id",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if b.Transport == \"pg\" && b.DeliveryID != j6.DirectDeliveryID(b.EventID, b.RelayOwner, b.RelayAttempt) {",
+      "new": "if false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^delivery_id$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-attempt",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if b.Attempt != p.Attempt || p.Lower.IsZero() || p.Upper.Before(p.Lower) {",
+      "new": "if p.Lower.IsZero() || p.Upper.Before(p.Lower) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^attempt$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-clock",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "p.Lower.IsZero() || p.Upper.Before(p.Lower) {",
+      "new": "p.Lower.IsZero() {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^reversed_clock$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-worker",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "err != nil || podUID == \"\" || worker != b.WorkerID {",
+      "new": "err != nil || podUID == \"\" || (false && worker != b.WorkerID) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^worker$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-claim-worker",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "c != nil && c.Attempt == b.Attempt && c.WorkerID == b.WorkerID &&",
+      "new": "c != nil && c.Attempt == b.Attempt &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^claim_worker$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-request",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "c.RequestID == b.RequestID && c.TokenSHA256 == b.TokenSHA256 &&",
+      "new": "c.TokenSHA256 == b.TokenSHA256 &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^claim_request$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-token-hash",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "c.RequestID == b.RequestID && c.TokenSHA256 == b.TokenSHA256 &&",
+      "new": "c.RequestID == b.RequestID &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^token_hash$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-claim-presence",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return c != nil && c.Attempt == b.Attempt",
+      "new": "return c == nil || c.Attempt == b.Attempt",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^no_claim$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-disposition",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "case \"CLAIMED\":\n\t\t\treturn p.Current == b.AttemptNumber",
+      "new": "case \"CLAIMED\", \"DISPATCHABLE\":\n\t\t\treturn p.Current == b.AttemptNumber",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^duplicate_dispatchable$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-terminal-current",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return p.Current == 0 || p.Current == b.AttemptNumber",
+      "new": "return true",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^duplicate_newer$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-supersession",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return p.Current > b.AttemptNumber",
+      "new": "return p.Current >= b.AttemptNumber",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^stale_current$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-durable-read",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if err != nil || !supports(b, proof) {",
+      "new": "if !supports(b, proof) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^wrong_try$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-journal",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if err := a.Journal(record); err != nil {",
+      "new": "if err := a.Journal(record); false && err != nil {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRejectsUnprovedBinding$/^journal$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved binding issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-single-delivery",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if _, exists := a.issued[id]; exists {",
+      "new": "if _, exists := a.issued[id]; false && exists {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitWireAndJournal$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "delivery identity replay issued another permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-wire-fields",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if len(want) != 0 {",
+      "new": "if false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitWireRejectsMissingOrAddedFields$/^missing$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "invalid wire binding issued permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-wire-duplicates",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if !ok || decode.Decode(&value) != nil || !sameJSONValue(value, want[name]) {",
+      "new": "if !ok || decode.Decode(&value) != nil || (want[name] != nil && !sameJSONValue(value, want[name])) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitWireRejectsMissingOrAddedFields$/^duplicate$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "invalid wire binding issued permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-wire-auth",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if a.Token == \"\" || subtle.ConstantTimeCompare([]byte(r.Header.Get(\"Authorization\")), []byte(\"Bearer \"+a.Token)) != 1 {",
+      "new": "if false && (a.Token == \"\" || subtle.ConstantTimeCompare([]byte(r.Header.Get(\"Authorization\")), []byte(\"Bearer \"+a.Token)) != 1) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitWireRejectsMissingOrAddedFields$/^unauthorized$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "invalid wire binding issued permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-kafka-position",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "record.Lane != b.Lane || record.Offset != *b.Offset {",
+      "new": "record.Lane != b.Lane {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitKafkaPosition$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "wrong Kafka position issued a permit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-kafka-fresh-resume",
+      "kind": "behavioral",
+      "file": "internal/j6witness/kafka.go",
+      "old": "if committed == -1 && fresh && earliest == 0 {",
+      "new": "if committed == -1 && (fresh || !fresh) && earliest == 0 {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6ResumeRequiresRetainedPosition$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unproved missing offset was reset",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-restart-offset-stability",
+      "kind": "behavioral",
+      "file": "internal/j6witness/kafka.go",
+      "old": "(outage && before.Next != after.Next) {",
+      "new": "(false && outage && before.Next != after.Next) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6CutBracketsBothVectors$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "outage cut accepted advancing offsets",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-node-container-identity",
+      "kind": "behavioral",
+      "file": "internal/j6witness/pods.go",
+      "old": "result.PodUID != podUID || result.ContainerID != containerID ||",
+      "new": "result.PodUID != podUID ||",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6NodeTerminationAndSlotOwner$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "another container's termination satisfied the cut",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-pod-slot-ambiguity",
+      "kind": "behavioral",
+      "file": "internal/j6witness/pods.go",
+      "old": "if worker != \"\" || pod.Metadata.Name == \"\" || pod.Metadata.UID == \"\" {",
+      "new": "if pod.Metadata.Name == \"\" || pod.Metadata.UID == \"\" {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6NodeTerminationAndSlotOwner$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "ambiguous slot ownership was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-relay-try-identity",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "DeliveryID: j6.DirectDeliveryID(event.EventID, event.ClaimOwner, event.RelayAttempts)",
+      "new": "DeliveryID: state.NewID()",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^claimed$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 direct delivery identity did not bind the durable try",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-direct-probe-token",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if not hmac.compare_digest(authorization, f\"Bearer {config.permit_token}\".encode()):",
+      "new": "if not hmac.compare_digest(authorization, f\"Bearer {config.delivery_token}\".encode()):",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_direct_probe_is_read_only_and_slot_scoped"
+      ],
+      "expected": "HTTP Error 401",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-accepted-identity-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "same_keys(accepted, durable, \"MISSING_ACCEPTED_ID\",",
+      "new": "same_keys(durable, durable, \"MISSING_ACCEPTED_ID\",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_missing_accepted_work_cannot_pass_empty_reconciliation"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-sender-seal",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and closed[\"sha256\"] == raw_digest(lines[end + 1 : -1]),",
+      "new": ",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_sender_replays_the_sealed_plan_and_matches_schedule"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-restart-notice-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "dict.fromkeys(inventory), records, \"MISSING_BROKER_RECORD\"",
+      "new": "records, records, \"MISSING_BROKER_RECORD\"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_offset_inventory_requires_the_exact_missing_notice"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-restart-outbox-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "same_keys(inventory, rows, \"MISSING_RESTART_OUTBOX\", \"UNEXPECTED_RESTART_OUTBOX\")",
+      "new": "same_keys(rows, rows, \"MISSING_RESTART_OUTBOX\", \"UNEXPECTED_RESTART_OUTBOX\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_separates_outbox_and_broker_and_controls[pg]"
+      ],
+      "expected": "CONTROL_SURVIVED",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-restart-unread-lower-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "definite.update((lane, n) for n in range(b[\"next\"], a[\"end\"]))",
+      "new": "definite.update((lane, n) for n in range(b[\"next\"], b[\"end\"]))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_kafka_crossing_retained_as_possible"
+      ],
+      "expected": "assert 1 == 0",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-receipt-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "same_keys(results, receipts, \"MISSING_RECEIPT\", \"ORPHAN_RECEIPT\")\n    stored = {a: row for a, row in attempts.items() if row[\"result\"] is not None}\n    same_keys(stored, receipts, \"MISSING_RECEIPT\", \"ORPHAN_RECEIPT\")",
+      "new": "stored = {a: row for a, row in attempts.items() if row[\"result\"] is not None}",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_separates_outbox_and_broker_and_controls[pg]"
+      ],
+      "expected": "WRONG_CONTROL_REJECTION",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-receipt-uniqueness",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "receipts = index(tables[\"receipts\"], key, \"DUPLICATE_RECEIPT\")",
+      "new": "receipts = {key(row): row for row in tables[\"receipts\"]}",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_separates_outbox_and_broker_and_controls[pg]"
+      ],
+      "expected": "CONTROL_SURVIVED",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-receipt-payload",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and row[\"result\"] == stored[a][\"result\"] == expect[a[0]]",
+      "new": "and stored[a][\"result\"] == expect[a[0]]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_invalid_or_violating_arm[pg-result-RECEIPT_BINDING]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-ack-proof-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "require(k in issued, \"MISSING_ACK_PERMIT\", k)",
+      "new": "if k not in issued:\n            continue",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_unreadable_direct_ack_cannot_pass_the_transport_join"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-finalisation-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "if arm == \"pg\":\n            require(\n                any(",
+      "new": "if False:\n            require(\n                any(",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_invalid_or_violating_arm[pg-early-PREMATURE_FINALISATION]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-permit-claim-replay",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "key(proof[\"claim\"], CLAIM) == key(binding, CLAIM) == key(claims[a], CLAIM)",
+      "new": "key(binding, CLAIM) == key(claims[a], CLAIM)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_invalid_or_violating_arm[pg-forged-PERMIT_CLAIM_BINDING]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-ack-stage-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and stages[prior][\"monotonic_ns\"] <= row[\"monotonic_ns\"]",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_invalid_or_violating_arm[pg-ack_order-DELIVERY_CAUSAL_ORDER]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-slot-occupancy",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "require(slot not in in_flight, \"SLOT_OCCUPANCY\", slot, integrity=True)",
+      "new": "require(True, \"SLOT_OCCUPANCY\", slot, integrity=True)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_slot_occupancy_rejects_a_second_admission"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-relay-serial-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "owner not in live\n                and event not in traced\n                and all(prior in completed for _, prior in batch[:member]),",
+      "new": "event not in traced,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_relay_publications_follow_serial_task_batch_order"
+      ],
+      "expected": "RELAY_FINALISATION_JOIN",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-relay-batch-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and (not batch or topic != \"durable-agent.tasks.v1\" or batch[-1][0] < order),",
+      "new": ",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_relay_publications_follow_serial_task_batch_order"
+      ],
+      "expected": "RELAY_BATCH_JOIN",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-relay-settings",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(effective, expected, \"EFFECTIVE_RELAY\", (arm, role, pod))",
+      "new": "effective = expected",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[batch-EFFECTIVE_RELAY]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-redispatch-settings",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(effective, SCHEDULER, \"EFFECTIVE_SCHEDULER\", (arm, pod))",
+      "new": "effective = SCHEDULER",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[redispatch-EFFECTIVE_SCHEDULER]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-settings-coverage",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "require(len(result) == 1, \"RUNNING_SETTINGS_COVERAGE\", identity)",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[unseen-RUNNING_SETTINGS_COVERAGE]"
+      ],
+      "expected": "IndexError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-image-identity",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(image, digest_of(row[\"image\"], pod), \"IMAGE_ID_DRIFT\", (arm, role, pod))",
+      "new": "image = digest_of(row[\"image\"], pod)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[image-IMAGE_ID_DRIFT]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-resource-equivalence",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(left, right, \"ARM_CONFIGURATION_MISMATCH\", \"pair\")",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[resources-ARM_CONFIGURATION_MISMATCH]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-fixed-slots",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(sorted(slots), [0, 1, 2, 3], \"SLOT_COVERAGE\", arm)",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[slots-SLOT_COVERAGE]"
+      ],
+      "expected": "ARM_CONFIGURATION_MISMATCH",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-pod-generation",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(generation(before), generation(pods()), \"POD_GENERATION_CHANGED\", namespace)",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_collector_does_not_mix_pod_generations"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-running-broker-pins",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(live[\"broker\"], BROKER, \"BROKER_PINS\", arm)",
+      "new": "live = dict(live, broker=BROKER)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[broker-BROKER_PINS]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-sender-pure-plan",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "row[\"activity\"] == \"pure.echo\"\n            and row[\"expected\"] == value",
+      "new": "row[\"expected\"] == value",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_sender_rejects_a_resealed_non_pure_plan"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-durable-claim-token",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and row[\"claim_token_sha256\"] == witness[\"claim_token_sha256\"]",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_durable_claim_hash_must_match_the_immutable_witness"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-claim-first-positive",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "seen[identity] = min(seen.get(identity, upper), upper)",
+      "new": "seen.setdefault(identity, upper)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_claim_commit_uses_the_first_positive_independent_read"
+      ],
+      "expected": "assert",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-claim-db-bracket",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "require(stamp(claim[\"lower_bound\"]) <= upper, \"CLAIM_COMMIT_BRACKET\", identity)",
+      "new": "require(True, \"CLAIM_COMMIT_BRACKET\", identity)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_claim_commit_uses_the_first_positive_independent_read"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i3-scheduler-observation-hold",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "match(values[name], None, \"PINNED_SWITCH\", (role, name))",
+      "new": "if name != \"RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS\":\n            match(values[name], None, \"PINNED_SWITCH\", (role, name))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_running_drift_stops_equivalence[hold-PINNED_SWITCH]"
+      ],
+      "expected": "ARM_CONFIGURATION_MISMATCH",
+      "requires_database": false
+    },
+    {
       "id": "k2b-demand-isolated-process",
       "kind": "behavioral",
       "file": "cmd/runtime/lifecycle.go",

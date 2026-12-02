@@ -1,6 +1,10 @@
 package j6
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+)
 
 const (
 	Claimed   = "CLAIMED"
@@ -29,6 +33,12 @@ type Notice struct {
 	Offset       *int64 `json:"offset,omitempty"`
 	RelayOwner   string `json:"relay_owner,omitempty"`
 	RelayAttempt int    `json:"relay_attempt,omitempty"`
+}
+
+// DirectDeliveryID derives the invocation identity from the durable relay
+// claim. The relay and independent reader can reconstruct it from that try.
+func DirectDeliveryID(eventID, owner string, attempt int) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("j6/pg/%s/%s/%d", eventID, owner, attempt))).String()
 }
 
 func (n Notice) Validate() error {

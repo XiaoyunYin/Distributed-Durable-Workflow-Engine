@@ -58,7 +58,7 @@ func (b *J6TaskBroker) Publish(parent context.Context, event state.OutboxEvent) 
 	if err != nil {
 		return err
 	}
-	notice := j6.Notice{DeliveryID: state.NewID(), Transport: "pg", EventID: event.EventID,
+	notice := j6.Notice{DeliveryID: j6.DirectDeliveryID(event.EventID, event.ClaimOwner, event.RelayAttempts), Transport: "pg", EventID: event.EventID,
 		EventType: event.EventType, Lane: lane, Slot: lane / 2, RelayOwner: event.ClaimOwner,
 		RelayAttempt: event.RelayAttempts}
 	if err := notice.Validate(); err != nil {

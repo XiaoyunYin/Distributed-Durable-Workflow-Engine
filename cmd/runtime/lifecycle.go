@@ -337,6 +337,7 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 			return errors.New("J6 worker control requires a dedicated worker-control role and run namespace")
 		}
 		apiServer.WithJ6Delivery(namespace)
+		emitJ6Settings("worker-control", map[string]any{"claim_lease_ms": state.DefaultAttemptLease.Milliseconds()})
 	}
 	if k6.worker != nil {
 		k6.worker.Store = store
@@ -437,7 +438,16 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 			}
 			j4.scheduler(&options)
 			configureK6ClockLease(ctx, &options)
-			return serveScheduler(ctx, store, envOrDefault("RUNTIME_NAMESPACE", "local-runtime"), wake, options)
+			schedulerWake := (<-chan struct{})(wake)
+			if store.J6DeliveryEnabled() {
+				options.ObserveScheduler = func(settings engine.SchedulerSettings) {
+					emitJ6Settings("scheduler", settings)
+				}
+				if !roles["ingestor"] || len(brokers) == 0 {
+					schedulerWake = nil
+				}
+			}
+			return serveScheduler(ctx, store, envOrDefault("RUNTIME_NAMESPACE", "local-runtime"), schedulerWake, options)
 		})
 	}
 	if store != nil && roles["relay"] && (len(brokers) > 0 || j6Relay.direct()) {
@@ -465,6 +475,9 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 					OnSuccess:          func(transport.RelayReport) { metrics.MarkDurableReady() }}
 				j6Relay.configureRelay(&config)
 				relay := transport.NewRelay(store, broker, config)
+				if j6Relay.topic != "" {
+					emitJ6Settings("relay", relay.J6Settings())
+				}
 				if j4 != nil {
 					j4.relay.Store(relay)
 				}

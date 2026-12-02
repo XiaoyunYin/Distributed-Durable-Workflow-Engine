@@ -376,3 +376,46 @@ def test_direct_slot_is_busy_through_confirmed_execution(tmp_path, monkeypatch):
         slot.lifecycle.begin_drain()
         thread.join(2)
     assert done.wait(1)
+
+
+def test_direct_probe_is_read_only_and_slot_scoped(tmp_path, monkeypatch):
+    slot, _ = fixture(tmp_path)
+    server = j6.ThreadingHTTPServer
+    bound = []
+
+    def capture(*args):
+        instance = server(*args)
+        bound.append(instance.server_address[1])
+        return instance
+
+    monkeypatch.setattr(j6, "ThreadingHTTPServer", capture)
+    config = j6.Config(
+        "pg",
+        (0, 1),
+        slot.ledger.path,
+        "",
+        "reader",
+        None,
+        address="127.0.0.1:0",
+        delivery_token="relay",
+    )
+    thread = j6.serve_direct(config, {0: slot}, slot.lifecycle)
+
+    def probe(lane, token):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{bound[0]}/j6/probe?lane={lane}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return json.load(response)
+
+    try:
+        assert probe(1, "reader") == {"slot": 0, "lane": 1, "worker_id": slot.worker}
+        for lane, token, status in ((2, "reader", 400), (0, "relay", 401)):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                probe(lane, token)
+            assert error.value.code == status, "J6 direct probe accepted wrong scope"
+        assert not slot.ledger.path.read_bytes()
+    finally:
+        slot.lifecycle.begin_drain()
+        thread.join(2)
