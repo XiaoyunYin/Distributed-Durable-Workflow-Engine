@@ -10,72 +10,15 @@ from j2_observation_errors import report_error
 from j2_qualification_evidence import write
 from j2_relay_diagnostics import bracketed
 
+# Re-exported: the J9a harness and tests reach these through this module.
+from j9a_runner_io import (  # noqa: F401
+    IO_PRESSURE_PERCENT,
+    IOWAIT_PERCENT,
+    RunnerIOFault,
+    RunnerIOWatch,
+)
+
 INTERVAL_SECONDS = 15
-IO_PRESSURE_PERCENT = 10.0
-IOWAIT_PERCENT = 10.0
-
-
-class RunnerIOFault(RuntimeError):
-    classification = "runner-io-fault"
-
-    def __init__(self, pressure, iowait, evidence):
-        super().__init__(f"runner-io-fault: I/O some avg10={pressure:.2f}%, iowait={iowait:.2f}%")
-        self.evidence = evidence
-
-
-class RunnerIOWatch:
-    """Classify a joint crossing on adjacent, valid runner samples."""
-
-    def __init__(self, cancelled):
-        self.cancelled = cancelled
-        self.previous = None
-        self.fault = None
-        self.error = None
-        self.sampler_error = None
-
-    def observe(self, runner):
-        previous, self.previous = self.previous, None
-        if runner is None:
-            return
-        value = runner["value"]
-        stamp = runner["upper_mono_ns"]
-        (cpu,) = [line.split() for line in value["stat"].splitlines() if line.startswith("cpu ")]
-        ticks = tuple(map(int, cpu[1:9]))  # guest fields are already included in user/nice
-        (some,) = [
-            line.split()[1:]
-            for line in value["pressure/io"].splitlines()
-            if line.startswith("some ")
-        ]
-        pressure = float(dict(part.split("=", 1) for part in some)["avg10"])
-        if len(ticks) != 8 or min(ticks) < 0 or not 0 <= pressure <= 100:
-            raise ValueError("invalid runner CPU counters or I/O pressure")
-        self.previous = (stamp, ticks)
-        if previous is None or self.error is not None:
-            return
-        first_stamp, first_ticks = previous
-        change = tuple(end - start for start, end in zip(first_ticks, ticks, strict=True))
-        total = sum(change)
-        if stamp <= first_stamp or min(change) < 0 or total <= 0:
-            return
-        iowait = 100 * change[4] / total
-        if pressure >= IO_PRESSURE_PERCENT and iowait >= IOWAIT_PERCENT:
-            self.fault = {
-                "previous_upper_mono_ns": first_stamp,
-                "upper_mono_ns": stamp,
-                "some_avg10_percent": pressure,
-                "iowait_percent": iowait,
-                "some_avg10_threshold_percent": IO_PRESSURE_PERCENT,
-                "iowait_threshold_percent": IOWAIT_PERCENT,
-            }
-            self.error = RunnerIOFault(pressure, iowait, self.fault)
-            self.cancelled.set()
-            return self.fault
-
-    def check(self):
-        if self.error is not None:
-            raise self.error
-        if self.sampler_error is not None:
-            raise RuntimeError("J9A_ATTRIBUTION_SAMPLER_FAILED") from self.sampler_error
 
 
 # Projection from J3 R405's pg_stat_activity/pg_locks diagnostic (94f5373).
@@ -155,6 +98,8 @@ def attribution_samples(driver, *, campaign=False, runner_io=None):
                         row[name] = {**bounds, "value": value}
                         if name == "runner" and runner_io is not None:
                             fault = runner_io.observe(row[name])
+                            if runner_io.crossing is not None:
+                                row["runner_io_crossing"] = runner_io.crossing
                             if fault is not None:
                                 row["runner_io_fault"] = fault
                     except (OSError, ValueError, KeyError) as error:

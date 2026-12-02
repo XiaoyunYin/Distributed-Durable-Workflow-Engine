@@ -1,4 +1,5 @@
 {
+  "_provenance": "q5: the three readings are verbatim from run 46756571277 (campaign j9a-q5-8f83fbba) profile/workflow-arm-1/attribution-samples.jsonl, reduced to the aggregate cpu line and the some line of pressure/io. q3 and pair_1: fixtures that predate this change, taken from the q3 campaign packets and not re-derived here. q4_pair_2_derived: constructed, not retained. It reproduces only the published crossing values (21.08% some avg10, 16.35% interval iowait, and the stamps in the q4 report.json); its counters and the preceding 2.00% pressure reading are synthetic.",
   "q3": [
     {
       "upper_mono_ns": 3140333442787,
@@ -28,6 +29,45 @@
       "value": {
         "pressure/io": "some avg10=16.10 avg60=5.35 avg300=4.52 total=80162511",
         "stat": "cpu  34205 0 13855 300426 18779 0 983 0 0 0"
+      }
+    }
+  ],
+  "q5": [
+    {
+      "upper_mono_ns": 1362018270196,
+      "value": {
+        "pressure/io": "some avg10=1.09 avg60=1.20 avg300=1.21 total=51195760",
+        "stat": "cpu  101970 1 28796 379201 14355 0 8785 0 0 0"
+      }
+    },
+    {
+      "upper_mono_ns": 1377018151894,
+      "value": {
+        "pressure/io": "some avg10=1.37 avg60=1.24 avg300=1.21 total=51490499",
+        "stat": "cpu  103904 1 29296 382247 14441 0 9007 0 0 0"
+      }
+    },
+    {
+      "upper_mono_ns": 1392018172112,
+      "value": {
+        "pressure/io": "some avg10=10.62 avg60=3.67 avg300=1.76 total=53699110",
+        "stat": "cpu  105525 1 29771 385088 15103 0 9207 0 0 0"
+      }
+    }
+  ],
+  "q4_pair_2_derived": [
+    {
+      "upper_mono_ns": 833840334203,
+      "value": {
+        "pressure/io": "some avg10=2.00 avg60=1.00 avg300=1.00 total=1000000",
+        "stat": "cpu  100000 0 30000 400000 10000 0 5000 0 0 0"
+      }
+    },
+    {
+      "upper_mono_ns": 848840210458,
+      "value": {
+        "pressure/io": "some avg10=21.08 avg60=5.00 avg300=2.00 total=1500000",
+        "stat": "cpu  103000 0 31500 403865 11635 0 5000 0 0 0"
       }
     }
   ]
