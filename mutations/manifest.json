@@ -2480,6 +2480,754 @@
       "requires_database": false
     },
     {
+      "id": "j6-direct-slot-owner",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "b.slots[notice.Slot]+\"/j6/deliver\"",
+      "new": "b.slots[(notice.Slot+1)%len(b.slots)]+\"/j6/deliver\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^claimed$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 direct request reached the wrong endpoint",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-task-only",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "if event.Topic != state.TaskTopic || !j6.TaskEvent(event.EventType) {",
+      "new": "if false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^non_task$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 direct request reached the wrong endpoint",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-deadline",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "const j6DeliveryTimeout = time.Second",
+      "new": "const j6DeliveryTimeout = 5 * time.Second",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^timeout$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-busy-response",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "if resp.StatusCode != http.StatusOK {",
+      "new": "if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^busy$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-exact-try",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "permit.Binding.Notice != notice || ",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^wrong_try$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-exact-attempt",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "permit.Binding.Attempt != attempt ||",
+      "new": "(permit.Binding.Attempt == attempt && false) ||",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^wrong_attempt$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-claim-evidence",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": " || !validJ6TokenHash(permit.Binding.TokenSHA256)",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^missing_claim$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-permit-identity",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_broker.go",
+      "old": "permit.PermitID == \"\" || ",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6DirectBroker$/^missing_permit$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "want success=false",
+      "requires_database": false
+    },
+    {
+      "id": "j6-repaired-relay-required",
+      "kind": "behavioral",
+      "file": "cmd/runtime/j6.go",
+      "old": "!relay || !repaired || ",
+      "new": "!relay || ",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/runtime",
+        "-run",
+        "^TestJ6RelaySelection$/^legacy_loop$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 admitted invalid relay mode",
+      "requires_database": false
+    },
+    {
+      "id": "j6-relay-witness-required",
+      "kind": "behavioral",
+      "file": "cmd/runtime/j6.go",
+      "old": " || os.Getenv(\"RUNTIME_J6_CLAIM_BEFORE_ACK\") != \"1\"",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/runtime",
+        "-run",
+        "^TestJ6RelaySelection$/^no_witness$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 admitted invalid relay mode",
+      "requires_database": false
+    },
+    {
+      "id": "j6-event-relay-keeps-kafka",
+      "kind": "behavioral",
+      "file": "cmd/runtime/j6.go",
+      "old": "return c.arm == \"pg\" && c.topic == state.TaskTopic",
+      "new": "return c.arm == \"pg\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/runtime",
+        "-run",
+        "^TestJ6RelaySelection$/^events_on_pg_arm$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 did not select the registered relay role",
+      "requires_database": false
+    },
+    {
+      "id": "j6-topic-claim",
+      "kind": "behavioral",
+      "file": "internal/state/m3.go",
+      "old": "AND topic = $5",
+      "new": "AND $5::text IS NOT NULL",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestJ6TopicClaimSelection$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 topic predicate must constrain candidate selection",
+      "requires_database": false
+    },
+    {
+      "id": "j6-task-batch-order",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_relay.go",
+      "old": "return events[i].EventID < events[j].EventID",
+      "new": "return events[i].EventID > events[j].EventID",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6RelayBatchOrderingAndTrace$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 batch order",
+      "requires_database": false
+    },
+    {
+      "id": "j6-task-batch-trace",
+      "kind": "behavioral",
+      "file": "internal/transport/j6_relay.go",
+      "old": "p.emit(\"batch_member\", &events[i], i, nil)",
+      "new": "p.emit(\"batch_member\", &events[i], -1, nil)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/transport",
+        "-run",
+        "^TestJ6RelayBatchOrderingAndTrace$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 trace did not preserve batch member",
+      "requires_database": false
+    },
+    {
+      "id": "j6-publication-try",
+      "kind": "behavioral",
+      "file": "internal/state/j6_delivery.go",
+      "old": "AND p.relay_owner::text = $4 AND p.relay_attempt = $5",
+      "new": "AND p.relay_owner::text = $4 AND p.relay_attempt <= $5",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestJ6PublicationConfirmationSelection$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 publication confirmation must require the acknowledged exact relay try",
+      "requires_database": false
+    },
+    {
+      "id": "j6-publication-durable-ack",
+      "kind": "behavioral",
+      "file": "internal/state/j6_delivery.go",
+      "old": " AND p.broker_acknowledged THEN 'published'",
+      "new": " THEN 'published'",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestJ6PublicationConfirmationSelection$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 publication confirmation must require the acknowledged exact relay try",
+      "requires_database": false
+    },
+    {
+      "id": "j6-supersession-proof",
+      "kind": "behavioral",
+      "file": "internal/state/j6_delivery.go",
+      "old": "if current != nil && *current > number {",
+      "new": "if current != nil && *current > number && false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestJ6Disposition$/^superseded$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 durable disposition was",
+      "requires_database": false
+    },
+    {
+      "id": "j6-claimed-disposition",
+      "kind": "behavioral",
+      "file": "internal/state/j6_delivery.go",
+      "old": "case AttemptClaimed, AttemptSucceeded,",
+      "new": "case AttemptSucceeded,",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestJ6Disposition$/^claimed$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 durable disposition was",
+      "requires_database": false
+    },
+    {
+      "id": "j6-private-worker-routes",
+      "kind": "behavioral",
+      "file": "internal/api/server.go",
+      "old": "s.routes == RoutesWorkerControl && s.j6Namespace != \"\"",
+      "new": "s.j6Namespace != \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/api",
+        "-run",
+        "^TestJ6WorkerControlUnsetEquivalence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 worker-control route scope",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-routes-opt-in",
+      "kind": "behavioral",
+      "file": "internal/api/j6.go",
+      "old": "ok && repo.J6DeliveryEnabled()",
+      "new": "ok && (repo.J6DeliveryEnabled() || true)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/api",
+        "-run",
+        "^TestJ6WorkerControlUnsetEquivalence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 worker-control route scope",
+      "requires_database": false
+    },
+    {
+      "id": "j6-claim-exact-attempt",
+      "kind": "behavioral",
+      "file": "internal/api/j6.go",
+      "old": "ExpectedAttempt: result.AttemptNumber",
+      "new": "ExpectedAttempt: 0",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/api",
+        "-run",
+        "^TestJ6ClaimDelivery$/^commit$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 claim was not fenced to the exact notice attempt",
+      "requires_database": false
+    },
+    {
+      "id": "j6-claim-race-proof",
+      "kind": "behavioral",
+      "file": "internal/api/j6.go",
+      "old": "readErr == nil && current.Disposition != \"\" && current.Attempt == result.Attempt",
+      "new": "readErr == nil && current.Attempt == result.Attempt",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/api",
+        "-run",
+        "^TestJ6ClaimDelivery$/^unresolved_race$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 unresolved claim returned",
+      "requires_database": false
+    },
+    {
+      "id": "j6-k6-env-classification",
+      "kind": "behavioral",
+      "file": "internal/invariants/k6v1/confirmation.go",
+      "old": "\"RUNTIME_J6_CLAIM_BEFORE_ACK\":   \"\",",
+      "new": "\"RUNTIME_J6_CLAIM_BEFORE_ACK\":   \"0\",",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants/k6v1",
+        "-run",
+        "^TestK6ConfirmationEnvReadersClassified$/^J6SwitchesRequireAbsence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 K6 control classification did not require absence",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-opt-in",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if claim != \"1\" or arm not in {\"kafka\", \"pg\"}:",
+      "new": "if arm not in {\"kafka\", \"pg\"}:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_j6_worker_rejects_mixed_mode"
+      ],
+      "expected": "RUNTIME_J6_CONFIG",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-claim-attempt",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "result[\"attempt_number\"] != attempt[\"attempt_number\"]",
+      "new": "False",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_claim_bound_to_the_attempt"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-permit-binding",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": " or permit.get(\"binding\") != binding",
+      "new": "",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_failure_leaves_delivery_unacknowledged[wrong_try]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-known-disposition",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "elif disposition not in DUPLICATES:",
+      "new": "elif False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_unknown_disposition_leaves_delivery_unacknowledged"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-confirm-before-execute",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if not acknowledged:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_unconfirmed_publication_blocks_execution"
+      ],
+      "expected": "J6 executed before confirmed publication",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-publication-pending",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if status == \"published\":",
+      "new": "if status in {\"published\", \"pending\"}:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_publication_confirmation_is_bound_to_the_same_try"
+      ],
+      "expected": "J6 pending publication released execution",
+      "requires_database": false
+    },
+    {
+      "id": "j6-worker-no-second-claim",
+      "kind": "behavioral",
+      "file": "python/workers/runner.py",
+      "old": "claim = claimed",
+      "new": "claim = None",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_claimed_activity_does_not_claim_again"
+      ],
+      "expected": "Expected 'claim' to not have been called",
+      "requires_database": false
+    },
+    {
+      "id": "j6-direct-no-queue",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if not lifecycle.can_start() or not slot.admission.acquire(blocking=False):",
+      "new": "if not lifecycle.can_start():",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_direct_slot_is_busy_through_confirmed_execution"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-offset-step",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "next_offset = offset + 1",
+      "new": "next_offset = offset + 2",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_static_durable_resume_and_one_offset_ack"
+      ],
+      "expected": "expected call not found",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-ambiguous-resume",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "self.positions.pop(lane, None)",
+      "new": "self.positions.get(lane)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_static_durable_resume_and_one_offset_ack"
+      ],
+      "expected": "J6 did not reread durable position",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-no-implicit-reset",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if offset is None and not self.fresh_topic:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_static_durable_resume_and_one_offset_ack"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-no-gap",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if record.offset > offset:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_rejects_offset_gap_and_discards_buffer"
+      ],
+      "expected": "did not yield the requested record",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-single-lane-fetch",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "[(lane.topic, [(lane.partition, offset, MAX_FETCH_BYTES)])],",
+      "new": "[(lane.topic, [(lane.partition, offset, MAX_FETCH_BYTES), (7, offset, MAX_FETCH_BYTES)])],",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_fetch_is_single_lane_bounded"
+      ],
+      "expected": "J6 fetch request exceeded one lane",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kafka-fetch-buffer-bound",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if len(raw) > MAX_FETCH_BYTES:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kafka_rejects_offset_gap_and_discards_buffer"
+      ],
+      "expected": "did not yield the requested record",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kill-opt-in",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if self.arm_file is None:\n            return",
+      "new": "if self.arm_file is None:\n            self.exit_process(86)\n            return",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_j6_worker_switches_unset_equivalence"
+      ],
+      "expected": "unset J6 hook requested exit",
+      "requires_database": false
+    },
+    {
+      "id": "j6-kill-pre-ack",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "        if claim is not None:\n            self.kill(lambda: self.ledger.record(\"kill_at_ack\", binding, permit_id=permit_id))\n        self.ledger.record(\"ack_issue\", binding, permit_id=permit_id)\n        try:\n            acknowledged = acknowledge(permit)",
+      "new": "        self.ledger.record(\"ack_issue\", binding, permit_id=permit_id)\n        try:\n            acknowledged = acknowledge(permit)\n            if claim is not None:\n                self.kill(lambda: self.ledger.record(\"kill_at_ack\", binding, permit_id=permit_id))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_kill_hook_after_permit_before_ack"
+      ],
+      "expected": "J6 kill hook missed the pre-ack boundary",
+      "requires_database": false
+    },
+    {
       "id": "k2b-demand-isolated-process",
       "kind": "behavioral",
       "file": "cmd/runtime/lifecycle.go",

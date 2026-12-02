@@ -60,6 +60,12 @@ func legacyServe(ctx context.Context, observationStops ...context.CancelFunc) {
 		}
 		return
 	}
+	if os.Getenv("RUNTIME_J6_RELAY_SCOPE") != "" || os.Getenv("RUNTIME_J6_TASK_TRANSPORT") != "" ||
+		(os.Getenv("RUNTIME_J6_CLAIM_BEFORE_ACK") == "1" && roles["worker-control"]) {
+		slog.Error("J6 requires the drain lifecycle")
+		stopObservation()
+		os.Exit(1)
+	}
 	routes, routeErr := lifecycleRoutes(*rolesValue, roles)
 	reviewer, authErr := api.AuthenticationFromEnvironment()
 	if routeErr != nil || authErr != nil {

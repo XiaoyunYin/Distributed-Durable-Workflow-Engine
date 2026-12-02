@@ -200,6 +200,14 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 	if err != nil {
 		return err
 	}
+	j6Relay, err := loadJ6RelayConfig(roles["relay"], relayConfig.fullBatchLoop)
+	if err != nil {
+		return err
+	}
+	if j6Relay.topic != "" && (os.Getenv("DATABASE_URL") == "" ||
+		(!j6Relay.direct() && len(splitBrokers(os.Getenv("KAFKA_BOOTSTRAP_SERVERS"))) == 0)) {
+		return errors.New("J6 scoped relay requires a database and its configured transport")
+	}
 	if publicAuth && *rolesFlag == "combined" {
 		return validateJ12Credentials(api.RoutesCombined, nil, nil)
 	}
@@ -322,6 +330,14 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 	apiServer := api.NewServer(store).WithConsumerGeneration(generation).WithRoutes(routes).WithAuthentication(reviewer).
 		WithDemandAuthentication(demandAuth).WithTracing(tracing).WithDemand(store, os.Getenv("RUNTIME_NAMESPACE")).
 		WithPublicAPIAuth(publicAuth, tenantJWT)
+	if routes == api.RoutesWorkerControl && store.J6DeliveryEnabled() {
+		namespace := os.Getenv("RUNTIME_NAMESPACE")
+		if namespace == "" || publicAuth || k6.worker != nil {
+			store.Close()
+			return errors.New("J6 worker control requires a dedicated worker-control role and run namespace")
+		}
+		apiServer.WithJ6Delivery(namespace)
+	}
 	if k6.worker != nil {
 		k6.worker.Store = store
 		apiServer.WithK6WorkerControl(k6.worker)
@@ -424,10 +440,14 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 			return serveScheduler(ctx, store, envOrDefault("RUNTIME_NAMESPACE", "local-runtime"), wake, options)
 		})
 	}
-	if store != nil && roles["relay"] && len(brokers) > 0 {
-		broker, brokerErr := newKafkaBroker(brokers, transport.DefaultTopic)
+	if store != nil && roles["relay"] && (len(brokers) > 0 || j6Relay.direct()) {
+		broker, brokerErr := j6Relay.broker(brokers)
 		if brokerErr != nil {
-			slog.Error("runtime Kafka relay initialization failed", "error", brokerErr)
+			message := "runtime Kafka relay initialization failed"
+			if j6Relay.direct() {
+				message = "runtime J6 direct relay initialization failed"
+			}
+			slog.Error(message, "error", brokerErr)
 			recordFatal(brokerErr)
 		} else {
 			relay = startRoleWithFailure(&group, recordFatal, func(ctx context.Context, drain <-chan struct{}) error {
@@ -437,12 +457,14 @@ func serveLifecycleWithRelayConfig(signalCtx context.Context, relayConfig runtim
 				if err != nil {
 					return err
 				}
-				relay := transport.NewRelay(store, broker, transport.RelayConfig{OwnerID: owner, Tracing: tracing, Drain: drain,
+				config := transport.RelayConfig{OwnerID: owner, Tracing: tracing, Drain: drain,
 					FullBatchLoop:      relayConfig.fullBatchLoop,
 					Metrics:            metrics,
 					AfterClaimBoundary: hook,
 					OnError:            func(err error) { metrics.RecordRelayFailure(); slog.Warn("relay pass failed", "error", err) },
-					OnSuccess:          func(transport.RelayReport) { metrics.MarkDurableReady() }})
+					OnSuccess:          func(transport.RelayReport) { metrics.MarkDurableReady() }}
+				j6Relay.configureRelay(&config)
+				relay := transport.NewRelay(store, broker, config)
 				if j4 != nil {
 					j4.relay.Store(relay)
 				}

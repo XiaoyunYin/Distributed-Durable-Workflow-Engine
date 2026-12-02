@@ -203,6 +203,18 @@ func goEnvReads(path string, raw []byte) ([]string, error) {
 var pythonEnvReader = regexp.MustCompile(`\b(?:os\.)?(?:(?:getenv|environ\.get)\s*\(|environ\s*\[)\s*["']([^"'\r\n]+)["']`)
 
 func TestK6ConfirmationEnvReadersClassified(t *testing.T) {
+	t.Run("J6SwitchesRequireAbsence", func(t *testing.T) {
+		for _, name := range []string{"RUNTIME_J6_CLAIM_BEFORE_ACK", "RUNTIME_J6_CONFIG",
+			"RUNTIME_J6_KILL_AT_ACK_FILE", "RUNTIME_J6_RELAY_SCOPE", "RUNTIME_J6_TASK_TRANSPORT"} {
+			for _, evidence := range []map[string]string{nil, {name: "0"}, {name: "1"}} {
+				present := ControlSnapshot{Pods: []ControlPod{{EnvNames: []string{name}, LegacyEnv: evidence}}}
+				absent := ControlSnapshot{Pods: []ControlPod{{}}}
+				if !present.faultConfigured() || absent.faultConfigured() {
+					t.Fatalf("J6 K6 control classification did not require absence: %s (%v)", name, evidence)
+				}
+			}
+		}
+	})
 	t.Run("RuntimeSwitchesLegacyOnly", func(t *testing.T) {
 		for _, name := range []string{
 			"J4_RECORDED_LLM_ACTIVITY", "J4_PROVIDER_RESILIENCE", "RUNTIME_RELAY_FULL_BATCH_LOOP", "RUNTIME_J9A_STAGE_TIMINGS",

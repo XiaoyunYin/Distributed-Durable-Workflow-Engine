@@ -263,7 +263,15 @@ var (
 )
 
 func (s *Store) ClaimOutbox(ctx context.Context, ownerID string, limit int, lease time.Duration) ([]OutboxEvent, error) {
-	return s.claimOutbox(ctx, ownerID, limit, lease, nil)
+	return s.claimOutbox(ctx, ownerID, limit, lease, nil, "")
+}
+
+func (s *Store) ClaimOutboxForTopic(ctx context.Context, ownerID string, limit int,
+	lease time.Duration, topic string) ([]OutboxEvent, error) {
+	if topic != TaskTopic && topic != EventTopic {
+		return nil, errors.New("outbox topic scope must be the task or event topic")
+	}
+	return s.claimOutbox(ctx, ownerID, limit, lease, nil, topic)
 }
 
 // ClaimOutboxForPartition is the partition-scoped variant used by a
@@ -275,11 +283,11 @@ func (s *Store) ClaimOutboxForPartition(ctx context.Context, ownerID string, lim
 	if partitionID < 0 || partitionID >= 16 {
 		return nil, errors.New("partition is outside the frozen map")
 	}
-	return s.claimOutbox(ctx, ownerID, limit, lease, &partitionID)
+	return s.claimOutbox(ctx, ownerID, limit, lease, &partitionID, "")
 }
 
 func (s *Store) claimOutbox(ctx context.Context, ownerID string, limit int, lease time.Duration,
-	partitionID *int16) ([]OutboxEvent, error) {
+	partitionID *int16, topic string) ([]OutboxEvent, error) {
 	started := time.Now()
 	defer s.observeQuery(started)
 	defer s.observeTransaction()
@@ -291,31 +299,9 @@ func (s *Store) claimOutbox(ctx context.Context, ownerID string, limit int, leas
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `
-		WITH candidates AS (
-			SELECT event_id
-			FROM engine.outbox
-			WHERE next_attempt_at <= clock_timestamp()
-			  AND (publish_state = 'PENDING'
-			       OR (publish_state = 'CLAIMED' AND claim_expires_at <= clock_timestamp()))
-			  AND ($4::smallint IS NULL OR EXISTS (
-					SELECT 1 FROM engine.workflow_executions w
-					WHERE w.workflow_id = engine.outbox.workflow_id AND w.partition_id = $4
-				))
-			ORDER BY created_at, event_id
-			FOR UPDATE SKIP LOCKED
-			LIMIT $1
-		)
-		UPDATE engine.outbox AS o
-		SET publish_state = 'CLAIMED', claim_owner = $2::uuid,
-			claim_expires_at = clock_timestamp() + ($3::double precision * interval '1 second'),
-			relay_attempts = o.relay_attempts + 1
-		FROM candidates
-		WHERE o.event_id = candidates.event_id
-		RETURNING o.event_id::text, o.workflow_id, o.aggregate_revision, o.event_type,
-			o.topic, o.schema_version, o.payload, o.publish_state, o.relay_attempts,
-			o.claim_owner::text, o.claim_expires_at, o.next_attempt_at, o.last_error,
-			o.created_at, o.published_at, o.traceparent`, limit, ownerID, durationSeconds(lease), partitionID)
+	query, topicArgs := outboxClaimQuery(topic)
+	args := append([]any{limit, ownerID, durationSeconds(lease), partitionID}, topicArgs...)
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("claim outbox rows: %w", err)
 	}
@@ -335,6 +321,40 @@ func (s *Store) claimOutbox(ctx context.Context, ownerID string, limit int, leas
 		return nil, err
 	}
 	return events, nil
+}
+
+func outboxClaimQuery(topic string) (string, []any) {
+	var topicArgs []any
+	var predicate string
+	if topic != "" {
+		predicate = "\n\t\t\t  AND topic = $5"
+		topicArgs = append(topicArgs, topic)
+	}
+	return `
+		WITH candidates AS (
+			SELECT event_id
+			FROM engine.outbox
+			WHERE next_attempt_at <= clock_timestamp()
+			  AND (publish_state = 'PENDING'
+			       OR (publish_state = 'CLAIMED' AND claim_expires_at <= clock_timestamp()))
+			  AND ($4::smallint IS NULL OR EXISTS (
+					SELECT 1 FROM engine.workflow_executions w
+					WHERE w.workflow_id = engine.outbox.workflow_id AND w.partition_id = $4
+				))` + predicate + `
+			ORDER BY created_at, event_id
+			FOR UPDATE SKIP LOCKED
+			LIMIT $1
+		)
+		UPDATE engine.outbox AS o
+		SET publish_state = 'CLAIMED', claim_owner = $2::uuid,
+			claim_expires_at = clock_timestamp() + ($3::double precision * interval '1 second'),
+			relay_attempts = o.relay_attempts + 1
+		FROM candidates
+		WHERE o.event_id = candidates.event_id
+		RETURNING o.event_id::text, o.workflow_id, o.aggregate_revision, o.event_type,
+			o.topic, o.schema_version, o.payload, o.publish_state, o.relay_attempts,
+			o.claim_owner::text, o.claim_expires_at, o.next_attempt_at, o.last_error,
+			o.created_at, o.published_at, o.traceparent`, topicArgs
 }
 
 func (s *Store) ListOutbox(ctx context.Context, workflowID string, limit int) ([]OutboxEvent, error) {

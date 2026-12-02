@@ -69,6 +69,7 @@ type Server struct {
 	j4               j4ProviderControl
 	publicAPIAuth    bool
 	tenantJWT        *TenantJWTVerifier
+	j6Namespace      string
 }
 
 type K6WorkerControl struct {
@@ -123,6 +124,10 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.routes == RoutesWorkerControl && s.j4 != nil && !s.publicAPIAuth {
 		s.registerJ4Routes(mux)
+	}
+	if s.routes == RoutesWorkerControl && s.j6Namespace != "" && !s.publicAPIAuth {
+		mux.HandleFunc("POST /v1/j6/claim-delivery", s.j6ClaimDelivery)
+		mux.HandleFunc("POST /v1/j6/publication-status", s.j6PublicationStatus)
 	}
 	if legacyCombined || s.routes == RoutesOperator {
 		mux.HandleFunc("POST /v1/workflows/{workflowID}/nodes/{nodeID}/iterations/{iteration}/approval", s.createApproval)
