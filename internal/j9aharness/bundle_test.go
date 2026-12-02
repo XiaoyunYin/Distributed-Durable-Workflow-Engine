@@ -98,16 +98,28 @@ func seal(t *testing.T, root string) string {
 }
 
 func syntheticJob(t *testing.T, root, kind string, job int) {
+	t.Helper()
+	syntheticCampaignJob(t, root, kind, job, "")
+}
+
+// syntheticCampaignJob binds the job to j9a-<version>-<head8>. An empty version keeps the historical
+// defaults: the q7 identity for observer qualifications and a non-registered ID for everything else.
+func syntheticCampaignJob(t *testing.T, root, kind string, job int, version string) {
 	rows := fixtureRows()
 	modes := []string{"off"}
 	head, campaign := strings.Repeat("b", 40), "j9a-synthetic"
+	if version != "" {
+		campaign = "j9a-" + version + "-" + head[:8]
+	}
 	if kind == "pair" {
 		modes = Orders[job-1][:]
 		put(t, root, "manifest.json", rows)
 	}
 	if kind == ObserverQualification {
 		modes = []string{"off", "on"}
-		campaign = "j9a-q7-" + head[:8]
+		if version == "" {
+			campaign = "j9a-q7-" + head[:8]
+		}
 		put(t, root, "registered-seeds.json", map[string]int{"1": 25})
 	}
 	put(t, root, "profile/cleanup.json", map[string]string{"status": "PASS"})
@@ -186,8 +198,14 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 }
 
 func TestObserverQualificationJobAndReplay(t *testing.T) {
+	for _, version := range []string{"q7", "q8"} {
+		t.Run(version, func(t *testing.T) { observerQualificationJobAndReplay(t, version) })
+	}
+}
+
+func observerQualificationJobAndReplay(t *testing.T, version string) {
 	root := t.TempDir()
-	syntheticJob(t, root, ObserverQualification, 0)
+	syntheticCampaignJob(t, root, ObserverQualification, 0, version)
 	index := seal(t, root)
 	result, err := ReplayBundle(root, index)
 	if err != nil || len(result.Drain) != 2 || len(result.Rates) != 0 || result.Gain || result.Ratio != nil {
@@ -217,6 +235,18 @@ func TestObserverQualificationJobAndReplay(t *testing.T) {
 			}
 		})
 	}
+	var original JobMeta
+	if err := getMember(root, "job.json", &original); err != nil {
+		t.Fatal(err)
+	}
+	swapped := original
+	swapped.Campaign = otherVersion(original.Campaign)
+	put(t, root, "job.json", swapped)
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "observer qualification episode identity differs") {
+		t.Fatalf("J9A_MUT_CAMPAIGN_VERSION: relabelled %s as %s: %v", original.Campaign, swapped.Campaign, err)
+	}
+	put(t, root, "job.json", original)
 	put(t, root, "registered-seeds.json", map[string]int{"1": 26})
 	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
 		!strings.Contains(err.Error(), "observer qualification episode identity differs") {
@@ -230,6 +260,92 @@ func TestObserverQualificationJobAndReplay(t *testing.T) {
 		!strings.Contains(err.Error(), "missing candidate observer member exporter-attempts.jsonl") {
 		t.Fatalf("J9A_MUT_OBSERVER_MEMBER: accepted partial observer evidence: %v", err)
 	}
+}
+
+func otherVersion(campaign string) string {
+	if strings.HasPrefix(campaign, "j9a-q8-") {
+		return "j9a-q7-" + strings.TrimPrefix(campaign, "j9a-q8-")
+	}
+	return "j9a-q8-" + strings.TrimPrefix(campaign, "j9a-q7-")
+}
+
+func TestCandidateCampaignIsExactlyQ7AndQ8(t *testing.T) {
+	head := strings.Repeat("b", 40)
+	for campaign, want := range map[string]bool{
+		"j9a-q7-" + head[:8]: true, "j9a-q8-" + head[:8]: true,
+		"j9a-q6-" + head[:8]: false, "j9a-q9-" + head[:8]: false, "j9a-q10-" + head[:8]: false,
+		"j9a-synthetic": false, "q8-" + head[:8]: false, "": false,
+	} {
+		if got := candidateCampaign(campaign); got != want {
+			t.Errorf("candidateCampaign(%q) = %v, want %v", campaign, got, want)
+		}
+		if got := campaignMatchesHead(campaign, head); got != want {
+			t.Errorf("campaignMatchesHead(%q) = %v, want %v", campaign, got, want)
+		}
+	}
+	if campaignMatchesHead("j9a-q8-"+head[:8], strings.Repeat("c", 40)) || campaignMatchesHead("j9a-q8-bbbbbbbb", "bbb") {
+		t.Fatal("campaign bound to a different or short head")
+	}
+}
+
+func TestCandidateCampaignReplayRequiresObserverMembers(t *testing.T) {
+	manifest, err := json.Marshal(fixtureRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []string{"exporter-attempts.jsonl", "exporter-attempt-capture.json",
+		"step-coverage.json", "prometheus-samples.json", "cell-scrape-evidence.json", "pre-traffic-telemetry.json"}
+	for _, version := range []string{"q7", "q8"} {
+		t.Run(version, func(t *testing.T) {
+			root := t.TempDir()
+			syntheticCampaignJob(t, root, "pair", 1, version)
+			_, err := replayBundle(root, seal(t, root), rowDigest(manifest))
+			if err == nil || !strings.Contains(err.Error(), "missing candidate observer member") {
+				t.Fatalf("J9A_MUT_CAMPAIGN_VERSION: %s pair replayed without its candidate members: %v", version, err)
+			}
+			for _, arm := range []string{"workflow-arm-1", "workflow-arm-2"} {
+				for _, name := range members {
+					put(t, root, arm+"/"+name, map[string]any{})
+				}
+			}
+			result, err := replayBundle(root, seal(t, root), rowDigest(manifest))
+			if err != nil || !result.Gain {
+				t.Fatalf("%s pair with its candidate members = %+v (%v)", version, result, err)
+			}
+			bridge := t.TempDir()
+			syntheticCampaignJob(t, bridge, "bridge", 0, version)
+			if _, err := replayBundle(bridge, seal(t, bridge), rowDigest(manifest)); err != nil {
+				t.Fatalf("%s bridge keeps J2's observer and needs no candidate members: %v", version, err)
+			}
+		})
+	}
+	t.Run("historical q6 is not a candidate campaign", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, "pair", 1, "q6")
+		if _, err := replayBundle(root, seal(t, root), rowDigest(manifest)); err != nil {
+			t.Fatalf("q6 replay changed: %v", err)
+		}
+	})
+	t.Run("unregistered version observer is rejected", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, ObserverQualification, 0, "q9")
+		if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+			!strings.Contains(err.Error(), "observer campaign differs from the reviewed head") {
+			t.Fatalf("q9 observer qualification accepted: %v", err)
+		}
+	})
+	t.Run("candidate campaign bound to another head", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, "pair", 1, "q8")
+		var meta JobMeta
+		if err := getMember(root, "job.json", &meta); err != nil {
+			t.Fatal(err)
+		}
+		meta.Head = strings.Repeat("c", 40)
+		if err := verifyMeta(meta); err == nil || !strings.Contains(err.Error(), "candidate-campaign bundle differs") {
+			t.Fatalf("q8 campaign accepted on a different head: %v", err)
+		}
+	})
 }
 
 func TestObserverForecastUsesComparableDurations(t *testing.T) {

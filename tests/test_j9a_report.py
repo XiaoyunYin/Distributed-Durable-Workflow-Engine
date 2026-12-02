@@ -220,7 +220,10 @@ def bridge_packet(directory: Path) -> Path:
     )
 
 
-def sealed_sender(path: Path, spec: dict[str, Any]) -> list[dict[str, Any]]:
+def sealed_sender(
+    path: Path, spec: dict[str, Any], *, missed: tuple[int, int] | None = None
+) -> list[dict[str, Any]]:
+    """Write a closed sender journal; `missed=(sequence, lateness_ns)` refuses that offer early."""
     from j2_checked_cut_fixture import ORIGIN, make_plan
     from j2_schedule import schedule_slots, sender_report
 
@@ -274,6 +277,30 @@ def sealed_sender(path: Path, spec: dict[str, Any]) -> list[dict[str, Any]]:
             )
         )
         batch = number // 64 + 1
+        if missed is not None and number == missed[0]:
+            late = at - ORIGIN + missed[1]
+            outcomes.append(
+                encode(
+                    {
+                        "event": "outcome",
+                        "batch": batch,
+                        "sequence": number,
+                        "key": key,
+                        "acknowledged_workflow_id": None,
+                        "dispatch_intent_ns": late,
+                        "transport_entry_ns": None,
+                        "request_written_ns": None,
+                        "completed_ns": None,
+                        "refusal_ns": late,
+                        "in_flight_at_release": 0,
+                        "write_callbacks": 0,
+                        "status": 0,
+                        "outcome": "unsent",
+                        "error": "missed-deadline",
+                    }
+                )
+            )
+            continue
         outcomes.append(
             encode(
                 {
@@ -321,13 +348,62 @@ def sealed_sender(path: Path, spec: dict[str, Any]) -> list[dict[str, Any]]:
     )
     raw = precommitted + seals + suffix + closed
     (path / "sender-journal.jsonl").write_bytes(raw)
-    report = sender_report(
-        raw, spec, [row["key"] for row in plan["rows"]], schedule_sha256=schedule_sha
-    )
+    skipped = None if missed is None else missed[0]
+    committed = [row["key"] for i, row in enumerate(plan["rows"]) if i != skipped]
+    report = sender_report(raw, spec, committed, schedule_sha256=schedule_sha)
     j9a_workflow.write(path / "sender-report.json", report)
-    assert report["closed"] and not report["outside_slot"] and not report["timing_exceptions"]
-    assert report["all_accepted_verdict"] == "PASS" and report["offered"] == 21_002
+    assert report["closed"] and not report["outside_slot"] and not report["torn_suffix"]
+    assert report["offered"] == 21_002
+    if missed is None:
+        assert not report["timing_exceptions"] and report["all_accepted_verdict"] == "PASS"
     return plan["rows"]
+
+
+def test_single_missed_deadline_fails_the_j2_sender_gate_for_q7_and_q8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The q7 stop: 21,001 of 21,002 offers sent and admitted, one refused 42.735331 ms late.
+
+    J9a imports J2's sender-validity rule unchanged, so q8 must fail on the same fixture.
+    """
+    import inspect
+
+    from j2_checked_cut_fixture import ORIGIN
+    from j2_qualification_evidence import file_record
+
+    spec = j9a_workflow.schedule("j9a-q8-aaaaaaaa", 1, "on", "j2-harness", ORIGIN)
+    arm = tmp_path / "arm"
+    j9a_workflow.write(arm / "schedule.json", spec)
+    sealed_sender(arm, spec, missed=(17_542, 42_735_331))
+    sender = j9a_workflow.read(arm / "sender-report.json")
+    (exception,) = sender["timing_exceptions"]
+    assert exception["reason"] == exception["error"] == "missed-deadline"
+    assert exception["outcome"] == "unsent" and exception["sequence"] == 17_542
+    assert exception["recorded_intent_lateness_ns"] == 42_735_331
+    assert sender["explicitly_unsent"] == [exception["key"]]
+    assert len(sender["sent_keys"]) == len(sender["durable_admissions"]) == 21_001
+    assert sender["all_accepted_verdict"] == "FAIL" and sender["offered"] == 21_002
+    # Pin the J2 rule that J9a imports: any timing exception invalidates the sender.
+    assert "timing_exceptions" in inspect.getsource(
+        j9a_workflow.tool("j2_integrated_evidence").summarize_episode
+    )
+    j9a_workflow.write(arm / "drain-result.json", {"admitted": 21_001})
+    j9a_workflow.write(arm / "snapshot.json", {})
+    j9a_workflow.write(arm / "recomputed-checker.json", {"verdict": "PASS"})
+    j9a_workflow.write(
+        arm / "independent-checker.json",
+        {"verdict": "PASS", "identities": 21_001, "snapshot": file_record(arm / "snapshot.json")},
+    )
+    for cut in ("before", "after"):
+        (arm / f"relay-{cut}.prom").write_text("# TYPE durable_j9a_relay_stage_seconds histogram\n")
+    monkeypatch.setattr(
+        j9a_workflow.tool("j2_integrated_evidence"),
+        "summarize_episode",
+        # J2's verdict for this sender: any timing exception leaves the sender invalid.
+        lambda _: {"sender_valid": not sender["timing_exceptions"], "cohorts": {}},
+    )
+    with pytest.raises(ValueError, match="invalid J2 sender"):
+        j9a_workflow.replay_episode(arm, "on", tmp_path)
 
 
 def test_q6_shaped_step_stop_flows_through_hosted_packet_and_report(
