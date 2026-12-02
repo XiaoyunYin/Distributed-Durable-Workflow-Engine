@@ -23,6 +23,8 @@ try {
     & go build ./cmd/runtime
     if ($LASTEXITCODE -ne 0) { throw "Go build failed." }
 
+    & uv run python -I scripts/check-worker-requirements.py
+    if ($LASTEXITCODE -ne 0) { throw "requirements-worker.txt is stale or the worker export failed." }
     & uv run ruff check python tests
     if ($LASTEXITCODE -ne 0) { throw "Ruff lint failed." }
     & uv run ruff format --check python tests
@@ -34,7 +36,7 @@ try {
             throw "The Kafka Python check requires a real broker."
         }
         # The parallel repository checks run the full Python suite.
-        & uv run pytest tests/test_worker_kafka_lifecycle.py::test_real_kafka_assignment_during_long_activity
+        & uv run pytest -rP tests/test_worker_kafka_lifecycle.py::test_real_kafka_assignment_during_long_activity tests/test_worker_kafka_limits.py
     } else {
         & uv run pytest
     }
