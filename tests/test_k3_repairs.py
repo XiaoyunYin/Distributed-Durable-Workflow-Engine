@@ -65,9 +65,7 @@ class K3RepairTests(unittest.TestCase):
             image = driver.LOCK["node"]
             calls: list[list[str]] = []
 
-            def docker_shim(
-                args: list[str], **_kwargs: object
-            ) -> subprocess.CompletedProcess[str]:
+            def docker_shim(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
                 calls.append(args)
                 if args[:2] == ["docker", "pull"]:
                     return subprocess.CompletedProcess(args, 1, "", "registry unavailable")
@@ -85,9 +83,7 @@ class K3RepairTests(unittest.TestCase):
             self.assertEqual(sleep.call_args_list, [call(10), call(30)])
             self.assertEqual(d.sequence, 3)
             for attempt in range(1, 4):
-                evidence = (d.output / f"command-{attempt:03d}.txt").read_text(
-                    encoding="utf-8"
-                )
+                evidence = (d.output / f"command-{attempt:03d}.txt").read_text(encoding="utf-8")
                 self.assertIn(f'"attempt": {attempt}', evidence)
                 self.assertIn('"exit_code": 1', evidence)
 
