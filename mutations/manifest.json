@@ -11773,6 +11773,230 @@
       "requires_database": false
     },
     {
+      "id": "j9a-q7-step-status",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if not isinstance(status, str) or status not in {\"pass\", \"failed_gate\"}:",
+      "new": "if False:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_report.py::test_q6_shaped_step_stop_flows_through_hosted_packet_and_report"
+      ],
+      "expected": "J9A_MUT_STEP_STATUS",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-stop-null-health",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if origin is None or end is None or origin >= end or name not in points:\n            return None",
+      "new": "if origin is None or end is None or origin >= end or name not in points:\n            return 0",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_step_stop_preserves_nulls_and_partial_observations"
+      ],
+      "expected": "J9A_MUT_STOP_NULL_HEALTH",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-report-stop",
+      "kind": "behavioral",
+      "file": "scripts/j9a_report.py",
+      "old": "step_stop=step,",
+      "new": "step_stop={**step, \"failed_queries\": 0},",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_report.py::test_q6_shaped_step_stop_flows_through_hosted_packet_and_report"
+      ],
+      "expected": "J9A_MUT_REPORT_STOP",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-coverage-gap",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if gap > MAXIMUM_GAP_NS or empty:",
+      "new": "if gap >= MAXIMUM_GAP_NS or empty:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_coverage_nanosecond_boundary"
+      ],
+      "expected": "J9A_MUT_OBSERVER_GAP_BOUND",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-attempt-continuity",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "and row[\"sequence\"] == sequence",
+      "new": "and row[\"sequence\"] >= sequence",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_candidate_attempt_replay_requires_contiguous_evidence[sequence]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-receipt-hash",
+      "kind": "behavioral",
+      "file": "scripts/j9a_hosted.py",
+      "old": "require(digest == sha(path), f\"{kind} receipt hash differs\")",
+      "new": "require(True, f\"{kind} receipt hash differs\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_receipt_replay_rejects_substitution[unreviewed_hash]"
+      ],
+      "expected": "J9A_MUT_OBSERVER_RECEIPT",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-receipt-episode",
+      "kind": "behavioral",
+      "file": "scripts/j9a_hosted.py",
+      "old": "all(receipt.get(key) == value for key, value in expected.items())",
+      "new": "all(receipt.get(key) == value for key, value in expected.items() if key != \"episodes\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_receipt_replay_rejects_substitution[partial]"
+      ],
+      "expected": "J9A_MUT_OBSERVER_RECEIPT",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-storage",
+      "kind": "behavioral",
+      "file": "scripts/j9a_packet.py",
+      "old": "base[\"projected_pair_compressed_bytes\"] + increase <= MEASUREMENT_LIMIT",
+      "new": "base[\"projected_pair_compressed_bytes\"] <= MEASUREMENT_LIMIT",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_storage_forecast_counts_the_larger_arm"
+      ],
+      "expected": "J9A_MUT_OBSERVER_STORAGE",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-job",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/bundle.go",
+      "old": "else if m.Job != 0 {",
+      "new": "else if m.Job != 0 && m.Kind != ObserverQualification {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverQualificationJobAndReplay$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_JOB",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-member",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/bundle.go",
+      "old": "[]string{\"exporter-attempts.jsonl\", \"exporter-attempt-capture.json\",",
+      "new": "[]string{\"exporter-attempt-capture.json\",",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverQualificationJobAndReplay$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_MEMBER",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-forecast",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/plan.go",
+      "old": "remaining += max(phase.Minutes*60, observed[phase.Stage])",
+      "new": "remaining += phase.Minutes * 60",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverForecastUsesComparableDurations$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_FORECAST",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-attempt-db-time",
+      "kind": "behavioral",
+      "file": "experiments/portfolio/relay-throughput/observer/main.go",
+      "old": "row.Outcome, row.FailureClass = \"failure\", failureClass(err, ctx)",
+      "new": "row.Outcome, row.FailureClass = \"failure\", failureClass(err, ctx)\n\t\tif row.SampledAt == nil { stamp := end.UTC(); row.SampledAt = &stamp }",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./experiments/portfolio/relay-throughput/observer",
+        "-run",
+        "^TestJ2ScrapeBytesAndAttemptContinuity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_DB_STAMP",
+      "requires_database": false
+    },
+    {
       "id": "j3-exporter-verify-build-head",
       "kind": "behavioral",
       "file": "scripts/j3_build_exporter.sh",
