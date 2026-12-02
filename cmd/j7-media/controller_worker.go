@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	j10 "durable-agent-execution-engine/internal/j10promotion"
+	"durable-agent-execution-engine/internal/j7fences"
 	"durable-agent-execution-engine/internal/state"
 	"durable-agent-execution-engine/internal/transport"
 	"github.com/google/uuid"
@@ -36,31 +38,69 @@ func claimFixture(ctx context.Context, client fixtureHTTP, w, n string, i int, a
 	var c fixtureClaim
 	raw, _ := json.Marshal(map[string]any{"worker_id": "j7-worker", "request_id": state.NewID(), "expected_attempt": a, "attempt_lease_ms": 60000})
 	status, response, err := client.post(ctx, attemptPath(w, n, i)+"/claim", "", raw)
-	if err != nil {
+	if err = fixtureWorkerResponse("claim", status, http.StatusOK, response, err); err != nil {
 		return c, status, err
 	}
-	if status != http.StatusOK || json.Unmarshal(response, &c) != nil || c.Attempt != a || c.Token == "" || c.Deadline.IsZero() {
-		return c, status, errors.New("worker-control did not accept the exact ordinary claim")
+	if err = json.Unmarshal(response, &c); err != nil {
+		return fixtureClaim{}, status, fixtureWorkerError("claim", status, "MALFORMED_SUCCESS", "", err)
+	}
+	reason := ""
+	switch {
+	case c.Attempt != a:
+		reason = "WRONG_ATTEMPT"
+	case c.Token == "":
+		reason = "MISSING_TOKEN"
+	case c.Deadline.IsZero():
+		reason = "MISSING_DEADLINE"
+	}
+	if reason != "" {
+		return fixtureClaim{}, status, fixtureWorkerError("claim", status, reason, "", nil)
 	}
 	return c, status, nil
 }
 func resultFixture(ctx context.Context, client fixtureHTTP, w, n string, i int, c fixtureClaim, payload json.RawMessage) error {
+	_, _, err := submitFixtureResult(ctx, client, w, n, i, c, payload)
+	return err
+}
+
+func submitFixtureResult(ctx context.Context, client fixtureHTTP, w, n string, i int, c fixtureClaim, payload json.RawMessage) (int, []byte, error) {
 	raw, err := json.Marshal(map[string]any{"attempt_number": c.Attempt, "claim_token": c.Token, "attempt_state": "SUCCEEDED", "payload": payload})
 	if err != nil {
-		return err
+		return 0, nil, fixtureWorkerError("result", 0, "INVALID_REQUEST", "", err)
 	}
-	status, _, err := client.post(ctx, attemptPath(w, n, i)+"/result", "", raw)
-	if err != nil {
-		return err
-	}
+	status, response, err := client.post(ctx, attemptPath(w, n, i)+"/result", "", raw)
 	expected := http.StatusOK
 	if n == state.K6Activity {
 		expected = http.StatusAccepted
 	}
-	if status != expected {
-		return fmt.Errorf("ordinary worker result returned %d", status)
+	return status, response, fixtureWorkerResponse("result", status, expected, response, err)
+}
+
+func fixtureWorkerResponse(operation string, status, expected int, body []byte, err error) error {
+	switch {
+	case err != nil && status == 0:
+		return fixtureWorkerError(operation, 0, "NO_RESPONSE", "", err)
+	case err != nil:
+		return fixtureWorkerError(operation, status, "UNREADABLE_RESPONSE", "", err)
+	case status != expected:
+		return fixtureWorkerError(operation, status, "API_REJECTED", j7fences.WorkerAPIErrorCode(body), nil)
+	default:
+		return nil
 	}
-	return nil
+}
+
+func fixtureWorkerError(operation string, status int, reason, code string, cause error) error {
+	message := "worker-control " + operation + " " + reason
+	if status > 0 {
+		message += fmt.Sprintf(" HTTP %d", status)
+	}
+	if code != "" {
+		message += " " + code
+	}
+	if cause == nil {
+		cause = errors.New(message)
+	}
+	return j10.OperationError(message, cause)
 }
 func runFixtureWorker(ctx context.Context, path string) error {
 	var cfg workerFixtureConfig

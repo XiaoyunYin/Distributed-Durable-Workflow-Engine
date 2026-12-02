@@ -249,6 +249,8 @@ func promotionReceipt[T any](path string, value T) (string, error) {
 	return restoreledger.SHA256(raw), nil
 }
 
+// Stage and SubStep retain the controller's current operation, including
+// StageCompleteProbe and its scheduling, claim and result steps.
 type stopRecord struct {
 	Schema  string       `json:"schema"`
 	Cell    j10.Cell     `json:"cell"`

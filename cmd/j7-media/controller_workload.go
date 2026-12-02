@@ -142,12 +142,18 @@ func (c fixtureHTTP) post(ctx context.Context, path, id string, raw []byte) (int
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
+		if resp != nil {
+			return resp.StatusCode, nil, err
+		}
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(data) > 1<<20 {
-		return 0, nil, errors.New("fixture API response could not be read")
+	if err != nil {
+		return resp.StatusCode, nil, fmt.Errorf("fixture API response could not be read: %w", err)
+	}
+	if len(data) > 1<<20 {
+		return resp.StatusCode, nil, errors.New("fixture API response exceeded the size limit")
 	}
 	return resp.StatusCode, data, nil
 }

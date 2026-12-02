@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,6 +92,25 @@ func TestTopologyStagesAndForecast(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestProbeStageOrder(t *testing.T) {
+	for _, c := range append(Cells(false), Cells(true)...) {
+		order := StageOrder(c)
+		at := slices.Index(order, "challenge-old-owner") + 1
+		if at == 0 || at >= len(order) {
+			t.Fatalf("%s has no stage after the owner challenge: %v", c.ID, order)
+		}
+		next := StageCompleteProbe
+		if c.lost() {
+			next = "challenge-old-worker"
+		}
+		if order[at] != next || slices.Contains(order, StageCompleteProbe) == c.lost() ||
+			slices.Contains(order, "check-effect-admission") != c.NeedsEffect() {
+			t.Fatalf("%s has incorrect probe/effect stage order: %v", c.ID, order)
+		}
+	}
+}
+
 func TestPublicTraceFingerprintsMatchAndRetainPrivateSource(t *testing.T) {
 	trace := fixtureTrace()
 	trace.Attempts = []invariants.AttemptRecord{{ClaimToken: "private-worker-token"}}
