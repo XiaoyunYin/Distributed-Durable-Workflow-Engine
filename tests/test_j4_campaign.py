@@ -18,6 +18,7 @@ from deploy.j4.evidence import (
     SECOND,
     admit,
     digest,
+    read_jsonl,
     registered_plan,
     schedule,
     seal,
@@ -1258,3 +1259,81 @@ def test_exhaustion_observes_both_real_dispositions_past_latest_eligible():
     trace["observation_end_ns"] -= 1
     with pytest.raises(VerdictError, match="EXHAUSTION_OBSERVATION"):
         check_observation(trace, reservations)
+
+
+def settling_cell(tmp_path, monkeypatch, *, catch_up_after):
+    """A B1 cell at its final observation whose Kafka witness lags the durable offset (R497)."""
+    trace = sample("B1")
+    start = trace["observation_end_ns"]
+    complete = trace["broker"]
+    last = max(n for n, row in enumerate(complete) if row["kind"] == "offset")
+    lagging = complete[:last] + complete[last + 1 :]
+    next_offset = trace["db"]["offsets"][0]["next_offset"]
+    assert complete[last]["offset"] == next_offset
+    assert [r for r in lagging if r["kind"] == "offset"][-1]["offset"] != next_offset
+    witness = tmp_path / "broker.jsonl"
+    write_jsonl(witness, complete if catch_up_after == 0 else lagging)
+    state = {"now": start, "snapshots": 0}
+
+    def sleep(seconds):
+        state["now"] += round(seconds * SECOND)
+        if catch_up_after is not None and state["now"] - start >= catch_up_after * SECOND:
+            write_jsonl(witness, complete)
+
+    def snapshot():
+        state["snapshots"] += 1
+        return {"request_ns": state["now"], "observed_ns": state["now"], "db": trace["db"]}
+
+    topology = Namespace(
+        host=Namespace(mark=lambda *_: None),
+        out=tmp_path,
+        overlay=Namespace(workflow_id=WORKFLOW, namespace=trace["namespace"]),
+        broker_file=witness,
+        snapshot=snapshot,
+        traces=lambda: {
+            **{name: trace[name] for name in ("worker", "stub", "scheduler")},
+            "broker": read_jsonl(witness),
+        },
+    )
+    cell = cells.Cell(topology, {"cell": trace["cell"], "arm": "B1", "repeat": 1})
+    cell.run.update(
+        {key: trace[key] for key in ("submit", "terminal", "clock_start", "cut", "redelivery")}
+    )
+    cell.terminal = lambda: None
+    cell.clocks = lambda: trace["clock_end"]
+    monkeypatch.setattr(cells, "require_clock_continuity", lambda *_: None)
+    monkeypatch.setattr(cells, "time", Namespace(monotonic_ns=lambda: state["now"], sleep=sleep))
+    return cell, state, start, next_offset
+
+
+def test_final_observation_waits_for_the_witness_to_sample_the_durable_offset(
+    tmp_path, monkeypatch
+):
+    cell, state, start, next_offset = settling_cell(tmp_path, monkeypatch, catch_up_after=0.3)
+    verdict = cell.finish()
+    assert verdict["status"] == "pass", verdict
+    broker = [r for r in cell.run["broker"] if r["kind"] == "offset"]
+    assert broker[-1]["offset"] == next_offset
+    # The accepted observation is the fresh snapshot taken after the witness caught up.
+    assert 0.3 * SECOND <= cell.run["observation_end_ns"] - start < 5 * SECOND
+    assert cell.run["observation_end_ns"] == state["now"] and state["snapshots"] > 1
+
+
+def test_final_observation_does_not_wait_when_the_witness_is_current(tmp_path, monkeypatch):
+    cell, state, start, _ = settling_cell(tmp_path, monkeypatch, catch_up_after=0)
+    assert cell.finish()["status"] == "pass"
+    assert cell.run["observation_end_ns"] == state["now"] == start
+    assert state["snapshots"] == 1
+
+
+def test_final_observation_gives_up_at_the_bound_and_the_checker_still_fails(tmp_path, monkeypatch):
+    cell, state, start, _ = settling_cell(tmp_path, monkeypatch, catch_up_after=None)
+    verdict = cell.finish()
+    assert verdict == {"status": "fail", "reason": "BROKER_COMMITTED_OFFSET"}
+    waited = cell.run["observation_end_ns"] - start
+    assert (
+        cells.WITNESS_SETTLE_SECONDS * SECOND
+        <= waited
+        < (cells.WITNESS_SETTLE_SECONDS + 1) * SECOND
+    )
+    assert (tmp_path / "cell.json").exists()
