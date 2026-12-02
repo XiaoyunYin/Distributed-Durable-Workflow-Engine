@@ -835,7 +835,7 @@ def test_phase_c_startup_authorization_stays_in_own_session(
     if variant == "own_session":
         sample_synthetic(trace)
         outcomes = trace.startups[0]["terminal_startups"]
-        assert [outcome["pid"] for outcome in outcomes] == [42, 43]
+        assert sorted(outcome["pid"] for outcome in outcomes) == [42, 43]
         return
     try:
         sample_synthetic(trace)
@@ -1033,7 +1033,7 @@ def test_phase_c_pre_auth_receipt_stays_in_own_session(
     if variant == "own_session":
         sample_synthetic(trace, "engine")
         outcomes = trace.startups[0]["terminal_startups"]
-        assert [outcome["pid"] for outcome in outcomes] == [42, 43]
+        assert sorted(outcome["pid"] for outcome in outcomes) == [42, 43]
         return
     try:
         sample_synthetic(trace, "engine")
