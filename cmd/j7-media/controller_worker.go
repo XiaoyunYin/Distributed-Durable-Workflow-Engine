@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -13,11 +14,13 @@ import (
 
 	"durable-agent-execution-engine/internal/state"
 	"durable-agent-execution-engine/internal/transport"
+	"github.com/google/uuid"
 )
 
 type workerFixtureConfig struct {
 	ControlOrigin, Broker, CA string
 	Held                      []string
+	PromotionDiagnostics      bool `json:",omitempty"`
 }
 type fixtureClaim struct {
 	Attempt  int64             `json:"attempt_number"`
@@ -64,6 +67,10 @@ func runFixtureWorker(ctx context.Context, path string) error {
 	if _, err := readFaultJSON(path, &cfg); err != nil {
 		return err
 	}
+	var diagnostics io.Writer
+	if cfg.PromotionDiagnostics {
+		diagnostics = os.Stdout
+	}
 	g, err := transport.ConsumerGenerationFromEnvironment()
 	if err != nil {
 		return err
@@ -90,14 +97,14 @@ func runFixtureWorker(ctx context.Context, path string) error {
 			return errors.New("worker fixture projected token is unavailable")
 		}
 		control := newFixtureHTTP(cfg.ControlOrigin, strings.TrimSpace(string(token)), tlsClient)
-		if err := acceptFixtureTask(ctx, cfg, broker, control, message); err != nil {
+		if err := acceptFixtureTask(ctx, cfg, broker, control, message, diagnostics); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
 }
 func acceptFixtureTask(ctx context.Context, cfg workerFixtureConfig, broker transport.MessageSource,
-	control fixtureHTTP, m transport.Message) error {
+	control fixtureHTTP, m transport.Message, diagnostics io.Writer) error {
 	raw, err := json.Marshal(map[string]any{"event_id": m.EventID, "topic": m.Topic, "partition": m.Partition, "offset": m.Offset,
 		"event_type": m.EventType, "schema_version": m.SchemaVersion, "payload": []byte(m.Payload)})
 	if err != nil {
@@ -105,17 +112,26 @@ func acceptFixtureTask(ctx context.Context, cfg workerFixtureConfig, broker tran
 	}
 	status, reply, err := control.post(ctx, "/v1/worker-deliveries", "", raw)
 	var delivery struct {
-		Commit bool                   `json:"commit_offset"`
-		Next   int64                  `json:"next_offset"`
-		Task   *state.RuntimeActivity `json:"task"`
+		Commit      bool                   `json:"commit_offset"`
+		Next        int64                  `json:"next_offset"`
+		Task        *state.RuntimeActivity `json:"task"`
+		Disposition state.InboxDisposition `json:"disposition"`
 	}
 	if err != nil || status != 200 || json.Unmarshal(reply, &delivery) != nil {
 		return errors.New("ordinary worker inbox disposition was not recorded")
 	}
+	var commitErr error
 	if delivery.Commit {
-		if err := broker.Commit(ctx, m, delivery.Next); err != nil {
-			return err
+		commitErr = broker.Commit(ctx, m, delivery.Next)
+	}
+	if diagnostics != nil {
+		if id, err := uuid.Parse(m.EventID); err == nil {
+			fmt.Fprintf(diagnostics, "j10-delivery %s %s %t %t\n", id,
+				safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)
 		}
+	}
+	if commitErr != nil {
+		return commitErr
 	}
 	task := delivery.Task
 	if task == nil || slices.Contains(cfg.Held, task.WorkflowID) {

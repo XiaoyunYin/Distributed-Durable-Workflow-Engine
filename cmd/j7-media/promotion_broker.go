@@ -25,6 +25,7 @@ type retainedBroker struct {
 	Reopened kafkaSnapshot  `json:"reopened"`
 	Final    kafkaSnapshot  `json:"final"`
 	Rewinds  []brokerRewind `json:"rewinds"`
+	Stop     *kafkaSnapshot `json:"stop,omitempty"`
 }
 
 func (d *promotionCell) openBroker() (*j7BrokerClient, error) {

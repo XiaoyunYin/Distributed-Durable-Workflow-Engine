@@ -207,6 +207,7 @@ func (d *promotionCell) SwitchWriter(ctx context.Context, n j10.Node) (j10.Promo
 	if err := d.apps.startRuntime(ctx, true); err != nil {
 		return p, false, err
 	}
+	d.captureMarkerNamespaces(ctx, "target")
 	var err error
 	d.targetStore, err = d.store(ctx, true)
 	if err != nil {

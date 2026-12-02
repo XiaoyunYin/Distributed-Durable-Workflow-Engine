@@ -244,6 +244,16 @@ func configureFixtureAuth(s *podFixture, sa, audience string) {
 		"RUNTIME_TOKEN_ISSUER":            k6auth.Issuer, "RUNTIME_TOKEN_AUDIENCE": audience, "RUNTIME_TOKEN_NAMESPACE": s.namespace,
 		"RUNTIME_TOKEN_SERVICE_ACCOUNT": sa})
 }
+func (a *liveApps) runtimeConsumers(phase string, dep, kafka controllerDependency, aliases map[string]string, login dbLogin) (scheduler, control podFixture) {
+	control = a.runtimeSpec("worker-control", "worker-control", phase, dep, kafka, aliases, login)
+	configureFixtureAuth(&control, fixtureWorkerSA, workerAudience)
+	scheduler = a.runtimeSpec("scheduler", "scheduler,ingestor", phase, dep, kafka, aliases, login)
+	if a.h.promotion {
+		scheduler.env["RUNTIME_NAMESPACE"] = a.markerNamespace
+		control.env["RUNTIME_NAMESPACE"] = a.markerNamespace
+	}
+	return scheduler, control
+}
 func renderedTargetConsumers(h fixtureHost, broker string) []renderedConsumer {
 	var rows []renderedConsumer
 	for _, role := range []string{"scheduler", "worker", "worker-control"} {
@@ -269,8 +279,7 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	}
 	api := a.runtimeSpec("api", "api", phase, dep, kafka, aliases, login)
 	configureFixtureAuth(&api, fixtureSubmitSA, submitAudience)
-	control := a.runtimeSpec("worker-control", "worker-control", phase, dep, kafka, aliases, login)
-	configureFixtureAuth(&control, fixtureWorkerSA, workerAudience)
+	scheduler, control := a.runtimeConsumers(phase, dep, kafka, aliases, login)
 	controlTLS, err := a.ca.certificate(control.name, "")
 	if err != nil {
 		return err
@@ -284,10 +293,6 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	}
 	control.private["control.json"] = string(conf)
 	control.env["DUR053_K6_WORKER_CONTROL_FILE"] = "/private/control.json"
-	scheduler := a.runtimeSpec("scheduler", "scheduler,ingestor", phase, dep, kafka, aliases, login)
-	if a.h.promotion {
-		scheduler.env["RUNTIME_NAMESPACE"] = a.markerNamespace
-	}
 	plan, err := json.Marshal(struct {
 		Namespace  string               `json:"namespace"`
 		Operations []engine.K6Operation `json:"operations"`
@@ -316,7 +321,7 @@ func (a *liveApps) startRuntime(ctx context.Context, target bool) error {
 	}
 	for _, role := range []string{"worker-1", "worker-2"} {
 		conf, err := json.Marshal(workerFixtureConfig{ControlOrigin: "https://" + control.name + ":8080",
-			Broker: net.JoinHostPort(kafka.Endpoint, "19092"), CA: string(a.ca.pem), Held: held})
+			Broker: net.JoinHostPort(kafka.Endpoint, "19092"), CA: string(a.ca.pem), Held: held, PromotionDiagnostics: a.h.promotion})
 		if err != nil {
 			return err
 		}

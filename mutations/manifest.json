@@ -12593,6 +12593,329 @@
       "requires_database": false
     },
     {
+      "id": "j10-r503-worker-control-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.ns",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionQ4MarkerNamespaceRender$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_NAMESPACE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-token-review-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace\n\t\tcontrol.env[\"RUNTIME_TOKEN_NAMESPACE\"] = a.markerNamespace",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionQ4MarkerNamespaceRender$",
+        "-count=1"
+      ],
+      "expected": "J10_POD_IDENTITY",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-j7-runtime-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\tif a.h.promotion {\n\t\tscheduler.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t{\n\t\tscheduler.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestJ7MarkerNamespaceRenderBytes$",
+        "-count=1"
+      ],
+      "expected": "J7_MARKER_RENDER",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-j7-worker-fixture-bytes",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "bool `json:\",omitempty\"`",
+      "new": "bool",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestJ7MarkerNamespaceRenderBytes$",
+        "-count=1"
+      ],
+      "expected": "J7_MARKER_RENDER",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-running-namespace-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "pod.Workflow = fields[2]",
+      "new": "pod.Workflow = witness.Plan",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionCapturesRunningMarkerNamespaces$",
+        "-count=1"
+      ],
+      "expected": "J10_RUNNING_NAMESPACES",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-effective-deadline",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "step.DeadlineNS = step.StartedNS + int64(time.Until(deadline))",
+      "new": "step.DeadlineNS = step.StartedNS + int64(time.Until(deadline)) + int64(time.Second)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerStepUsesEffectiveDeadline$",
+        "-count=1"
+      ],
+      "expected": "J10_EFFECTIVE_MARKER_DEADLINE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-limit",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "const sourceTerminalLimit = 3 * time.Second",
+      "new": "const sourceTerminalLimit = 4 * time.Second",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerStepUsesEffectiveDeadline$",
+        "-count=1"
+      ],
+      "expected": "J10_SOURCE_TERMINAL_LIMIT",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-population",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "ids := make([]string, 0, n)\n\tfor _, m := range d.work.markers.Markers[:n] {",
+      "new": "ids := make([]string, 0, n)\n\tfor _, m := range d.work.markers.Markers[:n-1] {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerPlanIdentities$",
+        "-count=1"
+      ],
+      "expected": "J10_BASELINE_POPULATION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-last-source-observation",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.markers.LastSource = &sample",
+      "new": "d.markers.LastSource = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_LAST_SOURCE_POLL",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-query-error",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.markers.LastSourceError = sample.Error",
+      "new": "d.markers.LastSourceError = sample.Error\n\t\t\t\td.markers.LastSource = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollSeparatesQueryError$",
+        "-count=1"
+      ],
+      "expected": "J10_SOURCE_QUERY_CAUSE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-diagnostic-redaction",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "Cause: j10.FailureMessage(\"marker diagnostic \"+class, err),",
+      "new": "Cause: err.Error(),",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollSeparatesQueryError$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_REDACTION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-diagnostic-receipt",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cell.go",
+      "old": "result.MarkerDiagnosticsSHA = markerSHA",
+      "new": "result.MarkerDiagnosticsSHA = markerSHA[:0]",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_RETENTION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-stop-delivery",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cell.go",
+      "old": "d.captureStopDelivery(ctx)",
+      "new": "// skip stop delivery diagnostics",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_STOP_DELIVERY",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-wal-partial",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.wal.Healthy = sample\n\t\t}\n\t\treturn err",
+      "new": "d.wal.Healthy = sample\n\t\t} else {\n\t\t\td.wal.Healthy = sample\n\t\t}\n\t\treturn err",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWALKeepsPartialAndLastReplay$",
+        "-count=1"
+      ],
+      "expected": "J10_PARTIAL_WAL",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-replay-last-lsn",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "r.LastReplay = safeMarkerLSN(lsn)",
+      "new": "r.LastReplay = \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWALKeepsPartialAndLastReplay$",
+        "-count=1"
+      ],
+      "expected": "J10_REPLAY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-worker-task-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)",
+      "new": "safeWorkerDisposition(delivery.Disposition), false, delivery.Commit && commitErr == nil)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWorkerWitnessJoinsExactDelivery$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_DELIVERY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-worker-offset-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)",
+      "new": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, false)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWorkerWitnessJoinsExactDelivery$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_DELIVERY_WITNESS",
+      "requires_database": false
+    },
+    {
       "id": "k4b2-log-loss",
       "kind": "behavioral",
       "file": "scripts/dur053_k4_collectors.py",
