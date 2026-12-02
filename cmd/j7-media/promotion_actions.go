@@ -55,6 +55,7 @@ func (d *promotionCell) startWorkload(ctx context.Context) error {
 		return err
 	}
 	d.workloadReady.Store(true)
+	d.captureMarkerNamespaces(ctx, "source")
 	if err = d.witnessSourceBroker(ctx); err != nil {
 		return err
 	}
@@ -237,32 +238,28 @@ func (d *promotionCell) ackMarker(ctx context.Context, seq int, target bool, at 
 	return nil
 }
 func (d *promotionCell) baselineMarkers(ctx context.Context) error {
-	at, err := d.h.now()
-	if err != nil {
-		return err
-	}
-	d.origin = at + int64(time.Second)
-	for i := range 6 {
-		if err = d.ackMarker(ctx, i+1, false, d.origin+d.work.markers.Markers[i].OffsetNS); err != nil {
+	if err := d.markerStep(ctx, ctx, j10.CellMarkerAck, &d.markers.Acknowledgment, func() error {
+		at, err := d.h.now()
+		if err != nil {
 			return err
 		}
-	}
-	if err = d.waitStableSource(ctx); err != nil {
+		d.origin = at + int64(time.Second)
+		for i := range baselineMarkerCount {
+			if err := d.ackMarker(ctx, i+1, false, d.origin+d.work.markers.Markers[i].OffsetNS); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	d.wal = j10.WAL{Schema: "j10.wal.v1"}
-	d.wal.Healthy, err = j10.ReadWAL(ctx, d.h.now, d.h.boot, d.primary, d.standby)
-	if err != nil {
+	if err := d.waitStableSource(ctx); err != nil {
 		return err
 	}
-	return d.waitReplay(ctx, d.wal.Healthy.PrimaryFlush)
-}
-func (d *promotionCell) waitStableSource(ctx context.Context) error {
-	return pollFixture(ctx, 3*time.Second, func(ctx context.Context) (bool, error) {
-		var count int
-		err := d.primary.QueryRow(ctx, `SELECT count(*) FROM engine.workflow_executions WHERE namespace=$1 AND state='SUCCEEDED'`, d.apps.markerNamespace).Scan(&count)
-		return count == 6, err
-	})
+	if err := d.readHealthyWAL(ctx, d.primary, d.standby); err != nil {
+		return err
+	}
+	return d.waitMarkerReplay(ctx, d.standby, d.wal.Healthy.PrimaryFlush)
 }
 func (d *promotionCell) waitReplay(ctx context.Context, lsn string) error {
 	return pollFixture(ctx, replayCatchupLimit, func(ctx context.Context) (bool, error) {

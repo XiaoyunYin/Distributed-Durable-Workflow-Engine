@@ -31,6 +31,7 @@ type promotionCell struct {
 	sampler                          controllerSampler
 	topo                             j10.Topology
 	wal                              j10.WAL
+	markers                          markerDiagnostics
 	initial                          j10.WALSample
 	clock                            j10.PromotionClock
 	stage                            string
@@ -75,7 +76,7 @@ func (h *promotionHost) newCell(c j10.Cell) (*promotionCell, error) {
 		return nil, j10.OperationError("create private cell configuration directory", err)
 	}
 	db := initDrillDB(h.fixtureHost, c.ID, p)
-	return &promotionCell{h: h, cell: c, p: p, db: &db,
+	return &promotionCell{h: h, cell: c, p: p, db: &db, markers: markerDiagnostics{Schema: "j10.marker-diagnostics.v1", BootID: h.boot},
 		resourceProbe: liveDrill{h: h.fixtureHost, id: c.ID}}, nil
 }
 
@@ -158,6 +159,9 @@ func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*p
 	result.Stage, result.SubStep = d.stage, d.subStep
 	heldErr := j10.OperationError("finish the outstanding cut marker", d.finishHeld())
 	err = errors.Join(err, heldErr)
+	if err != nil {
+		d.captureStopDelivery(ctx)
+	}
 	d.close()
 
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Minute)
@@ -182,10 +186,12 @@ func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*p
 	resourceSHA, resErr := d.retainResources(filepath.Join(out, "resources.json"))
 	result.ResourceSHA = resourceSHA
 	var brokerErr error
-	if d.broker.Source.Cluster != "" {
+	if d.broker.Source.Cluster != "" || d.broker.Stop != nil {
 		result.BrokerSHA, brokerErr = promotionReceipt(filepath.Join(out, "broker.json"), d.broker)
 	}
-	err = errors.Join(err, teardownErr, savedCleanup, resErr, brokerErr)
+	markerSHA, markerErr := promotionReceipt(filepath.Join(out, "marker-diagnostics.json"), d.markers)
+	result.MarkerDiagnosticsSHA = markerSHA
+	err = errors.Join(err, teardownErr, savedCleanup, resErr, brokerErr, markerErr)
 	if err == nil && verdict.Status == "PASS" && result.Cleanup && result.BrokerSHA != "" && result.ResourceSHA != "" {
 		result.Status, result.Stage = "PASS", "complete"
 		result.SubStep = ""
@@ -212,6 +218,8 @@ func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*p
 			result.SubStep, failure = j10.CellRetainResources, j10.OperationError("retain cell resource samples", resErr)
 		case brokerErr != nil:
 			result.SubStep, failure = j10.CellRetainBroker, j10.OperationError("retain the broker receipt", brokerErr)
+		case markerErr != nil:
+			result.SubStep, failure = j10.CellRetainMarkers, j10.OperationError("retain marker diagnostics", markerErr)
 		default:
 			result.SubStep, failure = j10.CellEvidence, j10.OperationError("cell verdict or evidence receipt was incomplete", err)
 		}

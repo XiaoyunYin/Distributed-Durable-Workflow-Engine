@@ -36,6 +36,11 @@ const (
 	CellRetainResources  CellStep = "retain-resources"
 	CellRetainBroker     CellStep = "retain-broker"
 	CellEvidence         CellStep = "evidence"
+	CellMarkerAck        CellStep = "marker-acknowledgment"
+	CellSourceTerminal   CellStep = "source-terminal"
+	CellHealthyWAL       CellStep = "healthy-wal-read"
+	CellMarkerReplay     CellStep = "marker-replay"
+	CellRetainMarkers    CellStep = "retain-marker-diagnostics"
 )
 
 type operationError struct {
