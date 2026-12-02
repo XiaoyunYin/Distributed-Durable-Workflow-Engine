@@ -71,6 +71,10 @@ candidate; include measured values only after the corresponding gate passes.
 | C6 | The checksummed public replay asset reproduces the registered historical F01 verdict offline and rejects the failing control. | [Offline replay checks](#offline-replay-and-public-repository-controls) and public readback receipts for both commands in the isolated Linux network namespace. Scope to the shipped bundle and verifier. |
 | C7 | The repository supplies private vulnerability-reporting instructions and dependency-update configuration for the registered ecosystems. | [Public repository controls](#offline-replay-and-public-repository-controls) and the reporting-route and manifest coverage checks. |
 
+The [R504/R505 amendment](#2026-12-02-amendment-r504r505) supersedes C2's
+scan wording and specifies the scan evidence and build provenance for future
+qualification.
+
 ## Release images, modes and migration inventory
 
 Build a single publication manifest for Linux/amd64 per application image from
@@ -117,6 +121,12 @@ tag-to-digest matches and unregistered overrides. Preserve default-off
 equivalence and K manifests.
 
 ## Supply-chain policy
+
+The [R504/R505 amendment](#2026-12-02-amendment-r504r505) supersedes the
+disposition table below, the associated approval and review sequence, and the
+procedure for refreshing an expired database. Its [sealed-build attestation
+rules](#sealed-build-attestation) supersede the same-run provenance clauses.
+The original clauses are retained as registered.
 
 Use [Syft v1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2) to
 catalog runtime/worker final image contents and emit SPDX JSON for publication
@@ -357,6 +367,10 @@ checksum assets are immutable. [Dependabot options](https://docs.github.com/en/c
 
 ## Publication authorization and permissions
 
+The [R504/R505 amendment](#2026-12-02-amendment-r504r505) supersedes the
+same-run bindings for the image build and provenance below and specifies
+the additional fields in the single owner grant.
+
 The [release workflow](../../../.github/workflows/j8.yml) runs read-only
 tooling on pull requests. Claude reviews the exact implementation and the
 protected default-branch workflow and environment setup before release
@@ -415,6 +429,10 @@ the recorded grant to the owner as one revised release grant.
 
 ## Budget, verdicts and retained evidence
 
+The [R504/R505 amendment](#2026-12-02-amendment-r504r505) supersedes the
+admission cap below and adds a cap for sealed-scan evaluation within the same
+total. It also adds retained scan evidence.
+
 Budget is **$0**, one candidate sequence on public `ubuntu-24.04`
 GitHub-hosted Actions. Use fixture providers and no paid infrastructure. Cap
 the sequence at **170 runner-minutes** including three 15-minute quickstart
@@ -449,3 +467,180 @@ schema observations, OpenAPI/client hashes and replay manifests. Record results
 under `experiments/portfolio/release-verification/<release-tag>/` after review.
 Mark unpublished stages and missing evidence explicitly. Keep fixtures,
 claims and time outside the K ledger. Hosted results are pending.
+
+## 2026-12-02 amendment (R504/R505)
+
+This prospective amendment requires independent review before qualification.
+It applies to both final Linux/amd64 images. Record the pinned worker base
+index and the selected Linux/amd64 child manifest among the resolved build
+inputs. Use the final runtime and worker manifests as the release subjects.
+
+### C2 scan claim
+
+The reviewed source tag identifies the stock Linux/amd64 runtime and worker
+images by GHCR digest. Those exact images passed the named J8 scan policy
+`j8.scan-policy.r504-r505.v1` at the named Grype database cut. State the cut's
+build time, schema and checksum. Publish digest-bound SBOMs, full raw reports,
+totals by severity and fix state, accepted exposures with their deadlines,
+and GitHub-attested evidence of the original build. Link the full exposure
+and deadline table in `release-evidence.json` from the release notes.
+The claim requires the existing source tag and digest checks, the
+substituted-provenance-digest rejection, and the anonymous registry rescan
+described below.
+
+### Disposition rules
+
+| Finding | Required decision |
+| --- | --- |
+| Critical | Blocks, including distro `wont-fix`. Only an individual false-positive or demonstrably unaffected decision clears the match. Require image-specific technical evidence and independent review for that decision. |
+| High with an applicable fix | Blocks until remediated and qualified on a new seal. For Debian, a fix applies when the vendor identifies a corrected source version and a corrected binary for the affected package and image architecture is available in the image's supported Debian suite or its security pocket. Compare versions with Debian ordering and account for vendor backports. For Python, an applicable fix is a published corrected release of the same normalized distribution, available through the package index used for the worker and compatible with its supported Python version, platform and dependency constraints. The installed version, the lock and the base snapshot do not limit the search for available fixes. Record the authoritative advisory and release evidence. |
+| High without an applicable fix | Permit one exception per advisory or source-package group with shared exposure and compensating control. Enumerate every affected binary or Python package, installed version and raw match. Record evidence of applicability and fix availability, the vendor disposition, exposure analysis, control, remediation owner and tracking reference. Require Claude's independent review and owner acceptance in the single release grant. Expiry is at most 14 days from owner approval and within the record's approval window. A newly available applicable fix invalidates the exception. |
+| Medium, Low or Negligible | Permit exact package-family triage groups. Record the family, its full membership, an owner, tracking reference and review date. Bind triage to the candidate and database cut. Reopen it on a membership or severity change. |
+| Unknown or disputed | Hold each match individually until evidence resolves its severity, fix applicability or exposure. Require an applicable vendor severity or image-specific technical evidence, and document ambiguous CPE or conflicting fix data individually. Retain Grype's original severity, including `Unknown`, alongside the reviewed classification and apply the corresponding rule to the resolved match. A resolved match can use a permitted group only with its individual classification attached to its mapping. An unresolved match blocks. A `wont-fix` status alone supplies no severity assessment. |
+
+Every match in each original Grype `matches` array maps to exactly one
+decision, including blocking, individually cleared, grouped and duplicate
+matches. Identify each occurrence by image role, original report row index
+and canonical raw-row hash. A group stores its canonical sorted member list,
+the multiplicity of each raw-row hash within an image irrespective of row
+index, the total occurrence count
+and the SHA-256 of the canonical membership encoding. The policy version
+fixes the encoding and ordering. Recompute membership from the sealed raw
+report and reject omitted, overlapping, extra or changed members and count,
+multiplicity or hash mismatches. Preserve the scanner's original fix state
+alongside any reviewed fix determination.
+
+### Build, seal, review and evaluate
+
+1. Dispatch the reviewed J8 workflow from protected `main` in seal mode.
+   After admission, build the tracked candidate once and seal the two OCI
+   archives, their identities and resolved build inputs, the admission
+   receipt, the SPDX and Syft SBOMs, the full Grype reports, and the verified
+   database archive and metadata. Record the original run and attempt and
+   hash the sealed files in a build manifest. Upload the complete seal in
+   an immutable, attempt-specific Actions artifact when both scans finish,
+   including when findings require review. Record the artifact ID and let
+   the run finish after the upload. Scanner errors, partial reports and
+   incomplete seals remain invalid. Read-only PR runs exercise the policy
+   with reviewed test inputs and can supply complete scans for inspection.
+2. Claude independently reviews the seal, records the decision in
+   main-checkout `REVIEW.md` and publishes the detached review through
+   the same protected environment-secret mechanism as the grant. Supply
+   `J8_SCAN_REVIEW` to the evaluator in the existing `j8-admission`
+   environment. For a record larger than a single secret, supply a
+   manifest and numbered chunks of a compressed encoding through that
+   same mechanism. Verify the SHA-256 of the reassembled original JSON
+   bytes and reject missing or mismatched chunks. The review entry in
+   `REVIEW.md` records the seal run, attempt, artifact ID, manifest hash
+   and detached record hash. The review takes place between dispatches.
+   Claude dispatches release from the same reviewed `main` SHA after the
+   record and the single owner grant are available.
+3. The detached record uses schema `j8.scan-review.v1`. Require the
+   repository, candidate SHA, workflow SHA, original run ID and attempt,
+   seal artifact ID, seal manifest SHA-256 and policy version. Require
+   separate runtime and worker entries with the final image manifest digest,
+   OCI archive SHA-256, both SBOM hashes and the raw Grype report hash.
+   Require the database archive SHA-256, metadata SHA-256, schema, build
+   time and source, plus the independent reviewer's identity, review
+   timestamp and approval window
+   (`valid_from` and `expires_at` in UTC), all decisions with evidence,
+   the exact raw-match mapping, group membership records and proposed
+   expiry for each High exception. The grant records actual acceptance
+   and expiry for each group. Check the record's approval window and
+   every time-bound decision at evaluation and immediately before each
+   of the four outward writes.
+4. The release run's evaluator uses job-local `actions: read` and
+   `contents: read` to check the completed seal run's repository, protected
+   workflow, dispatch mode, source SHA and attempt. Download the exact
+   artifact from that run, verify its ID and seal manifest SHA-256 against
+   the protected records, and verify the sealed file hashes and all
+   bindings against the observed bytes. Require the grant to cover the
+   exact exception group identities and expiries. Require a current
+   approval and a verified database no more than 72 hours old. Check
+   current authoritative fix availability for High exceptions and retain
+   the sources and check time. Missing review or grant, substituted
+   artifacts, missing evidence and failed decisions block advancement.
+   Seal an evaluation receipt binding the original seal, review and grant
+   to the release run and attempt. Use the same sealed OCI bytes for
+   registry transfer. At `supply.sh:91–95` the build labels the image
+   configuration with `$GITHUB_SHA`. A build from a commit containing a new
+   review record would get a different revision label, config digest and
+   manifest digest. Evaluating the original archives keeps that revision
+   label and the exact reviewed manifests intact. [Cross-run artifact download](https://github.com/actions/download-artifact/tree/d3f86a106a0bac45b974a628896c90dbdf5c8093#download-artifacts-from-other-workflow-runs-or-repositories)
+5. After the authorized GHCR transfer, pull both digests anonymously and
+   verify their manifests. Rescan with the locked tools and the original
+   verified database cut. Reproduce the package inventory and complete raw
+   finding multiset, including severity, fix state and duplicate counts,
+   allowing only documented transport-specific metadata differences. Join
+   the reproduced matches to the sealed report's decisions and require the
+   same result before tag creation. Recheck the approval window, decision
+   expiries and database age immediately before each outward write. Recheck
+   applicable fixes for High exceptions immediately before release
+   publication. A stale database invalidates the seal. A database refresh
+   requires new reports for both images, a new seal and a new review under
+   the registered rerun and budget rules.
+
+### Sealed-build attestation
+
+Use the pinned `actions/attest` in the authorized release run to attest
+each registry-verified subject with a versioned sealed-build predicate.
+The signed predicate names the original GitHub-hosted build repository,
+candidate SHA, workflow SHA, run and attempt, artifact ID and seal manifest
+hash, plus the evaluation receipt hash and the distinct release run and
+attempt. The attestation certifies the release workflow's verification of
+the recorded build and promotion of those exact bytes. Its signature and
+signer identity come from the release run. Keep `push-to-registry: false`
+and the existing subject bundle asset names. [Custom attestation inputs](https://github.com/actions/attest/tree/1e69f48acb82d1966a394da916b4c1698aa569d6#custom-attestation)
+
+Use `gh attestation verify` with the registered predicate type and the
+expected repository, release signer workflow and SHA, candidate SHA and
+GitHub-hosted runner identity. Verify the signed build and release
+identities and hashes against the retained receipts, as well as the
+registry subject name and digest. Retain the same substituted-digest
+control and healthy-verifier requirements. Document the producing and
+signing runs separately in the public evidence. [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+
+### Public evidence and controls
+
+Retain the seal and evaluation receipts, `REVIEW.md` reference and protected
+record hash with the run evidence. Publish the original SBOMs and raw Grype
+reports for both digests in the existing assets. In `release-evidence.json`,
+`scan_dispositions` carries the full reviewed decisions, rationale,
+evidence, reviewer, owner acceptances, deadlines, group membership records
+and complete raw-match mapping, with the digest, policy and database bindings.
+Include totals by scanner severity and fix state in the evidence and
+summarize them in the release notes.
+
+Hosted controls must independently reject a changed digest, an omitted
+group member, overlapping groups, a newly applicable fix, an unresolved
+Unknown, an expired exception and a database more than 72 hours old. Require
+a passing baseline in which the detached record passes evaluation against the
+original sealed artifacts without rebuilding. Preserve the test bindings and
+the specific rejection for each control.
+
+### Budget and authority
+
+Keep the combined seal and release runs at $0 and at most 170 runner-minutes
+on public `ubuntu-24.04`. Allocate five minutes to seal-run admission and
+five minutes to release-run evaluation, including grant admission and the
+cross-run download, from the existing ten-minute admission allocation.
+Retain the 30-minute build and scan cap and the other registered caps. The
+review and grant wait uses zero runner-minutes between dispatches. Verify
+the reallocated caps and total in hosted qualification.
+
+Keep the existing three-day retention for seal transport within GitHub's
+90-day default. Verify that the seal is available before starting release
+and allow time for review, queueing and publication before both the
+artifact expires and the database reaches 72 hours from its recorded
+build time. The database freshness window includes any age at sealing.
+Retention provides storage time only. [GitHub artifact retention](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+
+The owner acts through the existing release-time checklist and one release
+grant for GHCR push, provenance attestation, annotated tag push and GitHub
+release publication with assets. The grant binds the original seal identity
+and SHA-256, the detached review record SHA-256 and the exact accepted High
+exception group IDs and expiries. Record the owner's identity and approval
+time in that grant. If the grant predates the review, use the registered
+one-revised-grant path. Each outward stage verifies the same protected grant
+and applicable sealed evidence. Claude supplies the internal scan-policy
+decision through the existing protected setup.

@@ -8,10 +8,15 @@ defines the accepted tier, claims, scan policy and check boundaries.
 
 Pull requests run the image builds, Syft SBOM and Grype scans, HTTP contract
 and PostgreSQL controls, route inventory and offline replay. These jobs use
-read-only repository permissions. Treat a blocked scan as evidence to
-disposition. Add reviewed, digest-bound disposition rows to
-[dispositions.json](dispositions.json) and review the exact candidate again
-after a remediation or dependency change. A scanner failure is invalid.
+read-only repository permissions. For release qualification, follow the
+[R504/R505 amendment](../../experiments/portfolio/release-verification/protocol.md#2026-12-02-amendment-r504r505).
+The seal run builds both images, uploads the complete scan seal, and ends.
+Claude reviews every raw match, records the review in `REVIEW.md`, and supplies
+the detached record through `J8_SCAN_REVIEW` in the existing `j8-admission`
+environment. The one owner release grant accepts the reviewed High exceptions
+and authorizes the four outward writes. Dispatch release after both records
+are available. It evaluates the original sealed artifacts. A scanner failure
+is invalid.
 
 The release selects the registered J12 authentication and migration profile,
 plus the J19 timeout policy and J9a repaired relay permitted for J8. Before
@@ -44,31 +49,46 @@ The three cold quickstarts pull public GHCR release digests. They therefore run
 after the grant-backed registry stage and before the tag or release publication.
 Request one owner grant for the exact repository, candidate SHA, workflow SHA,
 version tag, the two GHCR image digests or `sealed-j8-linux-amd64-oci-v1`
-derivation, and the asset inventory. Claude records that grant in `REVIEW.md`.
+derivation, the asset inventory, the original seal and detached review
+hashes, and the exact accepted High exception group IDs and expiries.
+Claude records that grant in `REVIEW.md`. If a grant predates the scan
+review, use the existing one-revised-grant path.
 The grant covers four writes: GHCR push, provenance attestation, annotated tag
 push and release publication with assets. Public-repository attestations go
 to Sigstore's immutable public transparency log. After owner approval, Claude
 can use `gh` to set the same `J8_RELEASE_GRANT` secret in `j8-admission`,
-`j8-ghcr`, `j8-provenance`, `j8-tag` and `j8-release-publish`. Use the grant model in
-[grant.go](../../internal/j8release/grant.go), schema `j8.release-grant.v1`.
+`j8-ghcr`, `j8-provenance`, `j8-tag` and `j8-release-publish`. Use the
+amended grant model in [grant.go](../../internal/j8release/grant.go).
 Each `Assets` row has `Name`, `Producer` and an optional known `SHA256`.
 The inventory and producer names are defined by `RequiredAssets`.
 The dispatch input `authorization_record` selects that grant's `ID`.
 Without a matching protected grant the four outward-write jobs are ineligible.
 
-Use a reviewed SHA that is the selected protected main tip. This is the
-qualification command once the relevant records are in place.
+After the amended workflow is wired, use the same reviewed, protected
+`main` SHA for both dispatches. First seal the candidate.
 
 ```sh
 gh workflow run j8.yml --ref main \
+  -f mode=seal -f candidate_sha="$REVIEWED_SHA" -f tag="$REVIEWED_TAG"
+```
+
+After the seal run ends, record its run, attempt, artifact ID and manifest
+hash in the detached review. After Claude installs the review and grant,
+dispatch release before the seal expires and with time to publish at a
+database age of at most 72 hours.
+
+```sh
+gh workflow run j8.yml --ref main \
+  -f mode=release \
   -f candidate_sha="$REVIEWED_SHA" -f tag="$REVIEWED_TAG" \
   -f authorization_record="$GRANT_ID"
 ```
 
-Omit `authorization_record` to run only the protected staging and CI checks.
-Use the workflow artifact verdicts for failed or invalid checks. A successful
-PR run is tooling evidence. Release acceptance also requires the three cold
-runner results and public readback.
+Use the workflow artifact verdicts for failed or invalid checks. The build
+and release runs have distinct identities in the sealed-build attestation.
+Release acceptance also requires the three cold runner results and public
+readback. The release notes link the full table of accepted exposures and
+deadlines in `release-evidence.json`.
 
 ## Release Compose quickstart on Linux/amd64
 
