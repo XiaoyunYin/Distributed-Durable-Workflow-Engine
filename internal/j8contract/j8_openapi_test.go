@@ -1,4 +1,4 @@
-package api
+package j8contract_test
 
 import (
 	"go/ast"
@@ -13,14 +13,17 @@ import (
 	"strings"
 	"testing"
 
+	"durable-agent-execution-engine/internal/api"
 	"durable-agent-execution-engine/internal/j8contract"
 )
 
 // Read the candidate patterns from the production registrations. Handler probes
 // below establish which of those patterns each authenticated listener serves.
+// The test lives outside internal/api so J8 adds no files to frozen inventories
+// that seal that package; it still parses the shipped server source.
 func j8RoutePatterns(t *testing.T) map[string]bool {
 	t.Helper()
-	source, err := parser.ParseFile(token.NewFileSet(), "server.go", nil, 0)
+	source, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "api", "server.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,17 +59,20 @@ func TestJ8OpenAPIMatchesShippedListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	patterns := j8RoutePatterns(t)
+	if len(patterns) == 0 {
+		t.Fatal("no production route registrations found")
+	}
 	parameters := regexp.MustCompile(`\{[^{}]+\}`)
 	expected := map[j8contract.Operation]bool{}
 	for _, role := range []struct {
 		listener, credential string
-		routes               RouteSet
+		routes               api.RouteSet
 	}{
-		{"api", "TenantJWT", RoutesPublic}, {"operator", "OperatorTokenReview", RoutesOperator},
-		{"worker-control", "WorkerTokenReview", RoutesWorkerControl}, {"demand", "DemandBearer", RoutesDemand},
-		{"", "", RoutesNone},
+		{"api", "TenantJWT", api.RoutesPublic}, {"operator", "OperatorTokenReview", api.RoutesOperator},
+		{"worker-control", "WorkerTokenReview", api.RoutesWorkerControl}, {"demand", "DemandBearer", api.RoutesDemand},
+		{"", "", api.RoutesNone},
 	} {
-		handler := NewServer(nil).WithRoutes(role.routes).WithPublicAPIAuth(true, nil).Handler()
+		handler := api.NewServer(nil).WithRoutes(role.routes).WithPublicAPIAuth(true, nil).Handler()
 		for pattern := range patterns {
 			method, path, valid := strings.Cut(pattern, " ")
 			if !valid || !strings.HasPrefix(path, "/v1/") {

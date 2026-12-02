@@ -133,3 +133,40 @@ func TestJ8WorkflowGrantGates(t *testing.T) {
 		t.Fatalf("grant-bearing publication jobs = %v, want %v", gated, want)
 	}
 }
+
+// The replay and supply scripts take positional operands. Each script names
+// its helper slot as helper=$N; every workflow call must pass the built helper
+// there (R490: replay build once received the verifier source in that slot).
+func TestJ8WorkflowScriptHelperOperands(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "j8.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := regexp.MustCompile(`bash deploy/j8/(replay|supply)\.sh ([a-z]+)((?: "[^"]*")+)`)
+	operand := regexp.MustCompile(`"[^"]*"`)
+	slot := map[string]int{}
+	for _, script := range []string{"replay", "supply"} {
+		source, err := os.ReadFile(filepath.Join("..", "..", "deploy", "j8", script+".sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`(?m)^helper=\$([2-9])$`).FindStringSubmatch(string(source))
+		if m == nil {
+			t.Fatalf("%s.sh does not declare a positional helper", script)
+		}
+		slot[script] = int(m[1][0]-'0') - 2 // operands after the mode
+	}
+	found := map[string]int{}
+	for _, m := range call.FindAllStringSubmatch(string(data), -1) {
+		operands := operand.FindAllString(m[3], -1)
+		if i := slot[m[1]]; len(operands) <= i || operands[i] != `"$RUNNER_TEMP/j8-release"` {
+			t.Errorf("%s.sh %s passes %v; the built helper belongs in operand %d", m[1], m[2], operands, i+1)
+		}
+		found[m[1]+" "+m[2]]++
+	}
+	for _, want := range []string{"replay build", "replay verify", "supply build", "supply rescan"} {
+		if found[want] == 0 {
+			t.Errorf("workflow has no %s invocation", want)
+		}
+	}
+}

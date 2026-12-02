@@ -2,6 +2,10 @@
 set -euo pipefail
 mode=$1
 helper=$2
+if [[ ! -f "$helper" || ! -x "$helper" ]]; then
+  echo "replay.sh $mode: operand 2 must be the executable j8-release helper, got '$helper'" >&2
+  exit 2
+fi
 case "$mode" in
   build)
     source=$3

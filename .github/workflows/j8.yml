@@ -101,6 +101,12 @@ jobs:
         with:
           name: j8-admission-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-admission
+      # The runner's default docker driver cannot export OCI archives. Use an
+      # isolated BuildKit container builder from a digest-pinned image.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker-container
+          driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
       - name: Build stock OCI archives and apply the frozen scan policy
         run: |
           mkdir "$RUNNER_TEMP/j8-build"
@@ -252,7 +258,7 @@ jobs:
           mkdir "$RUNNER_TEMP/j8-contract"
           sha256sum internal/j8contract/{client,spec}.go api/{openapi,openapi-internal}.yaml |
             jq -Rn '[inputs|split("  ")|{path:.[1],sha256:.[0]}]' > "$RUNNER_TEMP/j8-contract/contract-inputs.json"
-          go test -p 1 -count=1 -json ./internal/api ./internal/j8release ./cmd/j8-release -run '^TestJ8' |
+          go test -p 1 -count=1 -json ./internal/j8contract ./internal/j8release ./cmd/j8-release -run '^TestJ8' |
             tee "$RUNNER_TEMP/j8-contract/contract.jsonl"
           jq -s -e '([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestJ8PostgresHTTPContract/")))]|length)==9 and
             all(.[]; .Action!="fail" and .Action!="skip")' "$RUNNER_TEMP/j8-contract/contract.jsonl" >/dev/null
@@ -337,7 +343,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
           mkdir "$RUNNER_TEMP/j8-replay"
-          bash deploy/j8/replay.sh build "$GITHUB_WORKSPACE/j8-reviewed-verifier" "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-replay/j8-offline-replay-linux-amd64.tar.gz"
+          bash deploy/j8/replay.sh build "$RUNNER_TEMP/j8-release" "$GITHUB_WORKSPACE/j8-reviewed-verifier" "$RUNNER_TEMP/j8-replay/j8-offline-replay-linux-amd64.tar.gz"
           bash deploy/j8/replay.sh verify "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-replay/j8-offline-replay-linux-amd64.tar.gz" "$RUNNER_TEMP/j8-replay"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && !cancelled() }}

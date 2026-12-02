@@ -57,6 +57,14 @@ if [[ "$mode" == rescan ]]; then
   export DOCKER_CONFIG="$work/anonymous"
   mkdir "$DOCKER_CONFIG"
 fi
+if [[ "$mode" == build ]]; then
+  # The docker driver cannot export OCI archives. Fail before building otherwise.
+  driver=$(docker buildx inspect | awk '$1 == "Driver:" && !seen { print $2; seen = 1 }')
+  if [[ "$driver" != docker-container ]]; then
+    echo "J8 OCI export requires a docker-container buildx builder, found '${driver:-none}'" >&2
+    exit 1
+  fi
+fi
 blocked=0
 for role in runtime worker; do
   image="ghcr.io/$owner/distributed-durable-workflow-engine-$role"
