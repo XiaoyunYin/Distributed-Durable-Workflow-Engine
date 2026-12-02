@@ -8,6 +8,53 @@ through PostgreSQL, Kafka delivers task notices, and Python workers run
 activities. Durable claims, receipts and approval grants let the engine
 recover progress and surface uncertain external actions for reconciliation.
 
+**Stack:** Go, PostgreSQL, Kafka, Kubernetes (kind), Python, Terraform/AWS,
+GitHub Actions, OpenTelemetry/Prometheus.
+
+## Results at a glance
+
+Each row links to its committed, reviewed record and states the conditions it
+holds under. None of these is a production, capacity or independent-host claim.
+Details follow in [Measured results](#measured-results) and the
+[claim-to-evidence map](experiments/portfolio/recruiter/claim-evidence.md).
+
+| Result | Headline | Conditions | Record |
+| --- | --- | --- | --- |
+| Kubernetes lifecycle faults | 160 of 161 episodes passed (one retained invalid); 118,038 accepted submissions; zero lost or duplicated accepted submissions, zero stale result commits | Single-node kind on one GitHub-hosted runner per job. Rollouts, process kills, worker scale-down and voluntary eviction under a PodDisruptionBudget. Synthetic short and long workflows; 5 matched baseline/treatment pairs per core event and duration, 3 episodes per coverage event | [Lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md#safety) |
+| Graceful worker drain | Abandoned attempts fell from 39 of 58 active (baseline) to 0 of 59 (drain enabled) | Same single-node kind setup; 15 valid matched short-workflow pairs, 5 each for worker rollout, scale-down and voluntary eviction | [Paired episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json) |
+| Recovery clocks by fault cell | Intervention-to-replacement, first-progress and terminal clocks for 35 fault cells (161 episodes). Example: short-workflow worker scale-down terminal median 57.918-58.434 s baseline vs 0.882-0.987 s with drain, over 19 and 20 affected workflows | Same single-node kind campaign. Ranges are per-episode medians (percentiles are not pooled across episodes). One node, so no node-loss recovery | [Recovery clocks](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md) |
+| Lease recovery | 60 takeovers, 60 useful recoveries, 180 fenced stale-owner writes, zero false takeovers | Single-host Docker Desktop/WSL2 process faults; 60 crash or pause episodes, 10 per fault and lease-setting combination, one affected workflow each | [Lease study](experiments/m7/dur027/results.json) |
+| Scheduler sweep | At 2 workflows/s offered: one scheduler completed a median 1.37-1.64 workflows/s, two schedulers 1.97-1.98 | Single-host Docker Desktop/WSL2 engine harness; four fixed worker processes, 3 runs per configuration, 24 measured workflows per run | [Scheduler sweep](experiments/m7/dur026/results.json) |
+| Checkpoint trade-off | Every-chunk checkpointing took 7.6x the boundary-only median completion time and cut median replay by 99 chunks | Single-host Docker Desktop/WSL2; 200-chunk activity, in-process panic, 3 runs per checkpoint setting | [Checkpoint study](experiments/m7/dur028/results.json) |
+| Dispatch comparison | Median terminal latency 35.6 ms with direct PostgreSQL notification vs 51.4 ms via Kafka; ready-to-claim comparison unresolved | Single-host Docker Desktop/WSL2; one pure activity per workflow, 3 runs per configuration, 24 measured workflows per run | [Dispatch comparison](experiments/m7/dur035/results.json) |
+| Safeguard ablations | Within-profile spreads of 11.7% to 15.8% left the safeguard cost unresolved; negative controls exposed missing history, delayed dispatch without the outbox, and stale-owner writes | Single-host Docker Desktop/WSL2 engine harness; eight-step pure workflow, 3 runs per profile, 24 measured workflows per run | [Safeguard ablations](experiments/m7/dur034/results.json) |
+| Lease fencing on AWS | The original worker's late result was rejected as `STALE_ATTEMPT` in the preserved-process network-isolation episode | Four-arm AWS single-region campaign; controller-started cold standby, shared dependency host; one episode of this arm committed | [Network isolation episode](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) |
+| Load envelope | Cells at 7.136 offered workflows/s passed in 3 of 3 jobs; every job recorded a drain failure from 14.272 workflows/s up. The continuous episode stepping from the 7.136 hold to 24.331 workflows/s expired its 600 s drain in all 3 jobs, so none qualified for a soak observation | Synthetic short workload; single-node kind with PostgreSQL, Kafka and workers colocated on each of 3 GitHub-hosted runners, admission disabled | [Load-envelope results](experiments/portfolio/load-envelope/j2-load-envelope-v1/results.md) |
+| Workflow-deadline alerting | During a 298.018 s worker outage, oldest-claimable and deadline-budget alerts fired 30.246 s and 95.246 s after scale-down and cleared 575.246 s and 645.246 s after restore. 13,302 of 19,268 accepted workflows met the 2.854 s deadline | One campaign at 7.136100570066256 offered workflows/s; single-node kind on one shared GitHub-hosted runner, admission disabled | [Alerting results](experiments/portfolio/observability/j3-r426-46122607713/results.md#registered-claim) |
+| PostgreSQL restore | Restored from base backup and archived WAL after three witnessed volume deletions; recovered and new work reconciled in 71.059-71.506 s | 3 drills on one GitHub-hosted runner with one kind node; PostgreSQL and Kafka beside kind. Each drill lost the three acknowledged markers past the archive boundary | [Restore results](experiments/portfolio/postgres-restore/results.md) |
+| Public API authentication | All 389 registered controls passed in the complete reviewed qualification: 379 HTTP controls returned the expected status and 10 had no HTTP status | Registered single-host fixture, one kind node, one Kafka partition per topic | [Authentication results](experiments/portfolio/public-api-auth/46307787503/results.md) |
+| Recovery with a recorded provider | All 33 cells passed. With the retry policy off, in 3 of 3 pre-receipt worker kills the provider was invoked again once; in 3 of 3 post-receipt kills it was not called again within the observation window. Every successful cell had one accepted receipt and one consumption | Recorded provider stub, not a live LLM. Single-node kind on one GitHub-hosted runner, 3 repeats per cell, one Kafka partition. At-least-once provider calls, not exactly-once side effects | [Core cells](experiments/portfolio/recorded-llm-recovery/j4-46849750378-1/results.md#core-cells-b2-policy-off) |
+| Provider retry policy | With the opt-in policy, provider work stayed within four durable reservations per step across scripted worker restarts; after each of 3 exhausted steps no additional calls were observed during redelivery and the observation window | Same recorded stub and runner; six scripted fault sequences, seed 37, 2,000 ms HTTP deadline, 3 repeats per cell | [Provider-resilience cells](experiments/portfolio/recorded-llm-recovery/j4-46849750378-1/results.md#b2-provider-resilience-cells-opt-in-policy-on) |
+| Mutation gate | The manifest declares 1,411 cases at commit `dbc6ba9` | Declarations, not executions; the historical runs are listed under [Correctness evidence](#correctness-evidence) | [Manifest](mutations/manifest.json) |
+
+## Repository map
+
+| Path | Contents |
+| --- | --- |
+| `cmd/` | Go binaries: the runtime, fault checker and fixtures, load generators and per-study tools |
+| `internal/` | Engine, state store, transport, effects, incident logic, reference model, invariant checker and fault-harness packages |
+| `python/` | Python activity workers, shared contracts and the incident-agent code |
+| `api/` | Public API reference and partition-map vectors |
+| `migrations/`, `sink-migrations/` | Numbered PostgreSQL schema migrations for the engine and the cooperating sink |
+| `deploy/` | Local Compose stack, kind/Kubernetes manifests and overlays, the Terraform AWS topology and the runtime switch registry |
+| `scripts/` | Bootstrap, CI, evidence, link-check and campaign tooling |
+| `tests/` | Python and integration tests and fault-test fixtures |
+| `mutations/` | Mutation manifest, gate rules and committed result snapshots |
+| `experiments/` | Protocols and committed evidence; `experiments/portfolio/` holds the reviewed results above |
+| `campaign/` | Kubernetes campaign definitions |
+| `demos/` | Scripted demo recording and its tape |
+| [`DESIGN.md`](DESIGN.md) | Design document and known limitations |
+
 ## Architecture
 
 ```mermaid
@@ -36,7 +83,8 @@ DBOS, Restate and AWS Step Functions.
   commits**, including in the retained invalid episode. The exercised faults
   were rollouts, process kills, worker scale-down, and voluntary eviction
   under a PodDisruptionBudget. [Lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md#safety)
-  · [Episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json).
+  · [Episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json)
+  · [Recovery clocks by fault cell](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md).
 - **Graceful worker drain.** On the same single-host kind setup, abandoned
   attempts fell from **39 of 58** active at intervention in the baseline
   to **0 of 59** with drain enabled. The totals join 15 valid matched pairs
@@ -102,18 +150,20 @@ capacity and independent-host recovery unevaluated.
 
 ## Correctness evidence
 
-The [mutation manifest](mutations/manifest.json) declares **1,381 cases** in
-this source tree. The committed reports are earlier snapshots. The
+The [mutation manifest](mutations/manifest.json) declares **1,411 cases** at
+commit `dbc6ba9`. That counts declarations, not executions. The committed
+reports are earlier snapshots. The
 [PowerShell report](mutations/results-powershell.json) records 18 passing
-cases, including 17 behavioral detections and one configuration tripwire, in
-one hosted run. The [Bash report](mutations/results-bash.json) records 58
-passing cases against an earlier working-tree overlay. The reports cover
-their respective case sets. Current CI checks each shell's manifest coverage
+cases at commit `4f98911`, including 17 behavioral detections and one
+configuration tripwire, in one hosted run. The
+[Bash report](mutations/results-bash.json) records 58 passing cases at commit
+`cf10bef` against a working-tree overlay. The reports cover their respective
+case sets. Current CI checks each shell's manifest coverage
 and requires the expected detection with a passing baseline.
 [Gate rules](mutations/README.md).
 
-Source inventory for this tree contains **430 Go test functions, 4 Go fuzz
-targets and 826 Python test functions**. These are counts of declarations in
+Source inventory at commit `dbc6ba9` contains **681 Go test functions, 4 Go
+fuzz targets and 1,350 Python test functions**. These are counts of declarations in
 tracked sources. They include build-tagged files and exclude generated test
 instances such as parametrized cases.
 
