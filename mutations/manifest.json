@@ -11773,6 +11773,38 @@
       "requires_database": false
     },
     {
+      "id": "j3-exporter-verify-build-head",
+      "kind": "behavioral",
+      "file": "scripts/j3_build_exporter.sh",
+      "old": "    bash \"$(dirname \"${BASH_SOURCE[0]}\")/j3_export_source.sh\" \"$build_head\" \"$src\"",
+      "new": "    src=. # mutation: verify builds the current tree instead of the locked commit",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "experiments/portfolio/observability/test_j3_build_exporter.py::test_verify_builds_from_an_export_of_the_locked_commit"
+      ],
+      "expected": "assert context != \".\"",
+      "requires_database": false
+    },
+    {
+      "id": "j3-exporter-build-head-missing",
+      "kind": "behavioral",
+      "file": "scripts/j3_export_source.sh",
+      "old": "if ! git cat-file -e \"$build_head^{commit}\"; then",
+      "new": "if false; then # mutation: missing build_head is not detected up front",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "experiments/portfolio/observability/test_j3_build_exporter.py::test_verify_fails_closed_when_the_locked_commit_is_missing"
+      ],
+      "expected": "assert \"not available\" in result.stderr",
+      "requires_database": false
+    },
+    {
       "id": "k4b1-witness-fail-open",
       "kind": "behavioral",
       "file": "python/workers/k4_witness.py",
