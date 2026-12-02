@@ -1,0 +1,14 @@
+{
+  "missing-call": {
+    "reason": "MISSING_CALL",
+    "status": "invalid"
+  },
+  "missing-history": {
+    "reason": "MISSING_HISTORY",
+    "status": "invalid"
+  },
+  "missing-reservation": {
+    "reason": "MISSING_RESERVATION",
+    "status": "invalid"
+  }
+}
