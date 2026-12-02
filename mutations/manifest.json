@@ -10105,6 +10105,24 @@
       "requires_database": false
     },
     {
+      "id": "j4-r497-witness-settle",
+      "kind": "behavioral",
+      "file": "deploy/j4/cells.py",
+      "old": "if witness_caught_up(sample[\"db\"], read_jsonl(self.t.broker_file)):",
+      "new": "if True:  # mutation: take the final observation without waiting for the Kafka witness",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_campaign.py::test_final_observation_waits_for_the_witness_to_sample_the_durable_offset",
+        "-q"
+      ],
+      "expected": "BROKER_COMMITTED_OFFSET",
+      "requires_database": false
+    },
+    {
       "id": "k3b-b63-command-run",
       "kind": "behavioral",
       "file": "scripts/dur053_sustained.py",
