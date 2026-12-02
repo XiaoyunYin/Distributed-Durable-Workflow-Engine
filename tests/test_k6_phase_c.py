@@ -995,6 +995,54 @@ def test_phase_c_trace_host_pre_auth_exit_requires_server_log(
         assert "[TRUNCATED]" in witness["lines"]
 
 
+@pytest.mark.parametrize("variant", ["own_session", "other_session"])
+def test_phase_c_pre_auth_receipt_stays_in_own_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    # Two pre-auth backends vanish in one sample and both sessions appear in the
+    # logs. The first backend's peer has a receipt line, but in the second
+    # backend's session; that line must not prove the first backend's exit.
+    host = "172.18.0.1"
+    clock = TraceClock()
+    backends = [
+        {
+            **trace_backend(pid, start="1970-01-01T00:01:40.010000Z"),
+            "client_addr": host,
+            "client_port": 45678 + pid - 42,
+        }
+        for pid in (42, 43)
+    ]
+    trace, _ = synthetic_trace(
+        tmp_path,
+        monkeypatch,
+        trace_snapshot(50_000, *backends, server="engine"),
+        trace_snapshot(100_000, server="engine"),
+        clock=clock,
+    )
+    smoke: Any = trace.smoke
+    smoke.trace_host = host
+    first_session = "2a" if variant == "own_session" else "2b"
+    receipt = "00000 100.020|LOG:  connection received: host={host} port={port}"
+    smoke.startup_logs.return_value = "\n".join(
+        [
+            f"dur053-k6 64.2b {host}(45679) " + receipt.format(host=host, port=45679),
+            f"dur053-k6 64.{first_session} {host}(45678) " + receipt.format(host=host, port=45678),
+            "dur053-k6 64.ffff [local] 00000 100.101|LOG:  dur053-k6 startup trace checkpoint",
+        ]
+    )
+    if variant == "own_session":
+        sample_synthetic(trace, "engine")
+        outcomes = trace.startups[0]["terminal_startups"]
+        assert [outcome["pid"] for outcome in outcomes] == [42, 43]
+        return
+    try:
+        sample_synthetic(trace, "engine")
+    except SmokeFailure as error:
+        assert str(error) == "DB_STARTUP_VANISHED_ENGINE"
+    else:
+        pytest.fail("accepted invalid pre-auth exit evidence")
+
+
 def test_phase_c_engine_startup_logs_read_container_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
     smoke = Mock(spec=Deployment, trace_host="172.18.0.1", env={})
     receipt = (
