@@ -181,6 +181,9 @@ func TestPromotionLostL1Postgres(t *testing.T) {
 			}
 			ledger, path := promotionTestLedger(t)
 			dir := t.TempDir()
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			d := promotionCell{cell: j10.Cell{Cut: cut}, scope: scope, ledger: ledger, p: drillPaths{secret: dir},
 				sourceStore: source, targetStore: target, old: promotionTestDatabase(t, source), newDB: promotionTestDatabase(t, target)}
 			d.topo.Primary.Name, d.topo.Standby.Name = ledger.Header().Source, ledger.Header().Target
