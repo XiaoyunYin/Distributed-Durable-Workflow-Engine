@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -182,7 +183,8 @@ func (d *promotionCell) seedStandby(ctx context.Context, gateway string, ca cont
 	args = append(args, db.target.Image, "-D", promotionData, "--wal-method=stream", "--write-recovery-conf", "--manifest-checksums=SHA256",
 		"--slot="+j10.Slot, "--create-slot", "--dbname=service=j10_replication")
 	if _, err = h.docker(ctx, args...); err != nil {
-		return j10.OperationError("take the physical streaming base backup", err)
+		// R492: retain an allowlisted class of the captured output, never the output.
+		return j10.OperationError(j10.ClassifyBaseBackup(commandStderr(err)).Message("take the physical streaming base backup"), err)
 	}
 	targetArgs := h.promotionPGArgs(d.cell.ID, db.target, secret, true)
 	targetArgs = append(append(append([]string{}, targetArgs[:2]...), "--user=postgres"), targetArgs[2:]...)
@@ -221,6 +223,17 @@ func (d *promotionCell) seedStandby(ctx context.Context, gateway string, ca cont
 	})
 	return j10.OperationError("wait for readable primary and standby WAL", err)
 }
+
+// commandStderr returns the standard error a failed command captured. It is
+// private diagnostic input for classification and must not be rendered.
+func commandStderr(err error) []byte {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.Stderr
+	}
+	return nil
+}
+
 func (d *promotionCell) setPolicy(ctx context.Context, c *pgx.Conn, want j10.CommitPolicy) error {
 	if want != j10.PromotedPolicy() && want != d.cell.PrimaryPolicy() {
 		return errors.New("unregistered commit policy")
