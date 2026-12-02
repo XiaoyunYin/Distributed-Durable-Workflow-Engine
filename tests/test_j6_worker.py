@@ -314,6 +314,24 @@ def test_kafka_fetch_is_single_lane_bounded(monkeypatch):
     parse.assert_called_once_with(b"raw", 17)
 
 
+def test_j6_empty_fetch_requires_broker_reply_at_log_end():
+    source = j6.StaticKafka.__new__(j6.StaticKafka)
+    source.client = Mock()
+    source.client.cluster.leader_for_partition.return_value = None
+    lane = TopicPartition(j6.TOPIC, 1)
+    assert source.fetch(lane, 17) is None and not source.empty_at_end
+    source.client.cluster.leader_for_partition.return_value = 1
+    source.client.ready.return_value = True
+    future = source.client.send.return_value
+    future.failed.return_value = False
+    future.succeeded.return_value = True
+    future.value.topics = [(j6.TOPIC, [(1, 0, 18, 18, [], b"")])]
+    assert source.fetch(lane, 17) is None and not source.empty_at_end, (
+        "J6 accepted a false empty read"
+    )
+    assert source.fetch(lane, 18) is None and source.empty_at_end
+
+
 def test_kafka_rejects_offset_gap_and_discards_buffer():
     builder = DefaultRecordBatchBuilder(2, 0, False, -1, -1, -1, 1024)
     builder.append(0, 1, b"first", b"a", [])

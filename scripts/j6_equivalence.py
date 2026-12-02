@@ -271,7 +271,7 @@ def compare(kafka, pg, pins):
     }
 
 
-def collect(context, namespace, selector, arm, execution_id, observations):
+def collect(context, namespace, selector, arm, execution_id, observations, siblings=None):
     def kubectl(*args):
         return subprocess.run(
             ["kubectl", "--context", context, "-n", namespace, *args],
@@ -336,6 +336,13 @@ def collect(context, namespace, selector, arm, execution_id, observations):
         )
 
     match(generation(before), generation(pods()), "POD_GENERATION_CHANGED", namespace)
+    if siblings is not None:
+        require(
+            set(siblings) == {"postgres", "kafka"} and not (siblings.keys() & roles.keys()),
+            "SIBLING_ROLE_COVERAGE",
+            namespace,
+        )
+        roles.update(siblings)
     return {"arm": arm, "execution_id": execution_id, "roles": roles, "observations": observations}
 
 

@@ -426,6 +426,7 @@ class StaticKafka:
         return self.positions[lane]
 
     def fetch(self, lane: Any, offset: int) -> Any:
+        self.empty_at_end = False
         leader = self.client.cluster.leader_for_partition(lane)
         if leader is None or leader < 0:
             update = self.client.cluster.request_update()
@@ -454,13 +455,15 @@ class StaticKafka:
             self.client.close(leader)
             raise DeliveryError("J6 single-lane fetch timed out")
         [(topic, partitions)] = future.value.topics
-        [(partition, error, _highwater, _stable, _aborted, raw)] = partitions
+        [(partition, error, highwater, _stable, _aborted, raw)] = partitions
         if error:
             self.client.cluster.request_update()
             raise for_code(error)()
         if topic != lane.topic or partition != lane.partition:
             raise DeliveryError("J6 fetch returned a different lane")
-        return first_record(raw, offset)
+        record = first_record(raw, offset)
+        self.empty_at_end = record is None and highwater == offset
+        return record
 
     def acknowledge(self, lane: Any, offset: int, _permit: dict[str, Any]) -> bool:
         next_offset = offset + 1
@@ -480,6 +483,7 @@ class StaticKafka:
 
 def run_kafka_slot(brokers: str, config: Config, slot: Slot) -> None:
     source = None
+    empty_positions: dict[int, int] = {}
     first = 0
     while slot.lifecycle.can_start():
         try:
@@ -500,6 +504,17 @@ def run_kafka_slot(brokers: str, config: Config, slot: Slot) -> None:
                 )
                 record = source.fetch(lane, offset)
                 if record is None:
+                    if source.empty_at_end and empty_positions.get(lane.partition) != offset:
+                        empty_positions[lane.partition] = offset
+                        slot.ledger.record(
+                            "fetch_empty",
+                            {
+                                "slot": slot.number,
+                                "lane": lane.partition,
+                                "offset": offset,
+                                "transport": "kafka",
+                            },
+                        )
                     continue
                 headers = dict(record.headers)
                 event_id = (headers.get("event-id") or b"").decode()

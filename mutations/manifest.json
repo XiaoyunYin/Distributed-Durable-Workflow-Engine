@@ -4210,6 +4210,420 @@
       "requires_database": false
     },
     {
+      "id": "j6-i4-head",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "COMMIT.fullmatch(head) and head == event_head == registration[\"head\"]",
+      "new": "COMMIT.fullmatch(head) and head == registration[\"head\"]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_exact_head"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-retry",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "require(attempt == \"1\", \"J6 refuses hosted retries\")",
+      "new": "require(True, \"J6 refuses hosted retries\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_retries_refused"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-branch",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "and BRANCH.fullmatch(ref),",
+      "new": ",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_main_and_pr_refused"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-candidate-pin",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "    require(registration[\"pins\"] == candidate(), \"J6 source inventory pin mismatch\")\n    require(",
+      "new": "    require(True, \"J6 source inventory pin mismatch\")\n    require(",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_source_pin_refused"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-campaign-id",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "campaign = f\"{prefix}-{head[:12]}-{run}-{job}\"",
+      "new": "campaign = f\"{prefix}-{head[:12]}-{run}\"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_campaign_ids"
+      ],
+      "expected": "J6 reused a campaign ID",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-arm-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "ARM_ORDERS = ((\"kafka\", \"pg\"), (\"pg\", \"kafka\"), (\"kafka\", \"pg\"))",
+      "new": "ARM_ORDERS = ((\"kafka\", \"pg\"), (\"kafka\", \"pg\"), (\"kafka\", \"pg\"))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_arm_order"
+      ],
+      "expected": "J6 arm order drift",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-database-recreate",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "f'DROP DATABASE IF EXISTS \"{self.db}\" WITH (FORCE);\\n'",
+      "new": "f'-- no database drop for {self.db}\\n'",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_recreate_database"
+      ],
+      "expected": "J6 skipped drop database",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-ledger-retention",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "path.is_file() and path.read_bytes().startswith(before),",
+      "new": "path.is_file(),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_ledger_retention"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-marker-retention",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "require(not path.exists(), \"J6 consumed marker was rearmed across replacement\")",
+      "new": "require(True, \"J6 consumed marker was rearmed across replacement\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_consumed_marker_retention"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-witness-generation",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "require(actual == expected, \"J6 unrelated pod or witness generation changed\")",
+      "new": "require(True, \"J6 unrelated pod or witness generation changed\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_witness_generation_must_span_arm"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-budget-stop",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "require(total <= CAP[job] * 60, \"J6 job budget stop\")",
+      "new": "require(True, \"J6 job budget stop\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_budget_stop"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-total-budget-stop",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "\n        <= TOTAL_CAP * 60\n",
+      "new": "\n        <= (TOTAL_CAP + 1000) * 60\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_total_budget_stop"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-warmup-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "require(len(residual) <= 10, \"PRE_OUTAGE_NOT_DRAINED\")",
+      "new": "require(True, \"PRE_OUTAGE_NOT_DRAINED\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_warmup_residual_counts_crossing_arrivals"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-backlog-floor",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "require(len(backlog) >= 200, \"BACKLOG_BELOW_FLOOR\")",
+      "new": "require(True, \"BACKLOG_BELOW_FLOOR\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_backlog_floor"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-quiet-reset",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "if quiet is None or samples[quiet][\"fingerprint\"] != row[\"fingerprint\"]:",
+      "new": "if quiet is None:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_quiet_resets_on_new_disposition"
+      ],
+      "expected": "J6 quiet survived a changed fingerprint",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-packet-cap",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "if destination.stat().st_size > PACKET_CAP:\n        size = destination.stat().st_size",
+      "new": "if False:\n        size = destination.stat().st_size",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_compressed_packet_cap"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-empty-lane-proof",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "self.empty_at_end = record is None and highwater == offset",
+      "new": "self.empty_at_end = record is None",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_j6_empty_fetch_requires_broker_reply_at_log_end"
+      ],
+      "expected": "J6 accepted a false empty read",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-tag-only-image",
+      "kind": "behavioral",
+      "file": "scripts/j6_overlay.py",
+      "old": "if not re.fullmatch(r\"[^@\\s]+@sha256:[0-9a-f]{64}\", image):\n        raise ValueError(\"J6 image requires an immutable manifest digest\")",
+      "new": "if \"@\" not in image:\n        return image",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_render_rejects_tag_only"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-qualification-first-attempt",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "and receipt[\"run_attempt\"] == 1",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_qualification_receipt_pins"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-qualification-archive",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "and path_digest(archive) == receipt[\"packet_sha256\"],",
+      "new": ",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_qualification_receipt_pins"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-cleanup-volume",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "not (errors or residual or volumes or self.forwarders)",
+      "new": "not (errors or residual or self.forwarders)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_cleanup_rejects_residual_volume"
+      ],
+      "expected": "J6 cleanup accepted a retained job-owned volume",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-paired-obligations",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "(not deltas[0] or pending[1]) and (not deltas[1] or pending[0]),",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_paired_baseline_obligations"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i4-exact-screen",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "minimum * Fraction(3, 5)",
+      "new": "minimum * (Fraction(3, 5) + Fraction(1, 10**8))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_full_grid_and_schedule"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
       "id": "k2b-demand-isolated-process",
       "kind": "behavioral",
       "file": "cmd/runtime/lifecycle.go",
