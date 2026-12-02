@@ -92,6 +92,14 @@ def json_data(document: object) -> bytes:
     return json.dumps(document).encode()
 
 
+PREVIOUS_STATUS_SECONDS = 30
+PREVIOUS_POLL_SECONDS = 1.0
+PREVIOUS_LOG_ATTEMPTS = 3
+PREVIOUS_LOG_RETRY_SECONDS = 2.0
+_monotonic = time.monotonic
+_sleep = time.sleep
+
+
 class Smoke:
     database = DATABASE
     inputs_schema = "dur053.k6-phase-b-inputs.v1"
@@ -195,6 +203,117 @@ class Smoke:
 
     def k(self, stage: str, *args: str, **kwargs) -> bytes:
         return self.command(stage, "kubectl", "--context", f"kind-{CLUSTER}", *args, **kwargs)
+
+    def previous_container_log(
+        self,
+        prefix: str,
+        stage: str,
+        pod: str,
+        container: str,
+        container_id: str,
+        *log_args: str,
+        timeout: float = 8,
+    ) -> bytes:
+        """Read `kubectl logs --previous` for a container this run just killed.
+
+        The kubelet can publish the replacement container (restartCount up) before it
+        records the terminated one in lastState, and `--previous` fails until then.
+        Wait for `lastState.terminated.containerID` to name the killed container, then
+        read with a bounded retry. Every failed attempt and the last status snapshot are
+        retained; exhausting either bound still fails closed.
+        """
+        wanted = container_id.split("://", 1)[-1]
+        stem = f"{pod}-{container}-{wanted[:12]}"
+        deadline = _monotonic() + PREVIOUS_STATUS_SECONDS
+        while True:
+            document = json.loads(
+                self.k(
+                    f"{prefix}_PREVIOUS_STATUS",
+                    "-n",
+                    self.namespace,
+                    "get",
+                    "pod",
+                    pod,
+                    "-o",
+                    "json",
+                    timeout=4,
+                )
+            )
+            statuses = [
+                status
+                for status in document.get("status", {}).get("containerStatuses", [])
+                if status.get("name") == container
+            ]
+            published = (statuses[0] if statuses else {}).get("lastState", {}).get("terminated", {})
+            if str(published.get("containerID", "")).split("://", 1)[-1] == wanted:
+                break
+            if _monotonic() >= deadline:
+                self.evidence.write(
+                    f"previous-status-{stem}.json",
+                    {
+                        "expected_container_id": wanted,
+                        "container_statuses": [
+                            {
+                                key: status.get(key)
+                                for key in (
+                                    "name",
+                                    "state",
+                                    "lastState",
+                                    "restartCount",
+                                    "containerID",
+                                )
+                            }
+                            for status in statuses
+                        ],
+                    },
+                )
+                raise SmokeFailure(f"{prefix}_PREVIOUS_STATUS_NOT_PUBLISHED")
+            _sleep(PREVIOUS_POLL_SECONDS)
+        attempts: list[dict] = []
+        for attempt in range(1, PREVIOUS_LOG_ATTEMPTS + 1):
+            exit_status: int | None = None
+            stderr = b""
+
+            def capture_status(status: int | None, output: bytes) -> None:
+                nonlocal exit_status, stderr
+                exit_status, stderr = status, output
+
+            try:
+                result = self.k(
+                    stage,
+                    "-n",
+                    self.namespace,
+                    "logs",
+                    pod,
+                    "-c",
+                    container,
+                    *log_args,
+                    "--previous",
+                    timeout=timeout,
+                    capture_status=capture_status,
+                )
+            except SmokeFailure as error:
+                diagnostic = stderr.decode(errors="replace")
+                try:
+                    self.evidence.check(stderr)
+                    self.evidence.check(diagnostic.encode())
+                except SmokeFailure:
+                    diagnostic = "[redacted by credential scan]"
+                attempts.append(
+                    {
+                        "attempt": attempt,
+                        "reason": self.evidence.safe_reason(error),
+                        "exit_status": exit_status,
+                        "stderr": diagnostic,
+                    }
+                )
+                self.evidence.write(f"previous-log-attempts-{stem}.json", attempts)
+                if attempt == PREVIOUS_LOG_ATTEMPTS:
+                    raise
+                _sleep(PREVIOUS_LOG_RETRY_SECONDS)
+            else:
+                return result
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def create(self, stage: str, manifest: dict) -> None:
         if manifest["kind"] == "Pod":
