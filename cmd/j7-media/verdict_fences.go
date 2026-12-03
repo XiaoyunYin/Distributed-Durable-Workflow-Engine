@@ -87,7 +87,7 @@ func (d drillInputs) checkFences(x map[string]restoreledger.Exchange) error {
 	s := owner.Source
 	f := worker.Source
 	if s.Scope.Workflow != held.WorkflowID || int(s.Scope.Partition) != held.Partition || s.Lease.Owner != held.Owner ||
-		s.Lease.Epoch != held.Epoch || !s.Lease.Expires.After(s.DBTime) ||
+		s.Lease.Epoch != held.Epoch || s.Lease.LeaseNonce != held.LeaseNonce || !s.Lease.Expires.After(s.DBTime) ||
 		owner.Successor.PartitionID != s.Scope.Partition || owner.Successor.OwnerID == "" ||
 		owner.Successor.OwnerID == held.Owner || owner.Successor.Epoch <= held.Epoch ||
 		f.Scope.Workflow != claim.WorkflowID || f.Attempt.Node != claim.NodeID || f.Attempt.Number != 1 ||
@@ -128,7 +128,7 @@ func (d drillInputs) checkFences(x map[string]restoreledger.Exchange) error {
 			return fmt.Errorf("missing or invalid fenced exchange %s", want.id)
 		}
 	}
-	oldLease := restoreledger.LeaseRef{PartitionID: s.Scope.Partition, OwnerID: s.Lease.Owner, Epoch: s.Lease.Epoch}
+	oldLease := restoreledger.LeaseRef{PartitionID: s.Scope.Partition, OwnerID: s.Lease.Owner, Epoch: s.Lease.Epoch, LeaseNonce: s.Lease.LeaseNonce}
 	oldClaim := restoreledger.ClaimRef{NodeID: f.Attempt.Node, Iteration: f.Attempt.Iteration,
 		Attempt: f.Attempt.Number, TokenSHA256: f.Attempt.TokenSHA}
 	if !leaseEquals(x["j7-owner-stale"].Operation.Lease, oldLease) ||

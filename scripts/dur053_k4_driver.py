@@ -699,7 +699,7 @@ class K4Driver:
             "created_at,updated_at,"
             "encode(sha256(convert_to(COALESCE(claim_token::text,''),'UTF8')),'hex') "
             "AS token_hash FROM engine.activity_attempts",
-            "history": 'SELECT h.*, k."order",k.partition,k.owner,k.epoch,k.session '
+            "history": 'SELECT h.*, k."order",k.partition,k.owner,k.epoch,k.session,k.lease_nonce '
             "FROM engine.transition_history h JOIN engine.k4_history_order k USING(transition_id)",
             "leases": "SELECT * FROM engine.k4_lease_audit",
             "claim_audit": 'SELECT * FROM engine.k4_claim_audit ORDER BY "order"',
@@ -1353,7 +1353,7 @@ class K4Driver:
             require(len(candidates) == 1, "k4-db-container-session-ambiguous")
             candidates[0]["session"] = raw["session"]
         timeline = dict(
-            schema="dur053.k4-timeline.v1",
+            schema="dur053.k4-timeline.v2",
             episode=cell["episode"],
             namespace=ns,
             sessions=sessions,
@@ -1415,6 +1415,7 @@ class K4Driver:
                 partition=raw["partition"],
                 owner=raw["owner"],
                 epoch=raw["epoch"],
+                lease_nonce=raw["lease_nonce"],
                 scheduler_epoch=raw["scheduler_epoch"],
                 actor_kind=raw["actor_kind"],
                 revision=raw["revision"],
@@ -1527,6 +1528,7 @@ class K4Driver:
                         "partition",
                         "owner",
                         "epoch",
+                        "lease_nonce",
                         "session",
                         "transaction",
                     )
@@ -1743,7 +1745,7 @@ class K4Driver:
             )
         docs = dict(
             timeline=timeline,
-            leases=dict(schema="dur053.k4-lease-audit.v1", episode=cell["episode"], rows=leases),
+            leases=dict(schema="dur053.k4-lease-audit.v2", episode=cell["episode"], rows=leases),
             confirmation=confirmation,
             arrivals=dict(schema="dur053.k4-arrivals.v1", episode=cell["episode"], rows=arrivals),
             kafka=dict(

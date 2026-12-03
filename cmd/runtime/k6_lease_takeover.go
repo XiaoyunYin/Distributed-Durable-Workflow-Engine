@@ -65,7 +65,7 @@ func configureK6LeaseTakeover(options *engine.ServeOptions) error {
 			if err != nil || !acquired {
 				return lease, acquired, nil, err
 			}
-			ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+			ref := lease.Ref()
 			fields := k6LeaseFields(ref, wf.WorkflowID, wf.Revision, backend)
 			fields.Objects["cell"] = cell
 			fields.Objects["transaction"] = xid
@@ -87,7 +87,7 @@ func k6LeaseFields(ref state.LeaseRef, workflow string, revision int64, backend 
 		Key: workflow, Invocation: state.NewID(),
 		Objects: map[string]string{
 			"cell": "hook-5", "partition": strconv.Itoa(int(ref.PartitionID)),
-			"owner": ref.OwnerID, "epoch": strconv.FormatInt(ref.Epoch, 10),
+			"owner": ref.OwnerID, "epoch": strconv.FormatInt(ref.Epoch, 10), "lease_nonce": ref.LeaseNonce,
 			"revision": strconv.FormatInt(revision, 10), "backend_pid": strconv.Itoa(backend.PID),
 			"backend_start_us": strconv.FormatInt(backend.StartUS, 10),
 		},

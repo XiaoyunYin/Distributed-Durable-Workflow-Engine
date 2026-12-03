@@ -94,13 +94,11 @@ func TestM3TransportPersistenceAndFencing(t *testing.T) {
 		t.Fatalf("wakeups = %+v, err=%v", wakeups, err)
 	}
 	wakeupOwner := NewID()
-	claimedWakeups, err := store.ClaimWakeups(ctx, LeaseRef{PartitionID: lease.PartitionID,
-		OwnerID: lease.OwnerID, Epoch: lease.Epoch}, wakeupOwner, 10, time.Minute)
+	claimedWakeups, err := store.ClaimWakeups(ctx, lease.Ref(), wakeupOwner, 10, time.Minute)
 	if err != nil || len(claimedWakeups) != 1 {
 		t.Fatalf("claimed wakeups = %+v, err=%v", claimedWakeups, err)
 	}
-	if err := store.ConsumeWakeup(ctx, LeaseRef{PartitionID: lease.PartitionID,
-		OwnerID: lease.OwnerID, Epoch: lease.Epoch}, claimedWakeups[0].WakeupID, wakeupOwner); err != nil {
+	if err := store.ConsumeWakeup(ctx, lease.Ref(), claimedWakeups[0].WakeupID, wakeupOwner); err != nil {
 		t.Fatalf("consume wakeup: %v", err)
 	}
 }
@@ -283,8 +281,7 @@ func createM3Workflow(t *testing.T, ctx context.Context, store *Store, definitio
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := store.ReleaseLease(cleanupCtx, LeaseRef{PartitionID: lease.PartitionID,
-			OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
+		if err := store.ReleaseLease(cleanupCtx, lease.Ref()); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
 			t.Errorf("release M3 fixture lease after setup failure: %v", err)
 		}
 	}()
@@ -341,7 +338,7 @@ func cleanupM3Workflow(t *testing.T, ctx context.Context, store *Store, workflow
 	if _, err := store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID); err != nil {
 		t.Errorf("cleanup definition: %v", err)
 	}
-	if err := store.ReleaseLease(ctx, LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
+	if err := store.ReleaseLease(ctx, lease.Ref()); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
 		t.Errorf("cleanup lease: %v", err)
 	}
 }

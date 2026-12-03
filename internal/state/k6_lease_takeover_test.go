@@ -39,7 +39,7 @@ func TestK6LeaseTakeoverPinsIdleBackendAndFencesOriginalAttempt(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("predecessor acquisition: %v, %v", ok, err)
 	}
-	ref := LeaseRef{PartitionID: int16(p), OwnerID: owner, Epoch: first.Epoch}
+	ref := first.Ref()
 	waiting := StateWaitingActivity
 	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
 		Lease: ref, WorkflowID: workflow, ExpectedRevision: 1,
@@ -105,7 +105,7 @@ func TestK6LeaseTakeoverPinsIdleBackendAndFencesOriginalAttempt(t *testing.T) {
 	if err != nil || wf.Revision != 2 {
 		t.Fatalf("rejected attempt changed workflow revision: %+v, %v", wf, err)
 	}
-	input.Lease = LeaseRef{PartitionID: int16(p), OwnerID: peer, Epoch: successor.Epoch}
+	input.Lease = successor.Ref()
 	var pinned int
 	if _, err := store.CreateAttemptForTakeover(ctx, input, func(backend LeaseTakeoverBackend) (context.Context, error) {
 		pinned = backend.PID

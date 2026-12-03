@@ -103,9 +103,9 @@ var j12Routes = []j12Route{
 	{"history-head", "HEAD", "/v1/workflows/own/history", "", RoutesPublic, 200},
 	{"cancel-request", "POST", "/v1/workflows/own/cancel-request", j12Cancel, RoutesPublic, 202},
 	{"decision", "POST", "/v1/approvals/" + j12IntentID + "/decision", j12Decision, RoutesPublic, 200},
-	{"approval", "POST", "/v1/workflows/own/nodes/root/iterations/0/approval", `{"owner_id":"owner","epoch":1}`, RoutesOperator, 201},
-	{"approval-apply", "POST", "/v1/approvals/" + j12IntentID + "/apply", `{"workflow_id":"own","node_id":"root","intent_id":"` + j12IntentID + `","owner_id":"owner","epoch":1}`, RoutesOperator, 200},
-	{"cancellation-apply", "POST", "/v1/cancellations/" + j12IntentID + "/apply", `{"owner_id":"owner","epoch":1}`, RoutesOperator, 200},
+	{"approval", "POST", "/v1/workflows/own/nodes/root/iterations/0/approval", `{"owner_id":"owner","epoch":1,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}`, RoutesOperator, 201},
+	{"approval-apply", "POST", "/v1/approvals/" + j12IntentID + "/apply", `{"workflow_id":"own","node_id":"root","intent_id":"` + j12IntentID + `","owner_id":"owner","epoch":1,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}`, RoutesOperator, 200},
+	{"cancellation-apply", "POST", "/v1/cancellations/" + j12IntentID + "/apply", `{"owner_id":"owner","epoch":1,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}`, RoutesOperator, 200},
 	// Delivery uses the concrete PostgreSQL store. The matching credential
 	// reaches that dependency check in this unit test.
 	{"delivery", "POST", "/v1/worker-deliveries", `{}`, RoutesWorkerControl, 501},
@@ -177,12 +177,12 @@ func TestJ12MethodListenerCredentialMatrix(t *testing.T) {
 		}
 		if listener == RoutesOperator {
 			path := "/v1/approvals/" + j12IntentID + "/apply"
-			body := `{"intent_id":"` + j12ForeignID + `","workflow_id":"foreign","owner_id":"owner","epoch":1}`
+			body := `{"intent_id":"` + j12ForeignID + `","workflow_id":"foreign","owner_id":"owner","epoch":1,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}`
 			repo.applied = state.ApplyApprovalInput{}
 			if response := j12Request(handler, "POST", path, projected, body); response.Code != 409 || repo.applied.IntentID != "" {
 				t.Fatalf("forged apply target reached storage: %d %+v", response.Code, repo.applied)
 			}
-			if response := j12Request(handler, "POST", path, projected, `{"owner_id":"owner","epoch":1}`); response.Code != 200 ||
+			if response := j12Request(handler, "POST", path, projected, `{"owner_id":"owner","epoch":1,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}`); response.Code != 200 ||
 				repo.applied.IntentID != j12IntentID || repo.applied.WorkflowID != "own" || repo.applied.NodeID != "root" {
 				t.Fatalf("internal apply did not use stored target: %d %+v", response.Code, repo.applied)
 			}

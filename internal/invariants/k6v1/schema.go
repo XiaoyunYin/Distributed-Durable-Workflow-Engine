@@ -19,6 +19,7 @@ const (
 	Boolean      Kind = "bool"
 	Timestamp    Kind = "time"
 	UUID         Kind = "uuid"
+	LeaseNonce   Kind = "lease_nonce"
 	Digest       Kind = "digest"
 	Token        Kind = "token"
 	Presence     Kind = "present"
@@ -35,10 +36,11 @@ type Column struct {
 }
 
 type Relation struct {
-	Name            string
-	Keys            []string
-	Columns         []Column
-	ExcludedColumns []string
+	Name              string
+	Keys              []string
+	Columns           []Column
+	ExcludedColumns   []string
+	captureLeaseNonce bool
 }
 
 type Row map[string]any
@@ -170,8 +172,27 @@ func ValidateRow(spec Relation, row Row) error {
 			return errShape
 		}
 	}
+	if nonce, extended := row["lease_nonce"]; extended {
+		switch spec.Name {
+		case leases:
+			if (row["owner_id"] == nil) != (nonce == nil) {
+				return errShape
+			}
+		case acquisitions:
+			if nonce == nil {
+				return errShape
+			}
+		case "engine.k4_audit", "engine.k4_audit_queue":
+			if (row["owner_id"] == "") != (nonce == nil) {
+				return errShape
+			}
+		}
+	}
+	if nonce, extended := row["claim_nonce"]; extended && (row["state"] == "CLAIMED") != (nonce != nil) {
+		return errShape
+	}
 	if spec.Name == WriteCapture || spec.Name == CaptureQueue {
-		return validateCaptureShape(row)
+		return validateCaptureShape(row, spec.captureLeaseNonce)
 	}
 	return nil
 }
@@ -188,6 +209,8 @@ func validValue(kind Kind, value any) bool {
 		return isString && (publicIdentity(s) || (url && slices.Contains([]string{"containerd", "docker", "cri-o"}, scheme) && digest.MatchString(identifier)))
 	case UUID:
 		return isString && uuid.MatchString(s)
+	case LeaseNonce:
+		return isString && uuid.MatchString(s) && s[14] == '4' && strings.ContainsRune("89ab", rune(s[19]))
 	case Digest, Token, WireHash, AttemptScope:
 		return isString && digest.MatchString(s)
 	case Timestamp:

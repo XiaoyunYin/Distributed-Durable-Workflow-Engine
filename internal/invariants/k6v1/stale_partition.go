@@ -245,13 +245,16 @@ func checkStalePartition(m Manifest, s StaleObservation, rows []staleJournalRow)
 		p.KernelGoneNS < p.Restored.StartNS && p.Restored.EndNS < rows[7].AtNS) {
 		return order
 	}
+	lockSQL := "SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp() FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE"
+	if m.Schema == NonceEvidenceVersion {
+		lockSQL = "WITH locked AS MATERIALIZED ( SELECT owner_id, epoch, lease_nonce, lease_expires_at FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE ) SELECT owner_id::text, epoch, lease_nonce::text, lease_expires_at, clock_timestamp() FROM locked"
+	}
 	x := rows[1].Fields.Objects
 	b := p.Execution
 	if b == nil || b.PID != staleObject(x, "backend_pid") || b.StartUS != staleObject(x, "backend_start_us") ||
 		b.Application != "dur053-e2-"+s.Before.Session || b.State != "active" || !b.Transaction || b.WaitType != "Lock" ||
 		b.ObserverPID <= 0 || !slices.Equal(b.BlockedBy, []int64{b.ObserverPID}) || b.RolledBack != "00000" ||
-		strings.Join(strings.Fields(b.Query), " ") !=
-			"SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp() FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE" ||
+		strings.Join(strings.Fields(b.Query), " ") != lockSQL ||
 		!validTime(b.QueryStart) || !validTime(b.DBTime) || b.QueryStart > b.DBTime {
 		return execution
 	}

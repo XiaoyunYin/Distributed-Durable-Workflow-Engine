@@ -58,6 +58,26 @@ M4 approval/cancellation control is lease-fenced and development-only:
   `POST /v1/cancellations/{request_id}/apply` lets the lease owner apply it or
   mark it best-effort after a grant has already been issued.
 
+The create-approval, apply-approval, and apply-cancellation requests carry the
+lease reference returned by the scheduler's acquisition. For example:
+
+```json
+{"partition_id":2,"owner_id":"bb828395-1cf3-49fd-bbb3-054a93111695","epoch":4,"lease_nonce":"57fff958-feda-4c33-83aa-7b5daa7d90cb"}
+```
+
+Preserve the reference across retries and queued work. A missing or malformed
+`lease_nonce` returns `400 INVALID_REQUEST`. A well-formed reference for a
+different lifetime or an expired lease returns `409 STALE_LEASE`.
+
+Migration 000027 requires a coordinated writer upgrade. Quiesce lease-bearing
+API traffic and schedulers, drain their transactions, and prevent old binaries
+from reconnecting. The migration clears held partition leases and returns
+claimed wakeups to pending while preserving the epoch and worker claims.
+Before starting upgraded writers, verify the ledger on the active writer and
+WAL replay on every eligible failover candidate. Each scheduler must acquire
+a new lease. A rollback to a writer that ignores the nonce requires the same
+quiesced cutover and reopens the fencing gap.
+
 Approval decisions are idempotent only when the intent, proposal hash,
 approver, and decision match. Changed, expired, or duplicate conflicting
 decisions are rejected. A grant is not an effect receipt: the cooperating

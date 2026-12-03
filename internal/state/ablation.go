@@ -67,20 +67,20 @@ func (s *Store) applyUnsafeOwnerTransition(ctx context.Context, input OwnerTrans
 	if input.WorkflowID == "" || input.ActorID == "" || input.Reason == "" {
 		return errors.New("workflow, actor, and reason are required")
 	}
-	var owner *string
+	var owner, nonce *string
 	var epoch int64
 	var expiry *time.Time
 	var databaseNow time.Time
 	if err := s.pool.QueryRow(ctx, `
-		SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp()
+		SELECT owner_id::text, epoch, lease_nonce::text, lease_expires_at, clock_timestamp()
 		FROM engine.partition_leases
-		WHERE partition_id = $1`, input.Lease.PartitionID).Scan(&owner, &epoch, &expiry, &databaseNow); err != nil {
+		WHERE partition_id = $1`, input.Lease.PartitionID).Scan(&owner, &epoch, &nonce, &expiry, &databaseNow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLeaseNotOwned
 		}
 		return fmt.Errorf("read partition lease for unsafe profile: %w", err)
 	}
-	if owner == nil || expiry == nil || *owner != input.Lease.OwnerID || epoch != input.Lease.Epoch || !expiry.After(databaseNow) {
+	if !leaseAuthorizes(input.Lease, owner, epoch, nonce, expiry, databaseNow) {
 		return ErrLeaseNotOwned
 	}
 	if err := testSafeguardCheck(ctx); err != nil {

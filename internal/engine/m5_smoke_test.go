@@ -41,14 +41,14 @@ func TestM5BoundedTwoSchedulerSmoke(t *testing.T) {
 		for _, item := range fixtures {
 			_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, item.workflowID)
 			_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, item.definition)
-			_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: item.lease.PartitionID, OwnerID: item.lease.OwnerID, Epoch: item.lease.Epoch})
+			_ = store.ReleaseLease(ctx, item.lease.Ref())
 		}
 	}()
 
 	seenPartitions := map[int16]bool{}
 	for _, item := range fixtures {
 		seenPartitions[item.lease.PartitionID] = true
-		if err := store.ReleaseLease(ctx, state.LeaseRef{PartitionID: item.lease.PartitionID, OwnerID: item.lease.OwnerID, Epoch: item.lease.Epoch}); err != nil {
+		if err := store.ReleaseLease(ctx, item.lease.Ref()); err != nil {
 			t.Fatalf("release fixture lease for partition %d: %v", item.lease.PartitionID, err)
 		}
 	}

@@ -21,7 +21,7 @@ func TestK1LeaseHookReleaseAndLegacyParity(t *testing.T) {
 				defer func() {
 					_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id=$1`, workflowID)
 					_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id=$1`, name)
-					_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+					_ = store.ReleaseLease(ctx, lease.Ref())
 				}()
 				runCtx, cancel := context.WithCancel(ctx)
 				defer cancel()
@@ -49,7 +49,7 @@ func TestK1LeaseHookReleaseAndLegacyParity(t *testing.T) {
 					t.Fatalf("hook lease release = %v, legacy=%v (pre-K1 leaves hook lease to TTL)", acquired, legacy)
 				}
 				if acquired {
-					defer store.ReleaseLease(ctx, state.LeaseRef{PartitionID: competitor.PartitionID, OwnerID: competitor.OwnerID, Epoch: competitor.Epoch})
+					defer store.ReleaseLease(ctx, competitor.Ref())
 					if time.Since(start) > time.Second || competitor.Epoch <= lease.Epoch {
 						t.Fatal("competing acquisition was not prompt and fenced")
 					}

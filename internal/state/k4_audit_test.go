@@ -133,7 +133,7 @@ func TestK4HistoryLeaseJoin(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	ref := LeaseRef{PartitionID: lease.PartitionID, OwnerID: owner, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	def := "k4-definition"
 	if err := s.CreateDefinition(ctx, DefinitionInput{DefinitionID: def, Version: 1, DefinitionHash: "hash",
 		Graph: []byte(`{"nodes":["root"]}`), ActivityVersions: []byte(`{"root":"1"}`), EffectClasses: []byte(`{"root":"PURE_ACTIVITY"}`)}); err != nil {
@@ -190,7 +190,7 @@ func TestK4HistoryLeaseJoin(t *testing.T) {
 	if err != nil || !acquired || next.Epoch != ref.Epoch+1 {
 		t.Fatal("K4 changed takeover", next, err)
 	}
-	if err := s.ReleaseLease(ctx, LeaseRef{PartitionID: next.PartitionID, OwnerID: nextOwner, Epoch: next.Epoch}); err != nil {
+	if err := s.ReleaseLease(ctx, next.Ref()); err != nil {
 		t.Fatal(err)
 	}
 	// Flags off: neither acquire nor history instrumentation is active.
@@ -205,7 +205,7 @@ func TestK4HistoryLeaseJoin(t *testing.T) {
 	if err != nil || !acquired {
 		t.Fatal(err)
 	}
-	if err := off.ReleaseLease(ctx, LeaseRef{PartitionID: offLease.PartitionID, OwnerID: offOwner, Epoch: offLease.Epoch}); err != nil {
+	if err := off.ReleaseLease(ctx, offLease.Ref()); err != nil {
 		t.Fatal(err)
 	}
 	if err := off.pool.QueryRow(ctx, `SELECT count(*) FROM engine.k4_audit WHERE owner_id=$1`, offOwner).Scan(&count); err != nil || count != 0 {
@@ -221,7 +221,7 @@ func TestK4LeaseAuditAtomic(t *testing.T) {
 	if err != nil || !acquired {
 		t.Fatal(lease, acquired, err)
 	}
-	ref := LeaseRef{PartitionID: lease.PartitionID, OwnerID: owner, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	defer func() { _ = s.ReleaseLease(ctx, ref) }()
 	var order int64
 	var session, transaction, pod, container string
@@ -238,7 +238,7 @@ func TestK4LeaseAuditAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	rollbackOwner := NewID()
-	if err := s.recordK4Lease(ctx, tx, "acquire", LeaseRef{PartitionID: ref.PartitionID, OwnerID: rollbackOwner, Epoch: ref.Epoch}); err != nil {
+	if err := s.recordK4Lease(ctx, tx, "acquire", LeaseRef{PartitionID: ref.PartitionID, OwnerID: rollbackOwner, Epoch: ref.Epoch, LeaseNonce: NewID()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
@@ -290,7 +290,7 @@ func TestK4LeaseAuditAtomic(t *testing.T) {
 		t.Fatal("K4 audit is mutable")
 	}
 	export, err := s.ExportK4LeaseAudit(ctx, time.Unix(0, 0))
-	if err != nil || export.Schema != "dur053.k4-lease-audit.v1" {
+	if err != nil || export.Schema != "dur053.k4-lease-audit.v2" {
 		t.Fatal("K4 lease export incomplete", export, err)
 	}
 	ownerRows := make([]K4LeaseAuditRow, 0, 3)
@@ -332,10 +332,10 @@ func TestK4CommitOrder(t *testing.T) {
 	}
 	defer func() { _ = second.Rollback(ctx) }()
 	a, b := NewID(), NewID()
-	if err := s.recordK4Lease(ctx, first, "acquire", LeaseRef{PartitionID: 0, OwnerID: a, Epoch: 1}); err != nil {
+	if err := s.recordK4Lease(ctx, first, "acquire", LeaseRef{PartitionID: 0, OwnerID: a, Epoch: 1, LeaseNonce: NewID()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.recordK4Lease(ctx, second, "release", LeaseRef{PartitionID: 0, OwnerID: b, Epoch: 1}); err != nil {
+	if err := s.recordK4Lease(ctx, second, "release", LeaseRef{PartitionID: 0, OwnerID: b, Epoch: 1, LeaseNonce: NewID()}); err != nil {
 		t.Fatal("K4 audit order assigned before commit", err)
 	}
 	// The later-started transaction commits first, defeating allocation-at-write.
@@ -370,7 +370,7 @@ func TestK4CommitSerialization(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = first.Rollback(ctx) }()
-	if err := s.recordK4Lease(ctx, first, "acquire", LeaseRef{PartitionID: 0, OwnerID: NewID(), Epoch: 1}); err != nil {
+	if err := s.recordK4Lease(ctx, first, "acquire", LeaseRef{PartitionID: 0, OwnerID: NewID(), Epoch: 1, LeaseNonce: NewID()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := first.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
@@ -381,7 +381,7 @@ func TestK4CommitSerialization(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = second.Rollback(ctx) }()
-	if err := s.recordK4Lease(ctx, second, "acquire", LeaseRef{PartitionID: 1, OwnerID: NewID(), Epoch: 1}); err != nil {
+	if err := s.recordK4Lease(ctx, second, "acquire", LeaseRef{PartitionID: 1, OwnerID: NewID(), Epoch: 1, LeaseNonce: NewID()}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

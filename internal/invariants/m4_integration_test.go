@@ -71,7 +71,7 @@ func TestM4LoadIncludesEffectAndApprovalEvidence(t *testing.T) {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM effects.effect_records WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
 	argumentHash := invariantHash(`{"value":1}`)
 	proposalHash := invariantHash("resource-1\x00" + argumentHash + "\x000")

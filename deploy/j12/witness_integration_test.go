@@ -23,7 +23,7 @@ func TestJ12WitnessSQLOnPostgres(t *testing.T) {
 	}
 	defer admin.Close(context.Background())
 	var base bool
-	if err := admin.QueryRow(ctx, `SELECT (SELECT array_agg(version ORDER BY version) FROM engine.schema_migrations)=ARRAY(SELECT generate_series(1,23)::bigint)
+	if err := admin.QueryRow(ctx, `SELECT (SELECT array_agg(version ORDER BY version) FROM engine.schema_migrations)=(ARRAY(SELECT generate_series(1,23)::bigint) || 27::bigint)
 		AND NOT EXISTS (SELECT 1 FROM engine.workflow_executions)
 		AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='j12_witness')`).Scan(&base); err != nil || !base {
 		t.Fatalf("J12 tooling database was not fresh: %v", err)

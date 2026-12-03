@@ -50,7 +50,7 @@ func nodePath(id, action string) string {
 }
 
 func leaseBody(lease state.LeaseRef) object {
-	return object{"partition_id": lease.PartitionID, "owner_id": lease.OwnerID, "epoch": lease.Epoch, "actor_id": "forged-actor"}
+	return object{"partition_id": lease.PartitionID, "owner_id": lease.OwnerID, "epoch": lease.Epoch, "lease_nonce": lease.LeaseNonce, "actor_id": "forged-actor"}
 }
 
 func (f *fixtures) approvalBody(id string) object {
@@ -113,7 +113,7 @@ func prepareFixtures(ctx context.Context, h *host, c *credentials) (*fixtures, e
 			if err != nil || !acquired {
 				return nil, errors.New("acquire J12 fixture lease")
 			}
-			lease = state.LeaseRef{PartitionID: claimed.PartitionID, OwnerID: claimed.OwnerID, Epoch: claimed.Epoch}
+			lease = claimed.Ref()
 			parts[part] = lease
 		}
 		f.leases[id] = lease

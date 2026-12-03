@@ -209,5 +209,13 @@ CREATE TRIGGER k6_write_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON engine.
 CREATE TRIGGER k6_owner_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON engine.k6_owner_write_transactions
     FOR EACH STATEMENT EXECUTE FUNCTION engine.k4_audit_immutable();
 
+-- If the lease cutover is already installed, use its extended projections.
+DO $lease_nonce$
+BEGIN
+    IF to_regprocedure('engine.k6_install_lease_nonce_capture()') IS NOT NULL THEN
+        PERFORM engine.k6_install_lease_nonce_capture();
+    END IF;
+END $lease_nonce$;
+
 INSERT INTO engine.schema_migrations (version) VALUES (24) ON CONFLICT DO NOTHING;
 COMMIT;

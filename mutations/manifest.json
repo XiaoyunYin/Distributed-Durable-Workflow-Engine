@@ -275,8 +275,8 @@
       "id": "state-current-owner-stale-epoch",
       "kind": "behavioral",
       "file": "internal/state/store.go",
-      "old": "if owner == nil || expiry == nil || *owner != ref.OwnerID || epoch != ref.Epoch || !expiry.After(databaseNow) {",
-      "new": "if owner == nil || expiry == nil || *owner != ref.OwnerID || !expiry.After(databaseNow) { // mutation: accept a stale epoch from the current owner",
+      "old": "*owner == ref.OwnerID && epoch == ref.Epoch &&",
+      "new": "*owner == ref.OwnerID &&",
       "command": [
         "go",
         "test",
@@ -19015,8 +19015,8 @@
       "id": "k6g3a2-owner-release",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/engine_order.go",
-      "old": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && !prior.released",
-      "new": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"]",
+      "old": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && prior.nonce == a[\"lease_nonce\"] && !prior.released",
+      "new": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && prior.nonce == a[\"lease_nonce\"]",
       "command": [
         "go",
         "test",
@@ -20364,8 +20364,8 @@
       "id": "k6g3c-lease-audit",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/capture_closure.go",
-      "old": "if audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] {",
-      "new": "if audit != nil && (audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"]) {",
+      "old": "if audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] || audit[\"lease_nonce\"] != a[\"lease_nonce\"] {",
+      "new": "if audit != nil && (audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] || audit[\"lease_nonce\"] != a[\"lease_nonce\"]) {",
       "command": [
         "go",
         "test",
@@ -24711,8 +24711,8 @@
       "id": "k6g3a4b-source-binding",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/stale_challenge.go",
-      "old": " && s.Binding == Binding(m)",
-      "new": "",
+      "old": "if s.Binding != Binding(m) {",
+      "new": "if s.Binding != s.Binding {",
       "command": [
         "go",
         "test",
@@ -25106,8 +25106,8 @@
       "id": "k6g3a4b2-medium3-actual-query",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/stale_partition.go",
-      "old": "strings.Join(strings.Fields(b.Query), \" \") !=\n\t\t\t\"SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp() FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE\" ||\n\t\t",
-      "new": "",
+      "old": "strings.Join(strings.Fields(b.Query), \" \") != lockSQL ||\n\t\t",
+      "new": "lockSQL == \"\" ||\n\t\t",
       "command": [
         "go",
         "test",
@@ -25232,6 +25232,226 @@
         "-q"
       ],
       "expected": "live fixtures must have private mounts",
+      "requires_database": false
+    },
+    {
+      "id": "r511-lease-nonce-equality",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "strings.EqualFold(*nonce, ref.LeaseNonce)",
+      "new": "strings.EqualFold(*nonce, *nonce)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^lost_lifetime$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-mint-from-epoch",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "current.LeaseNonce = NewID()",
+      "new": "current.LeaseNonce = fmt.Sprintf(\"00000000-0000-4000-8000-%012x\", current.Epoch)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseIdentity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "equal owner and epoch across histories must have distinct nonce",
+      "requires_database": false
+    },
+    {
+      "id": "r511-remint-live-acquire",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "if !ValidLeaseNonce(current.LeaseNonce) {\n\t\t\treturn Lease{}, false, errors.New(\"live partition lease has no valid nonce\")\n\t\t}",
+      "new": "if !ValidLeaseNonce(current.LeaseNonce) {\n\t\t\treturn Lease{}, false, errors.New(\"live partition lease has no valid nonce\")\n\t\t}\n\t\tcurrent.LeaseNonce = NewID()",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseIdentity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "live retry changed the issued reference",
+      "requires_database": false
+    },
+    {
+      "id": "r511-remint-renewal",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "SET lease_expires_at = clock_timestamp() + ($2::double precision * interval '1 second'),",
+      "new": "SET lease_nonce = gen_random_uuid(), lease_expires_at = clock_timestamp() + ($2::double precision * interval '1 second'),",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseLifecyclePostgres$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "renewed reference stopped authorizing",
+      "requires_database": true
+    },
+    {
+      "id": "r511-accept-empty-nonce",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "nonce != nil && ValidLeaseNonce(ref.LeaseNonce) && strings.EqualFold(*nonce, ref.LeaseNonce) &&",
+      "new": "nonce != nil && (ref.LeaseNonce == \"\" || ValidLeaseNonce(ref.LeaseNonce) && strings.EqualFold(*nonce, ref.LeaseNonce)) &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^missing_nonce$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-omit-epoch",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "*owner == ref.OwnerID && epoch == ref.Epoch &&",
+      "new": "*owner == ref.OwnerID &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^wrong_epoch$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-rebuild-saved-reference",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cutover.go",
+      "old": "d.newDB, old, \"stale-owner\"",
+      "new": "d.newDB, restoreledger.LeaseRef(d.freshLease.Ref()), \"stale-owner\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestR511SchedulerAgentRetainsSavedReference$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "stale-owner substituted the queued lease reference",
+      "requires_database": false
+    },
+    {
+      "id": "r511-wakeup-nonce",
+      "kind": "behavioral",
+      "file": "internal/state/m3.go",
+      "old": "claimNonce == nil || !strings.EqualFold(*claimNonce, lease.LeaseNonce)",
+      "new": "claimNonce == nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionLostL1Postgres$/^lost-same$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "fresh lease accepted an earlier lifetime's wakeup",
+      "requires_database": true
+    },
+    {
+      "id": "r511-worker-result-token",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "AND claim_token = $5\n\t\tFOR UPDATE`, input.WorkflowID, input.NodeID, input.Iteration, input.AttemptNumber, input.ClaimToken).Scan(",
+      "new": "AND $5::uuid IS NOT NULL\n\t\tFOR UPDATE`, input.WorkflowID, input.NodeID, input.Iteration, input.AttemptNumber, input.ClaimToken).Scan(",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionLostL1Postgres$/^lost-same$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "ledger outcome for stale-worker:",
+      "requires_database": true
+    },
+    {
+      "id": "r511-checker-compare-epoch-owner",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/fences.go",
+      "old": "func sameLeaseReference(a, b restoreledger.LeaseRef) bool {\n\treturn a == b",
+      "new": "func sameLeaseReference(a, b restoreledger.LeaseRef) bool {\n\treturn a.PartitionID == b.PartitionID && a.OwnerID == b.OwnerID && a.Epoch == b.Epoch",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestR511V2FenceEvidenceBinding$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "same owner and epoch from another issuance compared equal",
+      "requires_database": false
+    },
+    {
+      "id": "r512-attribute-all-churn",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/fences.go",
+      "old": "if workerRowsChanged(m, ref) {",
+      "new": "if workerRowsChanged(m, ref) || !equalState(m.Before, m.After) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestR512ResultAttribution$/^unrelated_churn$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unrelated churn must be ambiguous",
       "requires_database": false
     }
   ]

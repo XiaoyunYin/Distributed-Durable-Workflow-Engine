@@ -256,7 +256,7 @@ func (d *liveDrill) createLedger() error {
 		return err
 	}
 	d.ledger, err = restoreledger.Create(d.p.raw("ack.jsonl"), restoreledger.Header{
-		Schema: restoreledger.Schema, Campaign: d.h.campaign, Drill: d.id, RunID: run, RunAttempt: 1, BootID: d.boot,
+		Schema: restoreledger.NonceSchema, Campaign: d.h.campaign, Drill: d.id, RunID: run, RunAttempt: 1, BootID: d.boot,
 		Source: d.db.source.Endpoint, Target: d.db.target.Endpoint, Revision: d.revision,
 		WorkloadSHA256: work, TopologySHA256: topology, PolicySHA256: policy, MarkersSHA256: markers})
 	return err
@@ -384,7 +384,7 @@ func (d *liveDrill) openTarget(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	migrationsErr := checkEngineMigrations(ctx, conn, 23)
+	migrationsErr := checkEngineMigrations(ctx, conn)
 	_ = conn.Close(ctx)
 	if migrationsErr != nil {
 		return migrationsErr

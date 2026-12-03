@@ -29,6 +29,7 @@ type boundaryRecord struct {
 	Epoch               int64     `json:"epoch"`
 	AttemptNumber       int64     `json:"attempt_number"`
 	ClaimToken          string    `json:"claim_token"`
+	LeaseNonce          string    `json:"lease_nonce"`
 	LeaseExpiresAt      time.Time `json:"lease_expires_at"`
 	AttemptDeadlineAt   time.Time `json:"attempt_deadline_at"`
 	RenewalIntervalMS   int       `json:"renewal_interval_ms"`
@@ -91,7 +92,7 @@ func main() {
 	if !acquired {
 		panic("dur027 crash fixture could not acquire a partition lease")
 	}
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	defer func() { _ = store.ReleaseLease(context.Background(), ref) }()
 	created, err := store.CreateWorkflow(ctx, state.CreateWorkflowInput{
 		WorkflowID: workflowID, Namespace: namespace, SubmissionKey: "submission-" + *runID,
@@ -142,7 +143,7 @@ func main() {
 		go renewUntilCrashSignal(ctx, store, ref, ttl, *resumeFile)
 	}
 	record := boundaryRecord{Boundary: "owner_ready", WorkflowID: workflowID, DefinitionID: definitionID,
-		Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch,
+		Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch, LeaseNonce: lease.LeaseNonce,
 		AttemptNumber: claim.AttemptNumber, ClaimToken: claim.ClaimToken, LeaseExpiresAt: lease.LeaseExpiresAt,
 		AttemptDeadlineAt: deadline, RenewalIntervalMS: *ttlMS / 3, Mode: *mode, RenewalsBeforeFault: 1}
 	writeBoundary(record)
@@ -162,7 +163,7 @@ func main() {
 	for {
 		if time.Now().After(lease.LeaseExpiresAt) {
 			writeBoundary(boundaryRecord{Boundary: "owner_paused_expired", WorkflowID: workflowID, DefinitionID: definitionID,
-				Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch,
+				Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch, LeaseNonce: lease.LeaseNonce,
 				AttemptNumber: claim.AttemptNumber, LeaseExpiresAt: lease.LeaseExpiresAt, AttemptDeadlineAt: deadline,
 				RenewalIntervalMS: *ttlMS / 3, Mode: *mode, RenewalsBeforeFault: 1})
 			break
@@ -176,7 +177,7 @@ func main() {
 				panic(fmt.Sprintf("paused owner renewal = %v, want ErrLeaseNotOwned", renewErr))
 			}
 			writeBoundary(boundaryRecord{Boundary: "owner_resumed_stale", WorkflowID: workflowID, DefinitionID: definitionID,
-				Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch,
+				Namespace: namespace, Partition: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch, LeaseNonce: lease.LeaseNonce,
 				AttemptNumber: claim.AttemptNumber, LeaseExpiresAt: lease.LeaseExpiresAt, AttemptDeadlineAt: deadline,
 				RenewalIntervalMS: *ttlMS / 3, Mode: *mode})
 			return

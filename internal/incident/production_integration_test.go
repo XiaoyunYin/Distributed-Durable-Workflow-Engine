@@ -59,7 +59,7 @@ func TestDUR033AProductionPath(t *testing.T) {
 
 	ownerID, heldLease, workflowID := acquireFixturePartition(t, ctx, store, runID)
 	defer func() {
-		_ = store.ReleaseLease(context.Background(), state.LeaseRef{PartitionID: heldLease.PartitionID, OwnerID: heldLease.OwnerID, Epoch: heldLease.Epoch})
+		_ = store.ReleaseLease(context.Background(), heldLease.Ref())
 	}()
 	handler := api.NewServer(store).Handler()
 	httpServer := httptest.NewServer(handler)

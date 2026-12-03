@@ -561,7 +561,7 @@ func deltaTelemetry(after, before telemetry.Snapshot) telemetryReport {
 }
 
 func cleanup(ctx context.Context, store *state.Store, namespace, definitionID string) {
-	_, _ = store.Pool().Exec(ctx, `UPDATE engine.partition_leases SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE owner_id::text LIKE 'dur026-%'`)
+	_, _ = store.Pool().Exec(ctx, `UPDATE engine.partition_leases SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE owner_id::text LIKE 'dur026-%'`)
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE namespace = $1`, namespace)
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
 }

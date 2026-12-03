@@ -536,7 +536,7 @@ func runLeaseControl(ctx context.Context, store *state.Store, unsafe bool) (leas
 				return waitCtx.Err()
 			}
 		}}
-	transitionInput := state.OwnerTransitionInput{Lease: state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	transitionInput := state.OwnerTransitionInput{Lease: lease.Ref(),
 		WorkflowID: workflowID, ExpectedRevision: 1, NewState: state.StateWaitingActivity, ActorID: "dur034-old-owner",
 		Reason: "DUR034_CHECK_TO_COMMIT", NodeID: "activity-0", Iteration: 0, NodeState: ptrState(state.StateWaitingActivity)}
 	done := make(chan error, 1)
@@ -569,7 +569,7 @@ func runLeaseControl(ctx context.Context, store *state.Store, unsafe bool) (leas
 		return leaseControlReport{Profile: profileName}, historyErr
 	}
 	if takeoverErr == nil && tookOver {
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: takeover.PartitionID, OwnerID: takeover.OwnerID, Epoch: takeover.Epoch})
+		_ = store.ReleaseLease(ctx, takeover.Ref())
 	}
 	oldCommitted := oldCommitAt != nil
 	oldAfterTakeover := oldCommitted && takeoverAt.After(time.Time{}) && oldCommitAt.After(takeoverAt)
@@ -653,7 +653,7 @@ func countEvidence(ctx context.Context, store *state.Store, namespace string) (i
 }
 
 func cleanup(ctx context.Context, store *state.Store, namespace, definitionID string) {
-	_, _ = store.Pool().Exec(ctx, `UPDATE engine.partition_leases SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE owner_id::text LIKE 'dur034-%'`)
+	_, _ = store.Pool().Exec(ctx, `UPDATE engine.partition_leases SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE owner_id::text LIKE 'dur034-%'`)
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE namespace = $1`, namespace)
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
 }

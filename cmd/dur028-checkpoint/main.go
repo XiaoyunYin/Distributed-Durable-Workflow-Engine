@@ -368,7 +368,7 @@ func executeRun(ctx context.Context, store *state.Store, seed int64, setting che
 		return row, err
 	}
 	defer func() {
-		_ = store.ReleaseLease(context.Background(), state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(context.Background(), lease.Ref())
 	}()
 	workflowID, err := createFixture(ctx, store, lease, definitionID)
 	if err != nil {
