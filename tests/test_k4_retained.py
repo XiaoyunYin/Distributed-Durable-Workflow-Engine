@@ -62,10 +62,26 @@ def test_retained_claim_body_identity(retained):
         )
 
 
-def test_retained_assembly(tmp_path, retained):
+@pytest.mark.parametrize("version", ["v1", "v2", "v2-missing-history", "v2-missing-lease"])
+def test_retained_assembly(tmp_path, retained, version):
+    snapshot = retained["snapshot"]
+    nonce = "57fff958-feda-4c33-83aa-7b5daa7d90cb"
+    if version != "v1":
+        for row in snapshot["leases"]:
+            row.update(schema="dur053.k4-lease-audit.v2", lease_nonce=nonce)
+        for row in snapshot["history"]:
+            row["lease_nonce"] = nonce if row["owner"] else None
+    missing_nonce = None
+    if version == "v2-missing-history":
+        del next(row for row in snapshot["history"] if row["owner"])["lease_nonce"]
+        missing_nonce = "k4-snapshot-history-lease-nonce"
+    elif version == "v2-missing-lease":
+        del snapshot["leases"][0]["lease_nonce"]
+        missing_nonce = "k4-snapshot-lease-nonce"
+
     d = driver.K4Driver.__new__(driver.K4Driver)
     d.episode_output = tmp_path
-    d.snapshot = lambda _: retained["snapshot"]
+    d.snapshot = lambda _: snapshot
     d.samples = retained["samples"]
     # A terminal commit falls inside the last sample's host round trip.
     terminal_times = [
@@ -87,7 +103,7 @@ def test_retained_assembly(tmp_path, retained):
     d.collector = c
     d.base = SimpleNamespace(python=Mock(return_value='{"event":"plan","plan":{"rows":[]}}\n'))
     m = retained["manifest"]
-    d.assemble(
+    args = (
         m["namespace"],
         "offline",
         episode_identity(m["episode"]),
@@ -99,7 +115,23 @@ def test_retained_assembly(tmp_path, retained):
         retained["outcome"]["timeout"],
         m,
     )
-    timeline = json.loads((tmp_path / "timeline.json").read_bytes())
+    if missing_nonce:
+        with pytest.raises(ValueError, match=missing_nonce):
+            d.assemble(*args)
+        return
+
+    d.assemble(*args)
+    timeline = driver.load(tmp_path / "timeline.json")
+    leases = driver.load(tmp_path / driver.FILES["leases"])
+    assert timeline["schema"] == f"dur053.k4-timeline.{version}"
+    assert leases["schema"] == f"dur053.k4-lease-audit.{version}"
+    if version == "v1":
+        assert all("lease_nonce" not in row for row in timeline["history"] + leases["rows"])
+    else:
+        assert all(row["lease_nonce"] == nonce for row in leases["rows"])
+        assert all(
+            row["lease_nonce"] == (nonce if row["owner"] else None) for row in timeline["history"]
+        )
     assert len(timeline["workflows"]) == 4
     errors = [w["first_observed"] - w["terminal"] for w in timeline["workflows"]]
     assert min(errors) > 0, "polling observation preceded terminal commit"

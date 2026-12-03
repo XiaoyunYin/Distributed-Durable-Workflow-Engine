@@ -37,7 +37,7 @@ On the operator listener, submit
 `POST /v1/workflows/{workflowID}/cancel-request` with a stable `client_key`
 and the last observed `observed_revision`. Have the current partition owner
 apply the returned request ID using `POST /v1/cancellations/{requestID}/apply`
-with the current `partition_id`, `owner_id`, `epoch` and operator identity,
+with the current `partition_id`, `owner_id`, `epoch`, `lease_nonce` and operator identity,
 or let the external-activity scheduler apply it on its repair scan.
 An acknowledged request is pending until applied. Verify `CANCELED` and a
 cancellation history entry before resuming the affected pool. A granted or
