@@ -820,6 +820,30 @@ and enum alternatives are exact strings.
 | `episode` | `string` |
 | `rows` | `[SAMPLE]` |
 
+### dur053.k4-timeline.v2
+
+| Required field | Type |
+| --- | --- |
+| `schema` | `'dur053.k4-timeline.v2'` |
+| `episode` | `string` |
+| `namespace` | `string` |
+| `sessions` | `[SESSION]` |
+| `claims` | `[CLAIM]` |
+| `invocations` | `[INVOCATION]` |
+| `history` | `[{identity: IDENTITY, order: integer, at: number, kind: 'cancel' \| 'claim' \| 'receipt' \| 'supersede' \| 'terminal' \| 'transition', receipt: string, partition: integer, owner: string, epoch: integer, scheduler_epoch: integer?, actor_kind: string, revision: integer, lease_nonce: lease_nonce?}]` |
+| `receipts` | `[RECEIPT]` |
+| `workflows` | `[WORKFLOW]` |
+| `http` | `[HTTP]` |
+| `witness` | `[WITNESS]` |
+
+### dur053.k4-lease-audit.v2
+
+| Required field | Type |
+| --- | --- |
+| `schema` | `'dur053.k4-lease-audit.v2'` |
+| `episode` | `string` |
+| `rows` | `[{order: integer, at: number, kind: 'acquire' \| 'release', partition: integer, owner: string, epoch: integer, session: string, transaction: string, lease_nonce: lease_nonce}]` |
+
 ## Round 239 binding Phase B2 additions
 
 These additive fields extend the pre-measurement Phase B2 contracts. Every field

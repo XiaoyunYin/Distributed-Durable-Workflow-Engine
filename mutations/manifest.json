@@ -11631,7 +11631,7 @@
     {
       "id": "k4b1-audit-commit-lock",
       "kind": "behavioral",
-      "file": "migrations/000021_k4_claim_audit.up.sql",
+      "file": "migrations/000027_lease_nonce.up.sql",
       "old": "PERFORM pg_advisory_xact_lock(530004, 1);",
       "new": "PERFORM 1;",
       "command": [
@@ -11667,7 +11667,7 @@
     {
       "id": "k4b1-history-owner-label",
       "kind": "behavioral",
-      "file": "migrations/000020_k4_audit.up.sql",
+      "file": "migrations/000027_lease_nonce.up.sql",
       "old": "ELSE COALESCE(current_setting('durable.k4_owner', true), '') END",
       "new": "ELSE NEW.actor_id END",
       "command": [
@@ -13623,9 +13623,9 @@
     {
       "id": "k4r240-claim-commit-clock",
       "kind": "behavioral",
-      "file": "migrations/000021_k4_claim_audit.up.sql",
-      "old": "NEW.transition_id, NEW.claim_identity, clock_timestamp()",
-      "new": "NEW.transition_id, NEW.claim_identity, NEW.at",
+      "file": "migrations/000027_lease_nonce.up.sql",
+      "old": "NEW.transition_id, NEW.claim_identity, clock_timestamp(), NEW.lease_nonce",
+      "new": "NEW.transition_id, NEW.claim_identity, NEW.at, NEW.lease_nonce",
       "command": [
         "go",
         "test",

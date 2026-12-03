@@ -114,6 +114,7 @@ func TestDUR033AProductionPath(t *testing.T) {
 	var intent state.ApprovalIntent
 	status, body = postJSON(t, httpServer.URL+"/v1/workflows/"+workflowID+"/nodes/remediation/iterations/0/approval", map[string]any{
 		"partition_id": lease.PartitionID, "owner_id": lease.OwnerID, "epoch": lease.Epoch,
+		"lease_nonce":       lease.LeaseNonce,
 		"expected_revision": first.Workflow.Revision, "target": target,
 		"canonical_arguments": json.RawMessage(arguments), "expected_resource_revision": "0",
 		"valid_until": time.Now().Add(time.Hour), "actor_id": "dur033a-scheduler",
@@ -148,6 +149,7 @@ func TestDUR033AProductionPath(t *testing.T) {
 	// is issued, so the scheduler cannot authorize a stale proposal.
 	status, body = postJSON(t, httpServer.URL+"/v1/approvals/"+intent.IntentID+"/apply", map[string]any{
 		"partition_id": lease.PartitionID, "owner_id": lease.OwnerID, "epoch": lease.Epoch,
+		"lease_nonce": lease.LeaseNonce,
 		"workflow_id": workflowID, "node_id": "remediation", "iteration": 0,
 		"expected_revision": first.Workflow.Revision, "intent_id": intent.IntentID,
 		"logical_effect_key": remediationKey, "actor_id": "dur033a-scheduler",
@@ -161,6 +163,7 @@ func TestDUR033AProductionPath(t *testing.T) {
 	}
 	status, body = postJSON(t, httpServer.URL+"/v1/approvals/"+intent.IntentID+"/apply", map[string]any{
 		"partition_id": lease.PartitionID, "owner_id": lease.OwnerID, "epoch": lease.Epoch,
+		"lease_nonce": lease.LeaseNonce,
 		"workflow_id": workflowID, "node_id": "remediation", "iteration": 0,
 		"expected_revision": workflowAfterIntent.Revision, "intent_id": intent.IntentID,
 		"logical_effect_key": remediationKey, "actor_id": "dur033a-scheduler",
