@@ -137,6 +137,9 @@ func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*p
 			}
 		}
 	}
+	// Join the periodic sampler before classifying its cancellation. The
+	// teardown sample below is synchronous.
+	d.sampler.stop()
 	if cause := context.Cause(run); cause != nil {
 		var sampleErr *promotionSampleError
 		if errors.As(cause, &sampleErr) {
@@ -155,7 +158,6 @@ func (h *promotionHost) runCell(ctx context.Context, c j10.Cell, execute func(*p
 	}
 	failure := j10.OperationError("could not complete "+d.stage, err)
 	stop(nil)
-	d.sampler.stop()
 	result.Stage, result.SubStep = d.stage, d.subStep
 	heldErr := j10.OperationError("finish the outstanding cut marker", d.finishHeld())
 	err = errors.Join(err, heldErr)
@@ -249,6 +251,8 @@ func promotionReceipt[T any](path string, value T) (string, error) {
 	return restoreledger.SHA256(raw), nil
 }
 
+// Stage and SubStep retain the controller's current operation, including
+// StageCompleteProbe and its scheduling, claim and result steps.
 type stopRecord struct {
 	Schema  string       `json:"schema"`
 	Cell    j10.Cell     `json:"cell"`

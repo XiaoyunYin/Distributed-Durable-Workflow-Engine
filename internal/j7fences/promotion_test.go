@@ -24,14 +24,14 @@ func TestPromotionOwnerKeepsDeniedAndAliasedReferences(t *testing.T) {
 	if err != nil || acquire.Epoch != base.Epoch+1 {
 		t.Fatal(acquire, err)
 	}
-	denied, err := p.ChallengePromotionOwner(t.Context(), scope, dbTarget, base, "stale")
+	denied, err := p.ChallengePromotionOwner(t.Context(), scope, dbTarget, base, "stale", func(string) {})
 	if err != nil || denied.Before.RowsSHA != denied.After.RowsSHA || j.outcomes[1].Code != "LEASE_NOT_OWNED" {
 		t.Fatal(denied, err)
 	}
 	// A complete lost reference can alias the newly reissued lease. Preserve
 	// the actual store result so the verifier can flag it.
 	alias := f.lease.ref(scope.Partition)
-	applied, err := p.ChallengePromotionOwner(t.Context(), scope, dbTarget, alias, "lost-same")
+	applied, err := p.ChallengePromotionOwner(t.Context(), scope, dbTarget, alias, "lost-same", func(string) {})
 	if err != nil || applied.After.Revision != applied.Before.Revision+1 || applied.After.RowsSHA == applied.Before.RowsSHA ||
 		j.outcomes[2].Disposition != restoreledger.Acknowledged || j.sends[2].Lease == nil || *j.sends[2].Lease != alias {
 		t.Fatal(applied, err, j.outcomes)

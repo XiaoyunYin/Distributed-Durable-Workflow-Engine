@@ -19,6 +19,74 @@ import dur053_k3 as driver  # noqa: E402
 
 
 class K3RepairTests(unittest.TestCase):
+    def test_kind_node_image_pull_retries_once_and_records_each_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = driver.Driver(Path(tmp), Path(tmp))
+            image = driver.LOCK["node"]
+            results = iter(
+                (
+                    subprocess.CompletedProcess(
+                        ["docker", "pull", image], 1, "", "temporary failure"
+                    ),
+                    subprocess.CompletedProcess(["docker", "pull", image], 0, "pulled", ""),
+                )
+            )
+
+            with (
+                patch.object(
+                    driver.subprocess, "run", side_effect=lambda args, **_kwargs: next(results)
+                ) as docker,
+                patch.object(driver.time, "sleep") as sleep,
+            ):
+                try:
+                    d.pull_node_image()
+                except ValueError as error:
+                    self.fail(f"node-image pull retry bypassed: {error}")
+
+            self.assertEqual(docker.call_count, 2, "node-image pull retry bypassed")
+            self.assertEqual(
+                [call.args[0] for call in docker.call_args_list],
+                [["docker", "pull", image], ["docker", "pull", image]],
+                "node-image pull retry bypassed",
+            )
+            sleep.assert_called_once_with(10)
+            first = (d.output / "command-001.txt").read_text(encoding="utf-8")
+            second = (d.output / "command-002.txt").read_text(encoding="utf-8")
+            self.assertIn('"attempt": 1', first)
+            self.assertIn('"exit_code": 1', first)
+            self.assertIn('"started_utc":', first)
+            self.assertIn('"output_tail": "temporary failure"', first)
+            self.assertIn('"attempt": 2', second)
+            self.assertIn('"exit_code": 0', second)
+
+    def test_kind_node_image_pull_exhaustion_fails_before_cluster_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = driver.Driver(Path(tmp), Path(tmp))
+            image = driver.LOCK["node"]
+            calls: list[list[str]] = []
+
+            def docker_shim(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                calls.append(args)
+                if args[:2] == ["docker", "pull"]:
+                    return subprocess.CompletedProcess(args, 1, "", "registry unavailable")
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with (
+                patch.object(driver.subprocess, "run", side_effect=docker_shim),
+                patch.object(driver.time, "sleep") as sleep,
+                self.assertRaisesRegex(ValueError, "kind-node-image-pull.*failed after 3 attempts"),
+            ):
+                d.cluster()
+
+            self.assertEqual(calls.count(["docker", "pull", image]), 3)
+            self.assertFalse(any(args[:3] == ["kind", "create", "cluster"] for args in calls))
+            self.assertEqual(sleep.call_args_list, [call(10), call(30)])
+            self.assertEqual(d.sequence, 3)
+            for attempt in range(1, 4):
+                evidence = (d.output / f"command-{attempt:03d}.txt").read_text(encoding="utf-8")
+                self.assertIn(f'"attempt": {attempt}', evidence)
+                self.assertIn('"exit_code": 1', evidence)
+
     def test_addon_image_lock(self) -> None:
         source = next(iter(driver.LOCK["images"]))
         pinned = driver.LOCK["images"][source]

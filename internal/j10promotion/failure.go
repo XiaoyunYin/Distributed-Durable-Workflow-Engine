@@ -41,6 +41,12 @@ const (
 	CellHealthyWAL       CellStep = "healthy-wal-read"
 	CellMarkerReplay     CellStep = "marker-replay"
 	CellRetainMarkers    CellStep = "retain-marker-diagnostics"
+	CellReadWorkflow     CellStep = "read-workflow"
+	CellScheduleActivity CellStep = "schedule-activity"
+	CellReadScheduled    CellStep = "read-scheduled-revision"
+	CellCreateAttempt    CellStep = "create-attempt"
+	CellClaim            CellStep = "claim"
+	CellResultSubmission CellStep = "result"
 )
 
 type operationError struct {
@@ -58,6 +64,15 @@ func OperationError(message string, cause error) error {
 		return nil
 	}
 	return &operationError{message: FailureMessage(message, cause), cause: cause}
+}
+
+// OperationDiagnostic retains a controller-authored diagnostic that already
+// classifies its cause. Like OperationError, it must never include raw error text.
+func OperationDiagnostic(message string, cause error) error {
+	if cause == nil {
+		return nil
+	}
+	return &operationError{message: boundFailureMessage(message), cause: cause}
 }
 
 // FailureMessage returns a known safe diagnostic, or a fixed fallback with
@@ -94,6 +109,10 @@ func boundedFailureMessage(message string, cause error) string {
 	case errors.As(cause, &errno):
 		message += fmt.Sprintf(": OS error %d", errno)
 	}
+	return boundFailureMessage(message)
+}
+
+func boundFailureMessage(message string) string {
 	message = strings.ToValidUTF8(message, "\uFFFD")
 	if len(message) > failureMessageLimit {
 		end := failureMessageLimit

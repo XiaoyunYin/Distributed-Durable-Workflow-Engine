@@ -207,9 +207,34 @@ def test_postgres_checks_and_race_fixtures_run_in_isolated_jobs() -> None:
     assert "::test_real_kafka_assignment_during_long_activity" in shared
     assert "} else {\n        & uv run pytest\n    }" in shared
     assert "go test -race -p 1 ./..." in entrypoint
-    assert "if ($WithRace -or $RaceOnly) { $sinkTestArgs += '-race' }" in entrypoint
-    assert "go @sinkTestArgs ./internal/effects/k6sink -run 'K6Sink'" in entrypoint
-    assert entrypoint.index("if ($RaceOnly) { return }") < entrypoint.index("/smoke.ps1")
+    race_return = entrypoint.index("if ($RaceOnly) { return }")
+    service_checks = entrypoint[:race_return]
+    assert "$serviceTestArgs = @('test', '-p', '1', '-count=1', '-v')" in service_checks
+    assert "if ($WithRace -or $RaceOnly) { $serviceTestArgs += '-race' }" in service_checks
+    assert "go @serviceTestArgs ./internal/effects/k6sink -run 'K6Sink'" in service_checks
+    assert "$promotionSelector = '^(' + ($promotionTests -join '|') + ')$'" in service_checks
+    assert (
+        "$promotionResults = & go @serviceTestArgs ./cmd/j7-media -run $promotionSelector"
+        in service_checks
+    )
+    promotion_tests = re.search(r"(?ms)^ *\$promotionTests = @\(\n(.*?)^ *\)", service_checks)
+    assert promotion_tests is not None
+    assert {
+        "TestPromotionMarkerDeliveryPostgres",
+        "TestPromotionHeldL1CompletionPostgres",
+        "TestPromotionResumesScheduledL1Postgres",
+        "TestPromotionLostL1Postgres",
+        "TestPromotionFreshAfterSnapshotStopPostgres",
+        "TestPromotionProbeStopDiagnostics",
+        "TestPromotionQ4MarkerNamespaceRender",
+        "TestJ7MarkerNamespaceRenderBytes",
+    } <= set(re.findall(r"'(Test\w+)'", promotion_tests.group(1)))
+    assert (
+        "foreach ($testName in $promotionTests) {\n"
+        '                if (-not ($promotionResults -cmatch "^--- PASS: $testName \\(")) {\n'
+        '                    throw "Required PostgreSQL promotion test did not pass ($testName)."'
+    ) in service_checks
+    assert race_return < entrypoint.index("/smoke.ps1")
 
 
 def test_mutation_jobs_are_parallel_isolated_and_keep_both_complete_gates() -> None:

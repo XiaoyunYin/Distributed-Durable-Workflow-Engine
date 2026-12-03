@@ -7,7 +7,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -22,10 +21,7 @@ import (
 )
 
 func TestPromotionMarkerDeliveryPostgres(t *testing.T) {
-	dsn := os.Getenv("DURABLE_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DURABLE_DATABASE_URL is required for the migrated PostgreSQL marker delivery test")
-	}
+	dsn := promotionPostgresURL(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	db, err := state.NewFromURL(ctx, dsn)

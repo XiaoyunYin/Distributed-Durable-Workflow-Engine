@@ -5,20 +5,125 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
 	j10 "durable-agent-execution-engine/internal/j10promotion"
+	"durable-agent-execution-engine/internal/j7fences"
+	"durable-agent-execution-engine/internal/state"
 )
 
 type promotionTestBackend struct {
 	*promotionHost
 	execute func(*promotionCell, context.Context) error
+}
+
+type promotionStopStore struct {
+	workflowState state.WorkflowState
+	nodeState     state.WorkflowState
+	scheduleErr   error
+	createErr     error
+}
+
+func (s promotionStopStore) GetWorkflow(context.Context, string) (state.Workflow, error) {
+	return state.Workflow{State: s.workflowState, Revision: 12}, nil
+}
+
+func (s promotionStopStore) GetNode(context.Context, string, string, int) (state.NodeInstance, error) {
+	return state.NodeInstance{State: s.nodeState}, nil
+}
+
+func (s promotionStopStore) ApplyOwnerTransition(context.Context, state.OwnerTransitionInput) error {
+	return s.scheduleErr
+}
+
+func (s promotionStopStore) CreateAttempt(context.Context, state.AttemptInput) (state.Attempt, error) {
+	return state.Attempt{}, s.createErr
+}
+
+type unreadablePromotionBody struct{ err error }
+
+func (b unreadablePromotionBody) Read([]byte) (int, error) { return 0, b.err }
+func (b unreadablePromotionBody) Close() error             { return nil }
+
+func TestPromotionProbeStopDiagnostics(t *testing.T) {
+	const secret = "PRIVATE_R507_BEARER_CLAIM_ENVELOPE"
+	const valid = `{"attempt_number":1,"claim_token":"` + secret + `","heartbeat_deadline":"2030-01-01T00:00:00Z"}`
+	injected := errors.New(secret)
+	for _, tc := range []struct {
+		name   string
+		step   j10.CellStep
+		reason string
+		status int
+		body   string
+		cause  error
+	}{
+		{"schedule", j10.CellScheduleActivity, "held probe store rejection LEASE_NOT_OWNED (workflow=RUNNABLE, node=RUNNABLE, observed_revision=12, expected_revision=12, current_attempt=false)", 0, "", state.ErrLeaseNotOwned},
+		{"create", j10.CellCreateAttempt, "held probe store rejection REVISION_CONFLICT (workflow=WAITING_ACTIVITY, node=WAITING_ACTIVITY, observed_revision=12, expected_revision=12, current_attempt=false)", 0, "", state.ErrRevisionConflict},
+		{"claim-conflict", j10.CellClaim, "worker-control claim API_REJECTED HTTP 409 STALE_ATTEMPT", 409, `{"error":{"code":"STALE_ATTEMPT","message":"` + secret + `"}}`, nil},
+		{"malformed-claim", j10.CellClaim, "worker-control claim MALFORMED_SUCCESS HTTP 200", 200, `{"k6_dispatch":"` + secret + `"`, nil},
+		{"wrong-attempt", j10.CellClaim, "worker-control claim WRONG_ATTEMPT HTTP 200", 200, `{"attempt_number":2,"claim_token":"` + secret + `"}`, nil},
+		{"missing-token", j10.CellClaim, "worker-control claim MISSING_TOKEN HTTP 200", 200, `{"attempt_number":1}`, nil},
+		{"missing-deadline", j10.CellClaim, "worker-control claim MISSING_DEADLINE HTTP 200", 200, `{"attempt_number":1,"claim_token":"` + secret + `"}`, nil},
+		{"unreadable", j10.CellClaim, "worker-control claim UNREADABLE_RESPONSE HTTP 200", 200, "", injected},
+		{"transport", j10.CellClaim, "worker-control claim NO_RESPONSE", 0, "", injected},
+		{"result-rejected", j10.CellResultSubmission, "worker-control result API_REJECTED HTTP 409 RESULT_CONFLICT", 409, `{"error":{"code":"RESULT_CONFLICT","message":"` + secret + `"}}`, nil},
+		{"unknown-code", j10.CellResultSubmission, "worker-control result API_REJECTED HTTP 409", 409, `{"error":{"code":"` + secret + `"}}`, nil},
+		{"malformed-result", j10.CellResultSubmission, "worker-control result MALFORMED_SUCCESS HTTP 200", 200, secret, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newBootstrapTestHost(t, "", nil)
+			baseRun := h.run
+			h.run = func(ctx context.Context, program string, args ...string) ([]byte, error) {
+				if program == "docker" && slices.Equal(args[1:3], []string{"volume", "ls"}) {
+					return nil, bootstrapTestExit{injected}
+				}
+				return baseRun(ctx, program, args...)
+			}
+			execute := func(d *promotionCell, ctx context.Context) error {
+				d.scope = j7fences.Scope{Workflow: "probe", Node: "pure.echo"}
+				d.work.work.NonMarkers = []plannedSubmission{{Role: "l1", Input: []byte(`{}`)}}
+				store := promotionStopStore{workflowState: state.StateWaitingActivity, nodeState: state.StateWaitingActivity}
+				switch tc.step {
+				case j10.CellScheduleActivity:
+					store.workflowState, store.nodeState, store.scheduleErr = state.StateRunnable, state.StateRunnable, errors.Join(tc.cause, injected)
+				case j10.CellCreateAttempt:
+					store.createErr = errors.Join(tc.cause, injected)
+				}
+				d.apps.control = fixtureHTTP{origin: "https://worker.fixture", token: secret, client: &http.Client{
+					Transport: fixtureSubmissionTransport(func(r *http.Request) (*http.Response, error) {
+						if tc.step == j10.CellScheduleActivity || tc.step == j10.CellCreateAttempt {
+							t.Fatal("HTTP request after store rejection")
+						}
+						if tc.step == j10.CellResultSubmission && strings.HasSuffix(r.URL.Path, "/claim") {
+							return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(valid))}, nil
+						}
+						if tc.status == 0 {
+							return nil, tc.cause
+						}
+						var body io.ReadCloser = io.NopCloser(strings.NewReader(tc.body))
+						if tc.cause != nil {
+							body = unreadablePromotionBody{tc.cause}
+						}
+						return &http.Response{StatusCode: tc.status, Body: body}, nil
+					}),
+				}}
+				return d.completeProbeUsing(ctx, store)
+			}
+			// Cleanup also fails with a secret-bearing error. The stage and
+			// reason in all three publications must come from probe execution.
+			h.assertCellStop(t, execute, stageCompleteProbe, tc.step, tc.reason, secret, tc.cause, false)
+		})
+	}
 }
 
 func (b promotionTestBackend) Cell(ctx context.Context, c j10.Cell) (j10.CellResult, j10.Verdict, error) {
@@ -102,12 +207,89 @@ func TestCampaignRetainsCellSetupAndSamplerCauses(t *testing.T) {
 	})
 }
 
+func TestPromotionRetainsCgroupFailureDiagnostics(t *testing.T) {
+	const output = "private-sampler-command-output"
+	const uid = "f624bb0e-a400-4615-a8c4-938039d29b4b"
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, stage, reason string
+		step                j10.CellStep
+		resource            sampledResource
+		counterErr          error
+	}{
+		{"foreground cut", "confirm-isolation",
+			"sample the owned resource cgroups: J7_CAPACITY: role: worker-1 pod: source-worker-1 operation: pod-recheck outcome: unarmed cause: ENODEV counter: io.stat",
+			j10.CellExecute, sampledResource{role: "worker-1", podName: "source-worker-1", podUID: uid}, syscall.ENODEV},
+		{"background kubectl", "seed-streaming",
+			"sample the owned resource cgroups: J7_CAPACITY: role: worker-1 pod: source-worker-1 operation: pod-recheck outcome: unexpected-exit cause: kubectl-get(exit-status-22) counter: io.stat",
+			j10.CellSampler, sampledResource{role: "worker-1", podName: "source-worker-1", podUID: uid}, syscall.ENOENT},
+		{"background Docker", "seed-streaming",
+			"sample the owned resource cgroups: J7_CAPACITY: docker role: source-kafka operation: docker-recheck outcome: unexpected-exit cause: docker-inspect(exit-status-22)+docker-list(EBUSY) counter: io.stat",
+			j10.CellSampler, sampledResource{role: sourceKafkaRole}, syscall.EBUSY},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, _ := newBootstrapTestHost(t, "", nil)
+				root := t.TempDir()
+				writeSampleScope(t, root, id, true)
+				commandErr := bootstrapTestExit{errors.New(output)}
+				execute := func(d *promotionCell, ctx context.Context) error {
+					d.stage, d.subStep = tc.stage, j10.CellExecute
+					d.resourceProbe.h.run = func(_ context.Context, program string, args ...string) ([]byte, error) {
+						if tc.step == j10.CellExecute {
+							raw := samplePodJSON(tc.resource.podName, tc.resource.role, id, "terminated")
+							return bytes.ReplaceAll(raw, []byte("fixture-uid"), []byte(uid)), nil
+						}
+						if program == "docker" && args[2] == "ls" {
+							return nil, &os.PathError{Op: "list", Path: root, Err: syscall.EBUSY}
+						}
+						return []byte(output), commandErr
+					}
+					d.sampler.now = h.now
+					d.sampler.collect = func(ctx context.Context) (resourceSample, error) {
+						var r resourceSample
+						err := d.resourceProbe.sampleCgroupsWithReader(ctx, root, map[string]sampledResource{id: tc.resource}, &r,
+							func(path string) ([]byte, error) {
+								if filepath.Base(path) == "io.stat" {
+									return nil, &os.PathError{Op: "read", Path: path, Err: tc.counterErr}
+								}
+								return os.ReadFile(path)
+							})
+						return r, promotionSamplerOperation("sample the owned resource cgroups", err)
+					}
+					if tc.step == j10.CellExecute {
+						return d.DetachPrimary(ctx, j10.Node{})
+					}
+					collect := d.sampler.collect
+					first := true
+					d.sampler.collect = func(ctx context.Context) (resourceSample, error) {
+						if first {
+							first = false
+							return resourceSample{FreeKiB: 4 << 20, AvailableKiB: 2 << 20}, nil
+						}
+						return collect(ctx)
+					}
+					if err := d.sampler.start(ctx, d.stopForSamplerError); err != nil {
+						return err
+					}
+					<-ctx.Done()
+					if !errors.Is(context.Cause(ctx), commandErr) {
+						t.Fatalf("underlying command failure missing: %v", context.Cause(ctx))
+					}
+					return ctx.Err()
+				}
+				h.assertCellStop(t, execute, tc.stage, tc.step, tc.reason, output, tc.counterErr, true, root, id, uid)
+			})
+		})
+	}
+}
+
 func (h *promotionHost) assertCellStop(t *testing.T, execute func(*promotionCell, context.Context) error,
-	stage string, step j10.CellStep, want, secret string, injected error, clean bool,
+	stage string, step j10.CellStep, want, secret string, injected error, clean bool, additionalSecrets ...string,
 ) {
 	t.Helper()
 	err := j10.RunCampaign(t.Context(), h.now, int64(time.Minute), h.id, h.retained, promotionTestBackend{h, execute})
-	if !errors.Is(err, injected) {
+	if err == nil || (injected != nil && !errors.Is(err, injected)) {
 		t.Fatalf("original cell error missing from chain: %v", err)
 	}
 	var stderr bytes.Buffer
@@ -115,18 +297,24 @@ func (h *promotionHost) assertCellStop(t *testing.T, execute func(*promotionCell
 		t.Fatalf("cell failure exited %d", code)
 	}
 	line := fmt.Sprintf("J10 cell q-sync stopped at %s (%s): %s\n", stage, step, want)
-	if !strings.HasPrefix(stderr.String(), line) || strings.Contains(stderr.String(), secret) {
-		t.Fatalf("unexpected stderr: %q", stderr.String())
+	if !strings.HasPrefix(stderr.String(), line) {
+		t.Fatalf("J10_CELL_CAUSE_MISSING: unexpected stderr: %q", stderr.String())
+	}
+	secrets := append([]string{secret}, additionalSecrets...)
+	for _, secret := range secrets {
+		if strings.Contains(stderr.String(), secret) {
+			t.Fatal("secret leaked into stderr")
+		}
 	}
 	var stop stopRecord
-	readPromotionFailureJSON(t, filepath.Join(h.retained, "q-sync", "stop.json"), &stop, secret)
-	if stop.Stage != stage || stop.SubStep != step || stop.Reason != want || stop.Cleanup != clean ||
+	readPromotionFailureJSON(t, filepath.Join(h.retained, "q-sync", "stop.json"), &stop, secrets...)
+	if stop.Schema != "j10.cell-stop.v1" || stop.Stage != stage || stop.SubStep != step || stop.Reason != want || stop.Cleanup != clean ||
 		len(stop.Reason) > 2048 || !utf8.ValidString(stop.Reason) {
 		t.Fatalf("J10_CELL_CAUSE_MISSING: incorrect stop receipt, stage=%q substep=%q reason=%q cleanup=%t",
 			stop.Stage, stop.SubStep, stop.Reason, stop.Cleanup)
 	}
 	var report j10.CampaignReport
-	readPromotionFailureJSON(t, filepath.Join(h.retained, "campaign.json"), &report, secret)
+	readPromotionFailureJSON(t, filepath.Join(h.retained, "campaign.json"), &report, secrets...)
 	cell := report.Cells[0]
 	if report.Status != "STOPPED" || report.Stage != stage || cell.Status != "STOPPED" ||
 		cell.Stage != stop.Stage || cell.SubStep != stop.SubStep || cell.Reason != stop.Reason ||
@@ -135,14 +323,16 @@ func (h *promotionHost) assertCellStop(t *testing.T, execute func(*promotionCell
 	}
 }
 
-func readPromotionFailureJSON[T any](t *testing.T, path string, result *T, secret string) {
+func readPromotionFailureJSON[T any](t *testing.T, path string, result *T, secrets ...string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte(secret)) {
-		t.Fatalf("secret leaked into %s", filepath.Base(path))
+	for _, secret := range secrets {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("secret leaked into %s", filepath.Base(path))
+		}
 	}
 	if _, err := readFaultJSON(path, result); err != nil {
 		t.Fatal(err)

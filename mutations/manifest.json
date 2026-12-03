@@ -6384,6 +6384,22 @@
       "requires_database": false
     },
     {
+      "id": "k3-r498-node-image-pull-retry",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k3.py",
+      "old": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 4):",
+      "new": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 2):",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_k3_repairs.py::K3RepairTests::test_kind_node_image_pull_retries_once_and_records_each_attempt",
+        "-q"
+      ],
+      "expected": "node-image pull retry bypassed",
+      "requires_database": false
+    },
+    {
       "id": "k3-engineering-ledger-scope",
       "kind": "behavioral",
       "file": "scripts/dur053_k3.py",
@@ -12913,6 +12929,83 @@
         "-count=1"
       ],
       "expected": "J10_WORKER_DELIVERY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r507-held-probe-scheduling",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_probe.go",
+      "old": "if err := store.ApplyOwnerTransition(ctx, transition); err != nil {\n\t\t\treturn d.probeStoreFailure(ctx, store, w.Revision, err)\n\t\t}",
+      "new": "// mutation: omit the fenced ACTIVITY_SCHEDULED transition",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionHeldL1CompletionPostgres$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J10_HELD_L1_COMPLETION: probe stopped at create-attempt",
+      "requires_database": true
+    },
+    {
+      "id": "j10-r509-sampler-diagnostic",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_stages.go",
+      "old": "return j10.OperationDiagnostic(message+\": \"+sampleErr.Error(), err)",
+      "new": "return j10.OperationError(message, err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsCgroupFailureDiagnostics$",
+        "-count=1"
+      ],
+      "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r510-source-effect-retirement",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_resource_exits.go",
+      "old": "\tcase \"source-effect\":\n\t\tretiring := d.retiringEffectPod.Load()\n\t\treturn resource.role == \"scheduler\" && retiring != nil && *retiring == resource.podUID\n",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestSampleCgroupRechecksSourceEffectRetirement$",
+        "-count=1"
+      ],
+      "expected": "allowed exit was not accounted for",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r509-worker-retry-http-5xx",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "case status >= 500 && status < 600:\n\t\treturn \"http-5xx\"",
+      "new": "case status >= 500 && status < 600:\n\t\treturn \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestFixtureWorkerRetriesDelivery$/^http-5xx$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_RETRY",
       "requires_database": false
     },
     {

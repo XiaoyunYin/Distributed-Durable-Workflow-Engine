@@ -96,6 +96,8 @@ func PlanTopology(t Topology, c Cell, private string) (TopologyPlan, error) {
 	return plan, nil
 }
 
+const StageCompleteProbe = "complete-probe"
+
 func StageOrder(c Cell) []string {
 	order := []string{"admit-j9a", "qualify-owned-topology", "seed-streaming", "await-replay", "hold-baseline", "acknowledged-markers"}
 	if c.stalled() {
@@ -107,7 +109,12 @@ func StageOrder(c Cell) []string {
 	order = append(order, "offer-cut-marker", "freeze-old-admission", "kill-primary", "confirm-isolation", "promote-standby",
 		"verify-promotion-policy", "snapshot-before-writes", "switch-endpoint", "verify-first-write", "challenge-old-owner")
 	if c.lost() {
-		order = append(order, "challenge-old-worker", "check-effect-admission")
+		order = append(order, "challenge-old-worker")
+	} else {
+		order = append(order, StageCompleteProbe)
+	}
+	if c.NeedsEffect() {
+		order = append(order, "check-effect-admission")
 	}
 	return append(order, "reconcile-and-seal", "owned-teardown")
 }

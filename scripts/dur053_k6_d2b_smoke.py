@@ -596,7 +596,16 @@ class Matrix(D2aMatrix):
             "D2B_WRONG_REPLACEMENT",
         )
         self.worker_logs[target["container_id"]] = (
-            self.pod_worker_logs(target, previous=True)
+            self.previous_container_log(
+                "D2B",
+                "D2B_WORKER_LOGS",
+                target["pod"],
+                target["container"],
+                target["container_id"],
+                "--prefix",
+                "--tail=-1",
+                timeout=5,
+            ).decode()
             if current["restart_count"] == target["restart_count"] + 1
             else self.old_container_log(before, target).decode()
         )

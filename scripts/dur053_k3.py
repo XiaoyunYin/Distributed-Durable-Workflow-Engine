@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -347,6 +348,50 @@ class Driver:
     def k(self, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return self.command(["kubectl", "--context", "kind-" + CLUSTER, *args], **kwargs)
 
+    def pull_node_image(self) -> None:
+        image = LOCK["node"]
+        backoff = (10, 30)
+        for attempt in range(1, 4):
+            started = datetime.now(timezone.utc).isoformat()
+            sequence_before = self.sequence
+            exit_code: int | None = None
+            error: str | None = None
+            try:
+                result = self.command(["docker", "pull", image], timeout=45, allowed=True)
+                exit_code = result.returncode
+                output = result.stdout + result.stderr
+            except TimeoutError as caught:
+                error = str(caught)
+                output = error
+            sequence = self.sequence if self.sequence != sequence_before else None
+            if sequence is not None:
+                evidence = self.output / f"command-{sequence:03d}.txt"
+                tail = output[-500:]
+                with evidence.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(
+                        "\n"
+                        + json.dumps(
+                            {
+                                "kind": "kind-node-image-pull-attempt",
+                                "attempt": attempt,
+                                "started_utc": started,
+                                "exit_code": exit_code,
+                                "error": error,
+                                "output_tail": tail,
+                            },
+                            sort_keys=True,
+                        )
+                        + "\n"
+                    )
+            if exit_code == 0:
+                return
+            if attempt < 3:
+                time.sleep(backoff[attempt - 1])
+        require(
+            False,
+            f"kind-node-image-pull {image} failed after 3 attempts; refusing cluster creation",
+        )
+
     def apply(self, obj: Any) -> None:
         self.k("apply", "-f", "-", data=json.dumps(obj), record=False)
 
@@ -572,6 +617,7 @@ class Driver:
             ["docker", "network", "inspect", "kind"], allowed=True, record=False
         )
         self.kind_network_created = existing_network.returncode != 0
+        self.pull_node_image()
         self.command(
             [
                 "kind",

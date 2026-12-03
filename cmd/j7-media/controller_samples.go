@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +29,10 @@ type controllerSampler struct {
 func (s *controllerSampler) take(ctx context.Context, phase string) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	return s.takeLocked(ctx, phase)
+}
+
+func (s *controllerSampler) takeLocked(ctx context.Context, phase string) error {
 	if s.firstErr != nil {
 		return s.firstErr
 	}
@@ -67,14 +70,17 @@ func (s *controllerSampler) start(ctx context.Context, stopDrill context.CancelC
 			case <-run.Done():
 				return
 			case <-t.C:
-				if err := s.take(run, ""); err != nil && run.Err() == nil {
-					s.lock.Lock()
+				s.lock.Lock()
+				err := s.takeLocked(run, "")
+				if err != nil && run.Err() == nil {
 					s.firstErr = err
-					s.lock.Unlock()
-					if !errors.Is(err, errMissingCgroup) {
-						err = fmt.Errorf("J7_CAPACITY: %w", err)
+					if _, typed := errors.AsType[*cgroupSampleError](err); !typed {
+						err = fmt.Errorf("J7_CAPACITY: %w", s.firstErr)
 					}
 					stopDrill(err)
+				}
+				s.lock.Unlock()
+				if err != nil {
 					return
 				}
 			}
@@ -99,67 +105,75 @@ func (s *controllerSampler) finish(ctx context.Context, start, end int64) (resou
 	return s.window, checkResources(s.window, start, end)
 }
 
-func addCgroupStats(dir string, r *resourceSample) error {
-	read := func(name string) (string, error) {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+func addCgroupStats(dir string, total *resourceSample, readFile func(string) ([]byte, error)) *cgroupSampleError {
+	read := func(name string) (string, *cgroupSampleError) {
+		raw, err := readFile(filepath.Join(dir, name))
 		if err != nil {
-			return "", err
+			return "", &cgroupSampleError{operation: cgroupRead, outcome: cgroupUnobservable, counter: name, cause: err}
 		}
 		return strings.TrimSpace(string(raw)), nil
 	}
+	parseError := func(counter string, cause error) *cgroupSampleError {
+		return &cgroupSampleError{operation: cgroupParse, outcome: cgroupInvalidCounter, counter: counter, class: "invalid-data", cause: cause}
+	}
+	// Do not commit any counters until every read and parse succeeds.
+	var r resourceSample
 	cpu, err := read("cpu.stat")
 	if err != nil {
 		return err
 	}
+	counters, parseErr := parseFlatCounters(cpu)
+	if parseErr != nil {
+		return parseError("cpu.stat", parseErr)
+	}
+	for _, key := range []string{"usage_usec", "throttled_usec"} {
+		if _, ok := counters[key]; !ok {
+			return parseError("cpu.stat", errors.New("missing required CPU counter"))
+		}
+	}
+	r.CPUUsageNS = counters["usage_usec"] * 1000
+	r.CPUThrottledNS = counters["throttled_usec"] * 1000
 	mem, err := read("memory.current")
 	if err != nil {
 		return err
 	}
-	events, err := read("memory.events")
-	if err != nil {
-		return err
+	working, parseErr := strconv.ParseInt(mem, 10, 64)
+	if parseErr != nil {
+		return parseError("memory.current", parseErr)
 	}
-	disk, err := read("io.stat")
-	if err != nil {
-		return err
-	}
-	counters, err := parseFlatCounters(cpu)
-	if err != nil {
-		return err
-	}
-	for _, key := range []string{"usage_usec", "throttled_usec"} {
-		if _, ok := counters[key]; !ok {
-			return errors.New("missing CPU cgroup counter")
-		}
-	}
-	r.CPUUsageNS += counters["usage_usec"] * 1000
-	r.CPUThrottledNS += counters["throttled_usec"] * 1000
-	working, err := strconv.ParseInt(mem, 10, 64)
-	if err != nil || working < 0 {
-		return errors.New("invalid cgroup memory fixture counter")
+	if working < 0 {
+		return parseError("memory.current", errors.New("negative memory counter"))
 	}
 	stats, err := read("memory.stat")
 	if err != nil {
 		return err
 	}
-	memory, err := parseFlatCounters(stats)
-	if err != nil {
-		return err
+	memory, parseErr := parseFlatCounters(stats)
+	if parseErr != nil {
+		return parseError("memory.stat", parseErr)
 	}
 	inactive, ok := memory["inactive_file"]
 	if !ok {
-		return errors.New("missing cgroup inactive file memory")
+		return parseError("memory.stat", errors.New("missing inactive file counter"))
 	}
-	r.WorkingSetBytes += max(0, working-inactive)
-	counters, err = parseFlatCounters(events)
+	r.WorkingSetBytes = max(0, working-inactive)
+	events, err := read("memory.events")
 	if err != nil {
 		return err
 	}
+	counters, parseErr = parseFlatCounters(events)
+	if parseErr != nil {
+		return parseError("memory.events", parseErr)
+	}
 	kills, present := counters["oom_kill"]
 	if !present {
-		return errors.New("missing cgroup OOM kill counter")
+		return parseError("memory.events", errors.New("missing OOM kill counter"))
 	}
-	r.OOM += int(kills)
+	r.OOM = int(kills)
+	disk, err := read("io.stat")
+	if err != nil {
+		return err
+	}
 	for _, line := range strings.Split(disk, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -171,8 +185,11 @@ func addCgroupStats(dir string, r *resourceSample) error {
 				continue
 			}
 			n, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || n < 0 {
-				return errors.New("invalid cgroup I/O counter")
+			if err != nil {
+				return parseError("io.stat", err)
+			}
+			if n < 0 {
+				return parseError("io.stat", errors.New("negative I/O counter"))
 			}
 			if key == "rbytes" {
 				r.IOReadBytes += n
@@ -181,6 +198,12 @@ func addCgroupStats(dir string, r *resourceSample) error {
 			}
 		}
 	}
+	total.CPUUsageNS += r.CPUUsageNS
+	total.CPUThrottledNS += r.CPUThrottledNS
+	total.WorkingSetBytes += r.WorkingSetBytes
+	total.IOReadBytes += r.IOReadBytes
+	total.IOWrittenBytes += r.IOWrittenBytes
+	total.OOM += r.OOM
 	return nil
 }
 
@@ -192,8 +215,11 @@ func parseFlatCounters(s string) (map[string]int64, error) {
 			return nil, errors.New("invalid cgroup counter line")
 		}
 		n, err := strconv.ParseInt(pair[1], 10, 64)
-		if err != nil || n < 0 {
-			return nil, errors.New("invalid cgroup counter value")
+		if err != nil {
+			return nil, err
+		}
+		if n < 0 {
+			return nil, errors.New("negative cgroup counter")
 		}
 		if _, present := values[pair[0]]; present {
 			return nil, errors.New("duplicate cgroup counter")
@@ -203,12 +229,15 @@ func parseFlatCounters(s string) (map[string]int64, error) {
 	return values, nil
 }
 
-func findControllerCgroups(root string, ids map[string]sampledResource) (map[string]string, error) {
+func findControllerCgroups(ctx context.Context, root string, ids map[string]sampledResource) (map[string]string, *cgroupSampleError) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	paths := make(map[string]string, len(ids))
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if path != root && errors.Is(err, fs.ErrNotExist) {
 				// A scope can vanish between reading its parent and
@@ -220,15 +249,22 @@ func findControllerCgroups(root string, ids map[string]sampledResource) (map[str
 		if !d.IsDir() {
 			return nil
 		}
-		for id := range ids {
+		for id, resource := range ids {
 			if d.Name() == id || d.Name() == "docker-"+id+".scope" || d.Name() == "cri-containerd-"+id+".scope" {
 				if paths[id] != "" {
-					return errors.New("container appeared in multiple cgroups")
+					return &cgroupSampleError{operation: cgroupWalk, resource: resource, outcome: cgroupDuplicateScope,
+						class: "duplicate-match", cause: errors.New("container appeared in multiple cgroups")}
 				}
 				paths[id] = path
 			}
 		}
 		return nil
 	})
-	return paths, err
+	if err == nil {
+		return paths, nil
+	}
+	if sampleErr, ok := errors.AsType[*cgroupSampleError](err); ok {
+		return nil, sampleErr
+	}
+	return nil, &cgroupSampleError{operation: cgroupWalk, outcome: cgroupUnobservable, cause: err}
 }
