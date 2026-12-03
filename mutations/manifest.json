@@ -12971,6 +12971,25 @@
       "requires_database": false
     },
     {
+      "id": "j10-r510-source-effect-retirement",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_resource_exits.go",
+      "old": "\tcase \"source-effect\":\n\t\tretiring := d.retiringEffectPod.Load()\n\t\treturn resource.role == \"scheduler\" && retiring != nil && *retiring == resource.podUID\n",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestSampleCgroupRechecksSourceEffectRetirement$",
+        "-count=1"
+      ],
+      "expected": "allowed exit was not accounted for",
+      "requires_database": false
+    },
+    {
       "id": "j10-r509-worker-retry-http-5xx",
       "kind": "behavioral",
       "file": "cmd/j7-media/controller_worker.go",

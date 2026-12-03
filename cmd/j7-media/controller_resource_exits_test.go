@@ -125,10 +125,121 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 	}
 }
 
+func TestSampleCgroupRechecksSourceEffectRetirement(t *testing.T) {
+	for _, tc := range []struct {
+		name, previousUID string
+		ended             bool
+	}{
+		{name: "armed", ended: true},
+		{name: "unarmed"},
+		{name: "recreated", previousUID: "old-uid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := strings.Repeat("a", 64)
+			root := t.TempDir()
+			writeSampleScope(t, root, "cri-containerd-"+id+".scope", true)
+			d := promotionCell{apps: liveApps{ns: "j7-q1"}}
+			deleted := false
+			h := fixtureHost{plan: controllerPlan{Work: controllerWorkload{Roles: j7RoleLimits}}}
+			h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				switch {
+				case slices.Equal(args[4:], []string{"get", "pods", "-A", "--field-selector=metadata.namespace=j7-q1", "-o", "json"}):
+					pod := samplePodJSON("source-effect", "scheduler", id, "running")
+					return json.Marshal(map[string][]json.RawMessage{"items": {pod}})
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "get", "pod", "source-effect", "-o", "jsonpath={.metadata.uid}"}):
+					return []byte("fixture-uid"), nil
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "delete", "pod/source-effect", "--wait=true", "--timeout=20s"}):
+					if uid := d.resourceProbe.retiringEffectPod.Load(); uid == nil || *uid != "fixture-uid" {
+						t.Fatal("source-effect delete ran without the API UID armed")
+					}
+					deleted = true
+					return nil, nil
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "get", "pod", "source-effect", "--ignore-not-found=true", "-o", "json"}):
+					return nil, nil
+				default:
+					t.Fatalf("unexpected Kubernetes invocation: %v", args)
+					return nil, nil
+				}
+			}
+			d.h = &promotionHost{fixtureHost: h}
+			d.resourceProbe.h, d.resourceProbe.id = h, "q1"
+			if tc.previousUID != "" {
+				d.resourceProbe.retiringEffectPod.Store(&tc.previousUID)
+			}
+			var sample resourceSample
+			active := map[string]sampledResource{}
+			if err := d.resourceProbe.samplePods(t.Context(), active, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ended {
+				if err := d.retireSourceEffect(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !deleted {
+					t.Fatal("source-effect delete did not run")
+				}
+			}
+			err := d.resourceProbe.sampleCgroupsWithReader(t.Context(), root, active, &sample, func(path string) ([]byte, error) {
+				if filepath.Base(path) != "cpu.stat" {
+					t.Fatalf("unexpected cgroup read: %s", path)
+				}
+				return nil, &os.PathError{Op: "read", Path: path, Err: syscall.ENOENT}
+			})
+			assertEndedSample(t, sample, err, "scheduler", tc.ended)
+			if tc.ended && len(active) != 0 {
+				t.Fatalf("retired pod is still active: %v", active)
+			}
+			if !tc.ended {
+				assertCgroupOutcome(t, err, id, "role: scheduler pod: source-effect", cgroupUnarmed)
+				if !errors.Is(err, syscall.ENOENT) {
+					t.Fatalf("missing cpu.stat cause was lost: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSamplePodsCountsUnexpectedEffectExit(t *testing.T) {
+	for _, tc := range []struct {
+		name, pod, role, retiringUID string
+		kills                        int
+	}{
+		{name: "armed", pod: "source-effect", role: "scheduler", retiringUID: "fixture-uid"},
+		{name: "unarmed", pod: "source-effect", role: "scheduler", kills: 1},
+		{name: "recreated", pod: "source-effect", role: "scheduler", retiringUID: "old-uid", kills: 1},
+		{name: "wrong_role", pod: "source-effect", role: "api", retiringUID: "fixture-uid", kills: 1},
+		{name: "target", pod: "target-effect", role: "scheduler", retiringUID: "fixture-uid", kills: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := liveDrill{id: "q1", h: fixtureHost{plan: controllerPlan{Work: controllerWorkload{Roles: j7RoleLimits}}}}
+			if tc.retiringUID != "" {
+				d.retiringEffectPod.Store(&tc.retiringUID)
+			}
+			d.h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if !slices.Equal(args[4:], []string{"get", "pods", "-A", "--field-selector=metadata.namespace=j7-q1", "-o", "json"}) {
+					t.Fatalf("unexpected Kubernetes invocation: %v", args)
+				}
+				pod := samplePodJSON(tc.pod, tc.role, strings.Repeat("a", 64), "terminated")
+				return json.Marshal(map[string][]json.RawMessage{"items": {pod}})
+			}
+			var sample resourceSample
+			if err := d.samplePods(t.Context(), map[string]sampledResource{}, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if sample.UnexpectedKills != tc.kills {
+				t.Fatalf("SIGTERM exit counted as %d unexpected kills, want %d", sample.UnexpectedKills, tc.kills)
+			}
+		})
+	}
+}
+
 func samplePodJSON(name, role, id, status string) json.RawMessage {
 	cpu, memory := "500m", "512Mi"
 	if role == "api" {
 		cpu, memory = "250m", "128Mi"
+	}
+	if role == "scheduler" {
+		memory = "256Mi"
 	}
 	state := `{"running":{}}`
 	uid, app, restarts := "fixture-uid", name, 0
