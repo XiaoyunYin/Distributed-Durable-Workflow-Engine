@@ -15,7 +15,10 @@ type sampledContainer struct {
 	RestartCount int
 	State        containerState
 	Config       struct{ Labels map[string]string }
-	HostConfig   struct{ Memory, NanoCpus int64 }
+	HostConfig   struct {
+		Memory, NanoCpus int64
+		RestartPolicy    struct{ Name string }
+	}
 }
 type sampledPod struct {
 	Metadata struct {
@@ -176,11 +179,11 @@ func (d *liveDrill) sampleContainers(ctx context.Context, active map[string]samp
 func (d *liveDrill) samplePods(ctx context.Context, active map[string]sampledResource, r *resourceSample) error {
 	raw, err := d.h.kubectl(ctx, "get", "pods", "-A", "--field-selector=metadata.namespace="+kubeNamespace(d.id), "-o", "json")
 	if err != nil {
-		return err
+		return cgroupCheckFailure(cgroupPodRecheck, "kubectl-list", err)
 	}
 	var list struct{ Items []sampledPod }
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return err
+		return &cgroupSampleError{operation: cgroupPodRecheck, outcome: cgroupUnobservable, class: "kubectl-list(invalid-response)", cause: err}
 	}
 	for _, pod := range list.Items {
 		role := pod.Metadata.Labels["j7-role"]

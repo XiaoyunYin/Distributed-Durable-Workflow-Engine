@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,10 @@ type promotionSampleError struct{ error }
 
 func (e *promotionSampleError) Unwrap() error { return e.error }
 
+func (d *promotionCell) stopForSamplerError(err error) {
+	d.stop(&promotionSampleError{j10.OperationError("collect a background resource sample", err)})
+}
+
 func (d *promotionCell) topologySteps() []promotionStep {
 	h := d.h
 	var capacity runnerCapacity
@@ -76,9 +81,7 @@ func (d *promotionCell) topologySteps() []promotionStep {
 				window: resourceWindow{Schema: "j10.resource-samples.v1", CPUs: capacity.CPUs, InstalledKiB: capacity.InstalledKiB,
 					StartupFreeKiB: min(capacity.Filesystems["workspace"], capacity.Filesystems["docker"]),
 					EngineLimit:    h.plan.Work.EngineConnections, SinkLimit: h.plan.Work.SinkConnections, RoleLimits: h.plan.Work.Roles}}
-			return d.sampler.start(ctx, func(err error) {
-				d.stop(&promotionSampleError{j10.OperationError("collect a background resource sample", err)})
-			})
+			return d.sampler.start(ctx, d.stopForSamplerError)
 		}},
 		{j10.CellDatabases, "start the primary, sink, standby and broker", func(ctx context.Context) error {
 			return d.startDatabases(ctx, d.ca)
@@ -170,15 +173,15 @@ func (d *promotionCell) sample(ctx context.Context) (resourceSample, error) {
 	var r resourceSample
 	active := map[string]sampledResource{}
 	if err := d.sampleContainers(ctx, active, &r); err != nil {
-		return r, j10.OperationError("sample the owned container states and quotas", err)
+		return r, promotionSamplerOperation("sample the owned container states and quotas", err)
 	}
 	if d.workloadReady.Load() {
 		if err := d.resourceProbe.samplePods(ctx, active, &r); err != nil {
-			return r, j10.OperationError("sample the owned Kubernetes pods", err)
+			return r, promotionSamplerOperation("sample the owned Kubernetes pods", err)
 		}
 	}
 	if err := d.resourceProbe.sampleCgroups(ctx, "/sys/fs/cgroup", active, &r); err != nil {
-		return r, j10.OperationError("sample the owned resource cgroups", err)
+		return r, promotionSamplerOperation("sample the owned resource cgroups", err)
 	}
 	var err error
 	if d.ready.Load() {
@@ -279,21 +282,29 @@ func (d *promotionCell) measureBytes(ctx context.Context, paths ...string) (int6
 	return total, nil
 }
 
+func promotionSamplerOperation(message string, err error) error {
+	var sampleErr *cgroupSampleError
+	if errors.As(err, &sampleErr) {
+		return j10.OperationDiagnostic(message+": "+sampleErr.Error(), err)
+	}
+	return j10.OperationError(message, err)
+}
+
 func (d *promotionCell) sampleContainers(ctx context.Context, active map[string]sampledResource, r *resourceSample) error {
 	ids, err := d.h.ownedResources(ctx, "container", d.cell.ID)
 	if err != nil {
-		return err
+		return cgroupCheckFailure(cgroupDockerRecheck, "docker-list", err)
 	}
 	if len(ids) == 0 {
 		return nil
 	}
 	raw, err := d.h.docker(ctx, append([]string{"container", "inspect"}, ids...)...)
 	if err != nil {
-		return errors.New("could not inspect owned J10 containers")
+		return cgroupCheckFailure(cgroupDockerRecheck, "docker-inspect", err)
 	}
 	var rows []sampledContainer
 	if err = json.Unmarshal(raw, &rows); err != nil {
-		return err
+		return &cgroupSampleError{operation: cgroupDockerRecheck, outcome: cgroupUnobservable, class: "docker-inspect(invalid-response)", cause: err}
 	}
 	for _, c := range rows {
 		role := c.Config.Labels[roleLabel]
@@ -308,6 +319,10 @@ func (d *promotionCell) sampleContainers(ctx context.Context, active map[string]
 		default:
 			return errors.New("unregistered J10 container role")
 		}
+		if !slices.Contains(ids, c.ID) || !matchesLabels(c.Config.Labels, d.h.dependencyLabels(d.cell.ID, role)) {
+			return &cgroupSampleError{operation: cgroupDockerRecheck, resource: sampledResource{role: role},
+				outcome: cgroupDifferentObject, class: "docker-inspect(identity-mismatch)"}
+		}
 		q := d.h.plan.Work.Roles[limit]
 		if c.HostConfig.Memory != q.Bytes || c.HostConfig.NanoCpus != int64(q.MilliCPU)*1_000_000 {
 			return errors.New("owned container resource limits drifted")
@@ -315,7 +330,9 @@ func (d *promotionCell) sampleContainers(ctx context.Context, active map[string]
 		if c.State.OOMKilled {
 			r.OOM++
 		}
-		if c.RestartCount != 0 || (c.State.Status == "exited" && !d.resourceProbe.expectedDockerExit(c.ID, role, c.State.ExitCode)) {
+		if c.State.Restarting || c.RestartCount != 0 || (c.State.Status == "exited" &&
+			(!d.resourceProbe.expectedDockerExit(c.ID, role, c.State.ExitCode) || c.State.Running || c.State.Paused ||
+				c.State.Pid != 0 || (role == sourceRole && c.HostConfig.RestartPolicy.Name != "no"))) {
 			r.UnexpectedKills++
 		}
 		if c.State.Running {

@@ -310,7 +310,8 @@ func TestPromotionWorkerWitnessJoinsExactDelivery(t *testing.T) {
 			case attemptPath("m01", "pure.echo", 0) + "/claim":
 				_ = json.NewEncoder(w).Encode(fixtureClaim{Attempt: 1, Token: "private-claim", Deadline: time.Now()})
 			case attemptPath("m01", "pure.echo", 0) + "/result":
-				w.WriteHeader(200)
+				_ = json.NewEncoder(w).Encode(state.ResultReceipt{Disposition: state.ResultAccepted,
+					WorkflowID: "m01", NodeID: "pure.echo", AttemptNumber: 1, AttemptState: state.AttemptSucceeded})
 			default:
 				t.Errorf("unexpected path %s", r.URL.Path)
 			}
