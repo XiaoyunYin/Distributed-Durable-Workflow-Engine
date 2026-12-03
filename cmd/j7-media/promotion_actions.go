@@ -500,6 +500,21 @@ func (d *promotionCell) prepareEffect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return d.retireSourceEffect(ctx)
+}
+
+func (d *promotionCell) retireSourceEffect(ctx context.Context) error {
+	raw, err := d.h.kubectl(ctx, "-n", d.apps.ns, "get", "pod", "source-effect", "-o", "jsonpath={.metadata.uid}")
+	if err != nil {
+		return err
+	}
+	uid := strings.TrimSpace(string(raw))
+	if uid == "" || strings.ContainsAny(uid, " \r\n\t") {
+		return errors.New("could not identify the retiring source effect pod")
+	}
+	// Keep this UID for the cell so a sample that listed the pod before
+	// deletion can still recognize it after the delete has returned.
+	d.resourceProbe.retiringEffectPod.Store(&uid)
 	_, err = d.h.kubectl(ctx, "-n", d.apps.ns, "delete", "pod/source-effect", "--wait=true", "--timeout=20s")
 	return err
 }

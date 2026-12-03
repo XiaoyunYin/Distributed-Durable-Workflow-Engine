@@ -39,6 +39,7 @@ type liveDrill struct {
 	targetBackupStaging    atomic.Bool
 	retiringIsolatedTarget atomic.Pointer[string]
 	retiringSinkPod        atomic.Pointer[string]
+	retiringEffectPod      atomic.Pointer[string]
 	media                  stageFiles
 	backup                 backupReceipt
 	loss                   outageReceipt

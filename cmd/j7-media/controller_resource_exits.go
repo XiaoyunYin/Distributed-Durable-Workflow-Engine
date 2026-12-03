@@ -379,6 +379,9 @@ func (d *liveDrill) podRetirementArmed(resource sampledResource) bool {
 	case "j7-sink":
 		retiring := d.retiringSinkPod.Load()
 		return resource.role == "sink" && retiring != nil && *retiring == resource.podUID
+	case "source-effect":
+		retiring := d.retiringEffectPod.Load()
+		return resource.role == "scheduler" && retiring != nil && *retiring == resource.podUID
 	default:
 		return false
 	}
