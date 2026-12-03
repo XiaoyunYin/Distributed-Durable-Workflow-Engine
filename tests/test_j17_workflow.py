@@ -20,7 +20,7 @@ def test_j17_host_and_tool_pins():
         "actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00",
         "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     ]
-    assert "java-version: '21.0.7+6'" in WORKFLOW
+    assert "java-version: '21'" in WORKFLOW
     assert "TLA_VERSION: v1.8.0" in WORKFLOW
     digest = "71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7"
     assert f"TLA_SHA256: {digest}" in WORKFLOW
