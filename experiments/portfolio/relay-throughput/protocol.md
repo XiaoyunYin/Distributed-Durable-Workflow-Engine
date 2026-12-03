@@ -277,6 +277,8 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Pair 3 | Completed. Valid pair, on/off 8.73×; see [results](j9a-q4-7bf9b515/results.md). | 126 min 23 s (hosted job clock) | None |
 | `j9a-q4-7bf9b515` | `46676829309`, attempt 1 | `7bf9b51506757f1683b8be59cbfa371c146d2e90` | Bridge 0 | UNPERFORMED. Bootstrap stopped on `bash exited 1`; see [results](j9a-q4-7bf9b515/results.md). | 1 min 55 s (hosted job clock) | Legacy off arm |
 | `j9a-q5-8f83fbba` | `46756571277`, attempt 1 | `8f83fbba456b1bf97d846bafea9c91fc25d2663c` | Qualification 0 | INVALID. `runner-io-fault` at `workflow-on` on the first joint crossing, with 10.62% I/O PSI `some avg10` and 11.42% interval iowait against the 10.0% floors. Cleanup passed. | 24 min 13 s (hosted job clock) | Both seeded arms |
+| `j9a-q7-30d30e9b` | `46925603293`, attempt 1 | `30d30e9bdee216e51502d7f3a165374fc581591e` | Qualification 0 | ABANDONED. Cancelled during qualification after `main` moved off its head, so it could never dispatch the observer or measurement stage. No verdict. | 34 min 58 s (hosted job clock) | All cells |
+| `j9a-q7-57baff07` | `46931056997`, attempt 1 | `57baff07380f85585106d31ec5c4a5ccbd29431f` | Qualification 0 | WITHHELD. Stopped at `workflow-on` with `invalid J2 sender`: one `missed-deadline` among 21,002 offers, 42.735331 ms behind its slot. Drain passed and no `runner-io-fault` was registered; see [results](j9a-q7-57baff07/results.md). | 69 min 01 s (hosted job clock) | Observer qualification, pairs 1 to 3 and bridge 0 |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
@@ -551,3 +553,74 @@ The following is the complete planned source diff, including this registration a
 ¹ All = present at `2d6024a`, `8f83fbb`, `0a70b40` and the measured q6 head `824ad01f`. Later = present at the last three. New and Absent = in none of those trees. Prefix is the additional Round 867 path screen. Active freeze clearance is checked separately at restack. Sources: `deploy/j4/campaign.py:50-52,80-103`, `deploy/j7/candidate.json:6-17`, `deploy/j10/candidate.json:6-444`, `internal/j10promotion/candidate.go:16-23,44-85,91-100`, `REVIEW.md:67088-67090,67098-67103,70859-70861,71060-71062`.
 
 Sol takes the implementation after the current J6 local build. Keep it on the q7 branch while an intersecting freeze applies. Before merge and again before dispatch, compare the entire actual diff, including new paths, with all four inventories on the restacked head. A changed path set or profile requires review of the revised audit. Merge the reviewed J9a repair per task after the applicable J9a freeze clears, preserve the historical pins, then qualify the resulting exact main head. The planned diff requires no J4, J7 or J10 reseal. Serialize heavy hosted campaigns. Reviewed valid J9a evidence precedes J9c measurement. Where subsequent seals overlap, prefer J9c → J20/R6 → J6, with J6 restacked after J4 and J10 measurement and relevant freeze clearance. (`PLAN.md:3734-3752,4025-4035,4046-4054`, `docs/DECISIONS.md:2045-2055`, `REVIEW.md:71109`.)
+
+## 2026-12-02 q8 amendment
+
+**Registration for review, before q8 data.** q7 is **WITHHELD**. Its regular qualification stopped at `workflow-on` with `invalid J2 sender`: one of 21,002 offers was refused as `missed-deadline`, 42.735331 ms behind its slot. The observer qualification, pairs 1 to 3 and bridge 0 are unperformed. The [q7 results record](j9a-q7-57baff07/results.md) holds the evidence and charges. Claude decided this registration in `REVIEW.md`, Round 1058, on a read-only design consult. Repository citations in this section use `57baff0` unless a pin is named. `PLAN.md` and `REVIEW.md` refer to the main checkout.
+
+### Registration
+
+Register **exactly one** further campaign, `j9a-q8-<head8>`, with the first eight hexadecimal digits of the reviewed merged implementation SHA. The head must include this amendment and the code change below, merged to `main` and reviewed. Both qualifications and every measurement job must match the full SHA and the campaign. No second q8, no q9 and no tuning or replacement job are registered. Any later campaign needs a new reviewed amendment.
+
+**Every scientific rule is unchanged from q7.** The following apply to q8 as registered, with no new threshold, tolerance or classification:
+
+- **J2 sender validity.** J9a imports J2's rule: `sender_valid` is false for any entry in the sender's `timing_exceptions`, any request outside its slot, any remaining intent or any torn or unclosed journal. A single `missed-deadline` fails it. There is no lateness tolerance, no isolated-miss allowance and no reclassification of a timing exception as not counted. (`scripts/j2_integrated_evidence.py:86-90`, `scripts/j9a_workflow.py:413`.)
+- **Runner I/O.** The R480 floors of 10.00% for I/O PSI `some avg10` and interval iowait, the q6 two-consecutive-crossing confirmation, the once-per-job bootstrap screen and the symmetric application to qualifications, seeded windows, workflow episodes, pairs and the bridge. The q3 floors stay frozen.
+- **R499 and R500.** The structured step stop and the full observer qualification, off then on, before any measurement dispatch.
+- **Coverage, drain and floor.** The 5,000,000,000 ns coverage bound, the 600 s drain cutoff with 30 continuous seconds of quiet, the three preassigned first-attempt pairs (off/on, on/off, off/on), one fresh valid J2 bridge and the **unrounded 3.00× seeded on/off floor in each of the three valid completed pairs**. Zero measurement retries, no rerun rule and no cross-campaign pooling. R485 applies only before any cluster or measured arm exists.
+- **Disposition.** Publish every planned cell and retain valid below-floor results. Withhold the gain claim when required evidence is incomplete.
+
+Round 1058 considered amending how an isolated sender timing miss is classified and rejected it. It would change the delivered-load contract that the J2 comparison and J9c rest on, one tail event cannot calibrate a lateness threshold, and a pressure-only rule gives no relief for q7, which had no registered I/O fault. q8 therefore keeps the strict rule and accepts that it may stop for the same reason. The read-only consult estimated roughly a 50% chance, within a wide range of about 14% to 79%, that all ten workflow episodes clear the sender gate. The chance of a fully valid campaign is lower and cannot be estimated reliably. That figure is a planning input. It is not evidence for any result.
+
+### Code change
+
+Live admission and replay each carried a literal q7 campaign check. They change together so that q8 receives every q7 verifier check and none is skipped:
+
+| Path | Change |
+| --- | --- |
+| `scripts/j9a_hosted.py` | `CANDIDATE_CAMPAIGN_VERSIONS = ("q7", "q8")` selects the candidate observer in `verify`. `LIVE_CAMPAIGN_VERSIONS = ("q8",)` limits live admission to the open registration, so q7 replays but cannot be dispatched again. The exact `j9a-<version>-<head8>` form is required. |
+| `scripts/j9a_packet.py` | Storage-forecast diagnostics no longer name q7. No limit changes. |
+| `internal/j9aharness/bundle.go` | Replay applies the job-identity, observer-member and observer-campaign checks to exactly the q7 and q8 campaign IDs bound to the job head. |
+| `tests/test_j9a_harness.py`, `tests/test_j9a_report.py`, `internal/j9aharness/bundle_test.go` | Wrong head, wrong attempt, substituted receipts and campaign versions, candidate and bridge observer selection for q7 and q8, historical q7 replay, rejection of q9, q6 and malformed IDs at admission, and a fixture of the q7 stop shape that must fail `sender_valid`. |
+
+The rule is an explicit two-entry list, not a pattern over any `qN`. The change leaves `.github/workflows/j9a.yml`, J2's registered code, locks and profiles, the candidate observer and the campaign schedule untouched. The workflow takes the campaign ID as an input and needs no edit. Historical q1 to q6 replay is unchanged, because those campaigns were never candidate-observer campaigns.
+
+### Sequencing and freeze
+
+Serialize heavy hosted campaigns (D039: one heavy hosted campaign at a time). **q8 runs after J10 has its hosted slot.** Freeze `main` from the dispatch of the regular q8 qualification until the measurement dispatch, so the reviewed head stays `GITHUB_SHA` for every stage. Merge nothing to `main` in that window, including documentation. A merge in the window leaves the workflow unable to dispatch the remaining stages at the campaign head, as happened to the abandoned q7 run `46925603293`. That ends q8 as WITHHELD with its remaining cells unperformed, and no replacement is registered. Dispatch the stages as q7 specified: regular qualification, then the observer qualification, then the measurement run, with Claude reviewing both attempt-1 PASS receipts before measurement.
+
+### Budget
+
+Public GitHub-hosted runner minutes cost $0. The q7 forecast and reservation are re-registered for q8 per job, with the existing per-job hard caps, 500 MiB compressed per job, 4,000 MiB total and 80% projected measurement packet admission limit:
+
+| q8 job | Count | Forecast per job (min) | Hard cap per job (min) |
+| --- | ---: | ---: | ---: |
+| Regular qualification and controls | 1 | 125 | 150 |
+| Observer qualification, two workflow arms | 1 | 125 | 150 |
+| Measured pair | 3 | 195 | 210 |
+| Historical bridge | 1 | 110 | 120 |
+| **Total** | **6** | **945** | **1,050** |
+
+Reforecast before dispatch and before each arm with the greater of each stage reservation and comparable observed duration, and charge all elapsed time, as for q7. Stop with the remaining cells unperformed if time, storage, integrity, cleanup or admission checks cannot be met.
+
+**Ledger basis.** The J9a line of the J ledger carries forward the per-campaign charges published in the q5, q6 and q7 amendments and results records. It is not an independently reconciled lifetime total over every J9a dispatch.
+
+| Ledger item | Runner time |
+| --- | ---: |
+| Pre-q7 ledger: q1 6 min 46 s, q3 404 min 11 s, q4 212 min 40 s, q5 24 min 13 s, q6 508 min 39 s | 1,156 min 29 s |
+| q7 regular qualification, run `46931056997` | 69 min 01 s |
+| q7 abandoned qualification, run `46925603293` (hosted job 16:26:54 to 17:01:52 UTC) | 34 min 58 s |
+| **Ledger after q7** | **1,260 min 28 s** |
+| q8 forecast (cumulative 2,205 min 28 s) | 945 min 00 s |
+| q8 hard reservation | 1,050 min 00 s |
+| **Cumulative hard reservation with q8** | **2,310 min 28 s** |
+
+The unused q7 reservation is released, and the q7-only ceiling of 2,207 runner minutes closes with q7. Request a **q8-only cumulative ceiling of 2,311 runner minutes**. It admits the 1,050-minute reservation on the 1,260 min 28 s ledger and nothing more. Post actuals per job and release unused reservation.
+
+### Closure
+
+If q8 is incomplete or WITHHELD for any reason, **the J9a technical campaign closes**. No further J9a campaign, amendment or tuning job is registered. The seeded ratios from earlier campaigns keep only their individual scope: q3 8.20× and 8.91×, q4 8.73× and q6 pairs 1 and 3. Publish the failed gate, the valid observations with their exact scope, the charges and every unperformed cell. A pre-measurement stop publishes its qualification stop outside the measured packet list, as q7 does. J9c then goes to the owner for an explicit D039 decision. J9c remains pending until a complete valid campaign or that decision.
+
+### Implementation paths
+
+The planned diff is this registration, the [q7 results record](j9a-q7-57baff07/results.md), the ledger rows above and the code and tests in the table. None is in the J10 candidate inventory (`deploy/j10/candidate.json` `files`, or the generator's `hostedFiles` and `hostedDirs`), the J7 `sealed_files` or the J4 tracked inputs, so no reseal is planned. Compare the actual diff, including new paths, with the J4, J7 and J10 inventories on the restacked head before merge and again before dispatch. A changed path set requires review of the revised audit.
