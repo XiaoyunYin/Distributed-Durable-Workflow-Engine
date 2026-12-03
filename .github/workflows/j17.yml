@@ -18,8 +18,8 @@ jobs:
         config: [Current, CurrentControls, CurrentReplay, Fixed, Weakened]
     env:
       CONFIG: ${{ matrix.config }}
-      TLA_VERSION: v1.8.0
-      TLA_SHA256: 71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7
+      TLA_VERSION: v1.7.4
+      TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -48,7 +48,12 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/j17"
           java=(java -Xmx1g -cp "$RUNNER_TEMP/tla2tools.jar")
-          "${java[@]}" tla2sany.SANY -error-codes LeaseFencing.tla > sany.log 2>&1
+          "${java[@]}" tla2sany.SANY LeaseFencing.tla > sany.log 2>&1
+          if grep -Eq '(^\*\*\* Errors:|Fatal errors)' sany.log; then
+            cat sany.log
+            exit 1
+          fi
+          grep -F 'Semantic processing of module LeaseFencing' sany.log
           status=0
           "${java[@]}" tlc2.TLC -workers 1 -metadir "$RUNNER_TEMP/states" -config "$CONFIG.cfg" LeaseFencing.tla > tlc.log 2>&1 || status=$?
           echo "$status" > tlc.exit
