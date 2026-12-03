@@ -10,20 +10,17 @@ import (
 )
 
 func TestR511LeaseLifecyclePostgres(t *testing.T) {
+	// A broken renewal can persist a nonce that none of this test's references
+	// can release. Drop a private database so the mutation cannot leave a live
+	// lease in the database used by the restored baseline.
+	store := newMigratedTestStore(t, integrationDatabaseURL(t), "r511_")
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	store, err := NewFromURL(ctx, integrationDatabaseURL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
 	owner := NewID()
 	original, acquired, err := acquireTestLease(ctx, store, owner)
 	if err != nil || !acquired {
 		t.Fatalf("initial acquire: %+v %v", original, err)
 	}
-	current := original
-	defer func() { _ = store.ReleaseLease(context.Background(), current.Ref()) }()
 	retry, acquired, err := store.AcquireLease(ctx, original.PartitionID, owner, 2*time.Minute)
 	if err != nil || !acquired || retry.Ref() != original.Ref() {
 		t.Fatalf("lost-ACK retry changed lease identity: %+v %v", retry, err)
@@ -62,7 +59,7 @@ func TestR511LeaseLifecyclePostgres(t *testing.T) {
 	if !errors.Is(err, abort) || acquired || failed != (Lease{}) || uncommitted == original.LeaseNonce {
 		t.Fatalf("aborted acquisition disclosed a reference: %+v %v", failed, err)
 	}
-	current, acquired, err = store.AcquireLease(ctx, original.PartitionID, owner, time.Minute)
+	current, acquired, err := store.AcquireLease(ctx, original.PartitionID, owner, time.Minute)
 	if err != nil || !acquired || current.Epoch != original.Epoch+1 ||
 		current.LeaseNonce == original.LeaseNonce || current.LeaseNonce == uncommitted {
 		t.Fatalf("same-owner acquisition after expiry and rollback: %+v %v", current, err)
