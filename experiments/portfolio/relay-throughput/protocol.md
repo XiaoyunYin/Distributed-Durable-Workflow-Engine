@@ -279,6 +279,7 @@ The cleanup receipt records stop-time diagnostics failures in `diagnostics_gap`.
 | `j9a-q5-8f83fbba` | `46756571277`, attempt 1 | `8f83fbba456b1bf97d846bafea9c91fc25d2663c` | Qualification 0 | INVALID. `runner-io-fault` at `workflow-on` on the first joint crossing, with 10.62% I/O PSI `some avg10` and 11.42% interval iowait against the 10.0% floors. Cleanup passed. | 24 min 13 s (hosted job clock) | Both seeded arms |
 | `j9a-q7-30d30e9b` | `46925603293`, attempt 1 | `30d30e9bdee216e51502d7f3a165374fc581591e` | Qualification 0 | ABANDONED. Cancelled during qualification after `main` moved off its head, so it could never dispatch the observer or measurement stage. No verdict. | 34 min 58 s (hosted job clock) | All cells |
 | `j9a-q7-57baff07` | `46931056997`, attempt 1 | `57baff07380f85585106d31ec5c4a5ccbd29431f` | Qualification 0 | WITHHELD. Stopped at `workflow-on` with `invalid J2 sender`: one `missed-deadline` among 21,002 offers, 42.735331 ms behind its slot. Drain passed and no `runner-io-fault` was registered; see [results](j9a-q7-57baff07/results.md). | 69 min 01 s (hosted job clock) | Observer qualification, pairs 1 to 3 and bridge 0 |
+| `j9a-q8-799d53f2` | `47102485084`, attempt 1 | `799d53f26fec45c369ae4af1b4e5b6d2d9248154` | Qualification 0 | INVALID. `runner-io-fault` at `workflow-on`, 27.7 s into the workflow episode: two confirming 15 s intervals at 11.92% and then 22.48% I/O PSI `some avg10` with 11.87% and then 16.92% interval iowait, against the 10.0% floors. Cleanup passed. Campaign WITHHELD and J9a closed under the q8 closure rule; see [results](j9a-q8-799d53f2/results.md). | 18 min 42 s (hosted job clock) | Observer qualification, pairs 1 to 3 and bridge 0 |
 
 Charge the consumed run to the registered budget. Qualification still
 requires a reviewed exact main head and a fresh campaign ID.
@@ -620,6 +621,21 @@ The unused q7 reservation is released, and the q7-only ceiling of 2,207 runner m
 ### Closure
 
 If q8 is incomplete or WITHHELD for any reason, **the J9a technical campaign closes**. No further J9a campaign, amendment or tuning job is registered. The seeded ratios from earlier campaigns keep only their individual scope: q3 8.20× and 8.91×, q4 8.73× and q6 pairs 1 and 3. Publish the failed gate, the valid observations with their exact scope, the charges and every unperformed cell. A pre-measurement stop publishes its qualification stop outside the measured packet list, as q7 does. J9c then goes to the owner for an explicit D039 decision. J9c remains pending until a complete valid campaign or that decision.
+
+### q8 outcome and ledger
+
+**Recorded 2026-12-03, after q8 data.** q8 is **WITHHELD** and the J9a technical campaign is **closed** under the rule above. The regular qualification, run `47102485084` at head `799d53f26fec45c369ae4af1b4e5b6d2d9248154`, stopped at `workflow-on` on `runner-io-fault`: two consecutive 15 s intervals crossed both unchanged R480 floors (11.92% and 22.48% I/O PSI `some avg10`, with 11.87% and 16.92% iowait, against 10.00%). The observer qualification, pairs 1 to 3 and bridge 0 are unperformed. The [q8 results record](j9a-q8-799d53f2/results.md) holds the evidence. No scientific rule, threshold or classification was changed.
+
+The owner decided on 2026-12-03 to drop J9c and close J9a. The earlier seeded ratios keep only their individual scope, and no campaign-level gain claim is made.
+
+| q8 ledger item | Runner time |
+| --- | ---: |
+| Ledger after q7 | 1,260 min 28 s |
+| q8 regular qualification, run `47102485084` (hosted job 12:07:20 to 12:26:02 UTC) | 18 min 42 s |
+| **Ledger after q8** | **1,279 min 10 s** |
+| q8 hard reservation (1,050 min 00 s) less actual | 1,031 min 18 s released |
+
+The unused q8 reservation is released, and the q8-only ceiling of 2,311 runner minutes closes with q8. No further J9a reservation is requested. The cost remains $0 on public GitHub-hosted runners.
 
 ### Implementation paths
 
