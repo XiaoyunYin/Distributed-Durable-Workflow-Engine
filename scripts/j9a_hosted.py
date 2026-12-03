@@ -66,6 +66,24 @@ RELAY = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 TIMING = "RUNTIME_J9A_STAGE_TIMINGS"
 REPLAY_SHA = "117260e029f438be1aa37fd15d566459cb77d2b4ab2c8e3f188d29e1cd460196"
 RECEIPT_SHA = "acdef33728c6b32e364ad8f5b3e1303e3022535ef73d988ce066f593f963f6f2"
+# Candidate-observer campaigns share one rule set. Only the two registered versions are
+# listed: q7 (WITHHELD, kept for historical replay) and q8. Do not widen this to any qN.
+CANDIDATE_CAMPAIGN_VERSIONS = ("q7", "q8")
+# Live dispatch admits only the open registration. q7 closed WITHHELD at its qualification.
+LIVE_CAMPAIGN_VERSIONS = ("q8",)
+
+
+def campaign_id(version: str, head: str) -> str:
+    return f"j9a-{version}-{head[:8]}"
+
+
+def is_candidate_campaign(campaign: str) -> bool:
+    return any(campaign.startswith(f"j9a-{version}-") for version in CANDIDATE_CAMPAIGN_VERSIONS)
+
+
+def uses_candidate_observer(kind: str, campaign: str) -> bool:
+    """The bridge keeps J2's pinned observer; every other registered job uses the candidate."""
+    return kind != "bridge" and is_candidate_campaign(campaign)
 
 
 def seeded_runner_io() -> dict[str, str]:
@@ -206,7 +224,10 @@ def admission(args: argparse.Namespace) -> str:
         run(["gh", "api", f"repos/{repository}", "--jq", ".private"]) == "false",
         "public repository required",
     )
-    require(args.campaign == f"j9a-q7-{head[:8]}", "q7 campaign differs from the reviewed head")
+    require(
+        args.campaign in {campaign_id(version, head) for version in LIVE_CAMPAIGN_VERSIONS},
+        "campaign is not the open registered campaign for the reviewed head",
+    )
     require(
         run(["git", "rev-parse", "HEAD"], cwd=args.j2_source) == J2_HEAD,
         "unreviewed J2 tooling checkout",
@@ -1618,7 +1639,7 @@ def verify(
         invoke([str(binary), "replay", str(bundle), digest], timeout=180)
     )
     meta = result["meta"]
-    candidate = meta["kind"] != "bridge" and meta["campaign"].startswith("j9a-q7-")
+    candidate = uses_candidate_observer(meta["kind"], meta["campaign"])
     for index, row in enumerate(result["workflow_drain"], 1):
         path = bundle / row["checked_episode_path"]
         coverage: dict[str, Any] | None = {} if candidate else None

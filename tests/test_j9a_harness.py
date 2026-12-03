@@ -299,14 +299,24 @@ def test_candidate_attempt_replay_requires_contiguous_evidence(
 @pytest.mark.parametrize(
     ("kind", "number", "attempt", "ref", "campaign", "accepted"),
     [
-        ("observer-qualification", 0, "1", "main", "j9a-q7-aaaaaaaa", True),
-        ("observer-qualification", 1, "1", "main", "j9a-q7-aaaaaaaa", False),
-        ("observer-qualification", 0, "2", "main", "j9a-q7-aaaaaaaa", False),
-        ("observer-qualification", 0, "1", "codex/j9a-q7", "j9a-q7-aaaaaaaa", False),
-        ("observer-qualification", 0, "1", "main", "j9a-q7-bbbbbbbb", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q8-aaaaaaaa", True),
+        ("qualification", 0, "1", "main", "j9a-q8-aaaaaaaa", True),
+        ("pair", 3, "1", "main", "j9a-q8-aaaaaaaa", True),
+        ("observer-qualification", 1, "1", "main", "j9a-q8-aaaaaaaa", False),
+        ("observer-qualification", 0, "2", "main", "j9a-q8-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "codex/j9a-q8", "j9a-q8-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q8-bbbbbbbb", False),
+        # q7 closed WITHHELD, so it is replayable but cannot be dispatched again.
+        ("observer-qualification", 0, "1", "main", "j9a-q7-aaaaaaaa", False),
+        ("qualification", 0, "1", "main", "j9a-q7-aaaaaaaa", False),
+        # Exactly the registered versions: no other qN and no unversioned ID is admitted.
+        ("observer-qualification", 0, "1", "main", "j9a-q9-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q6-aaaaaaaa", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q8-aaaaaaa", False),
+        ("observer-qualification", 0, "1", "main", "j9a-q8-aaaaaaaaa", False),
     ],
 )
-def test_q7_hosted_admission_uses_reviewed_merge_and_attempt_one(
+def test_q8_hosted_admission_uses_reviewed_merge_and_attempt_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
@@ -337,7 +347,9 @@ def test_q7_hosted_admission_uses_reviewed_merge_and_attempt_one(
     if accepted:
         assert j9a_hosted.admission(args) == head
     else:
-        with pytest.raises(ValueError, match="job number|attempt-1 reviewed head|q7 campaign"):
+        with pytest.raises(
+            ValueError, match="job number|attempt-1 reviewed head|open registered campaign"
+        ):
             j9a_hosted.admission(args)
 
 
@@ -364,27 +376,43 @@ def test_observer_job_runs_off_on_workflow_only_with_pair_one_seed(
     assert job.pending == [] and job.observed["reset-and-verification"] >= 11
 
 
-@pytest.mark.parametrize(
-    "problem",
-    [
-        None,
-        "missing",
-        "unreviewed_hash",
-        "swapped_run",
-        "attempt",
-        "partial",
-        "regular",
-        "packet",
-        "profile",
-        "coverage",
-    ],
-)
+RECEIPT_PROBLEMS = [
+    None,
+    "missing",
+    "unreviewed_hash",
+    "swapped_run",
+    "attempt",
+    "partial",
+    "regular",
+    "packet",
+    "profile",
+    "coverage",
+    "campaign_version",
+]
+
+
+# The q7 test keeps its original node IDs because mutation cases select them.
+@pytest.mark.parametrize("problem", RECEIPT_PROBLEMS)
 def test_observer_receipt_replay_rejects_substitution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str | None
+) -> None:
+    check_observer_receipt_replay(tmp_path, monkeypatch, problem, "j9a-q7-aaaaaaaa")
+
+
+@pytest.mark.parametrize("problem", RECEIPT_PROBLEMS)
+def test_q8_observer_receipt_replay_rejects_substitution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str | None
+) -> None:
+    check_observer_receipt_replay(tmp_path, monkeypatch, problem, "j9a-q8-aaaaaaaa")
+
+
+def check_observer_receipt_replay(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     problem: str | None,
+    campaign: str,
 ) -> None:
-    head, campaign = "a" * 40, "j9a-q7-aaaaaaaa"
+    head = "a" * 40
     job = object.__new__(j9a_hosted.Job)
     job.head = head
     job.binary = Path("synthetic")
@@ -509,6 +537,10 @@ def test_observer_receipt_replay_rejects_substitution(
         receipt["regular"]["receipt_sha256" if problem == "regular" else "packet_sha256"] = "0" * 64
     elif problem == "profile":
         receipt["profile"]["observer"]["source_sha256"] = "0" * 64
+    elif problem == "campaign_version":
+        # A receipt from the other registered version on the same head, hash-bound as presented.
+        other = "j9a-q8-aaaaaaaa" if campaign.startswith("j9a-q7-") else "j9a-q7-aaaaaaaa"
+        receipt["campaign"] = other
     j9a_workflow.write(path, receipt)
     job.args.observer_sha = "0" * 64 if problem == "unreviewed_hash" else j9a_workflow.sha(path)
     try:
@@ -516,6 +548,124 @@ def test_observer_receipt_replay_rejects_substitution(
     except ValueError:
         return
     pytest.fail(f"J9A_MUT_OBSERVER_RECEIPT: admitted {problem} observer receipt")
+
+
+def test_campaign_versions_are_exactly_q7_and_q8() -> None:
+    assert j9a_hosted.CANDIDATE_CAMPAIGN_VERSIONS == ("q7", "q8")
+    assert j9a_hosted.LIVE_CAMPAIGN_VERSIONS == ("q8",)
+    for campaign, candidate in {
+        "j9a-q7-aaaaaaaa": True,
+        "j9a-q8-aaaaaaaa": True,
+        "j9a-q6-aaaaaaaa": False,
+        "j9a-q9-aaaaaaaa": False,
+        "j9a-q10-aaaaaaaa": False,
+        "j9a-test-campaign": False,
+        "q8-aaaaaaaa": False,
+    }.items():
+        assert j9a_hosted.is_candidate_campaign(campaign) is candidate, campaign
+    assert j9a_hosted.uses_candidate_observer("pair", "j9a-q8-aaaaaaaa")
+    assert not j9a_hosted.uses_candidate_observer("bridge", "j9a-q8-aaaaaaaa")
+
+
+def verify_candidate_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    campaign: str,
+    *,
+    seed_campaign: str | None = None,
+    profile_source: str = "s" * 64,
+) -> tuple[dict[str, Any], list[dict[str, Any] | None]]:
+    bundle = tmp_path / "bundle"
+    episode = bundle / "episode"
+    purpose = j9a_hosted.OBSERVER if kind == j9a_hosted.OBSERVER else "pair"
+    spec = j9a_workflow.schedule(
+        seed_campaign or campaign, 1, "off", "j2-harness", 1_800_000_000_000_000_000, purpose
+    )
+    row = {
+        "mode": "off",
+        "checked_episode_path": "episode",
+        **{key: spec[key] for key in ("seed", "run_id", "origin_ns")},
+    }
+    meta = {"kind": kind, "campaign": campaign, "head": "a" * 40, "job": 0}
+    cover = {"gate_maximum_gap_ns": 5_000_000_000}
+    j9a_workflow.write(
+        bundle / "observer-profile.json",
+        {"reference": CANDIDATE_EXPORTER, "source_sha256": profile_source, "sql_sha256": "q" * 64},
+    )
+    j9a_workflow.write(
+        episode / "pre-traffic-telemetry.json",
+        {
+            "exporter": CANDIDATE_EXPORTER,
+            "exporter_source_sha256": "s" * 64,
+            "sql_sha256": "q" * 64,
+            "pod_uid": "p",
+        },
+    )
+    j9a_workflow.write(episode / "step-coverage.json", cover)
+    j9a_workflow.write(episode / "exporter-attempt-capture.json", {"pod_uid": "p"})
+    seen: list[dict[str, Any] | None] = []
+
+    def replay(
+        path: Path, mode: str, root: Path, *, coverage_out: dict[str, Any] | None, **kwargs: Any
+    ) -> dict[str, Any]:
+        seen.append(coverage_out)
+        if coverage_out is not None:
+            coverage_out.update(cover)
+        return row
+
+    monkeypatch.setattr(
+        j9a_hosted, "run", lambda *a, **kw: json.dumps({"meta": meta, "workflow_drain": [row]})
+    )
+    monkeypatch.setattr(j9a_hosted, "replay_episode", replay)
+    return j9a_hosted.verify(Path("synthetic"), bundle, "0" * 64), seen
+
+
+@pytest.mark.parametrize(
+    ("kind", "campaign", "candidate"),
+    [
+        ("qualification", "j9a-q7-aaaaaaaa", True),
+        ("qualification", "j9a-q8-aaaaaaaa", True),
+        ("observer-qualification", "j9a-q7-aaaaaaaa", True),
+        ("observer-qualification", "j9a-q8-aaaaaaaa", True),
+        ("pair", "j9a-q7-aaaaaaaa", True),
+        ("pair", "j9a-q8-aaaaaaaa", True),
+        ("bridge", "j9a-q7-aaaaaaaa", False),
+        ("bridge", "j9a-q8-aaaaaaaa", False),
+        ("pair", "j9a-q6-aaaaaaaa", False),
+        ("pair", "j9a-q9-aaaaaaaa", False),
+    ],
+)
+def test_verify_selects_the_candidate_observer_for_q7_and_q8_not_the_bridge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    campaign: str,
+    candidate: bool,
+) -> None:
+    _, seen = verify_candidate_fixture(tmp_path, monkeypatch, kind, campaign)
+    assert [item is not None for item in seen] == [candidate], "J9A_MUT_CAMPAIGN_VERSION"
+
+
+@pytest.mark.parametrize("campaign", ["j9a-q7-aaaaaaaa", "j9a-q8-aaaaaaaa"])
+def test_verify_holds_q7_and_q8_to_the_same_observer_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, campaign: str
+) -> None:
+    other = "j9a-q8-aaaaaaaa" if campaign == "j9a-q7-aaaaaaaa" else "j9a-q7-aaaaaaaa"
+    with pytest.raises(ValueError, match="candidate observer profile or replayed coverage differs"):
+        verify_candidate_fixture(
+            tmp_path / "profile", monkeypatch, "pair", campaign, profile_source="0" * 64
+        )
+    # The observer episodes must carry this campaign's pair-1 seed and run identity.
+    with pytest.raises(ValueError, match="pair-1 seed and identity"):
+        verify_candidate_fixture(
+            tmp_path / "seed",
+            monkeypatch,
+            j9a_hosted.OBSERVER,
+            campaign,
+            seed_campaign=other,
+        )
+    verify_candidate_fixture(tmp_path / "ok", monkeypatch, j9a_hosted.OBSERVER, campaign)
 
 
 def test_observer_storage_forecast_counts_the_larger_arm() -> None:
