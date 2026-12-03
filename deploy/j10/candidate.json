@@ -81,7 +81,7 @@
     "cmd/j7-media/promotion_marker_diagnostics_test.go": "a311951e1119a8624cba59710a652b3af2be465f1c40ed364f21094d5e3fd19a",
     "cmd/j7-media/promotion_marker_postgres_test.go": "a59b964a701646f4ffd6780cb008266ebd6fda989aa3c8b75ce3a95f0551bf92",
     "cmd/j7-media/promotion_probe.go": "bc955b36bb857a9a60bfa64dc6aad6f55884c77a3f4b5a4ab34a488bbd0064c6",
-    "cmd/j7-media/promotion_probe_postgres_test.go": "a0445460e756ba11467bea76f1388e3fcdf24a6e431cca1cb4d29ad87817c134",
+    "cmd/j7-media/promotion_probe_postgres_test.go": "0e023e963f40a7d6e4954c29e8bee21b8c9f6143da97a96d63f3be34f0989083",
     "cmd/j7-media/promotion_scheduler.go": "dfa334a4af1d182eb8673c0a3d4359f3ae5df09393e623c50e0579e6089e6f3b",
     "cmd/j7-media/promotion_stages.go": "9afcad219fa63e20cf2bfd214a175416bd1a75300fc8323ae2a86e9fce3be06b",
     "cmd/j7-media/qualification_controls.go": "e3917de783496654a82b5a6577684b4b4e25e8629a9e5930c6996594ac69c56e",

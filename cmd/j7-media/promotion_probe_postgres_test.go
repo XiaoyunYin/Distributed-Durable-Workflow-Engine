@@ -169,9 +169,9 @@ func TestPromotionResumesScheduledL1Postgres(t *testing.T) {
 func TestPromotionLostL1Postgres(t *testing.T) {
 	dsn := promotionPostgresURL(t)
 	admin := openPromotionTestStore(t, dsn)
-	source, target := openPromotionAuthority(t, admin, dsn), openPromotionAuthority(t, admin, dsn)
 	for _, cut := range []j10.Cut{j10.LostDifferent, j10.LostSame} {
 		t.Run(string(cut), func(t *testing.T) {
+			source, target := openPromotionAuthority(t, admin, dsn), openPromotionAuthority(t, admin, dsn)
 			ctx := t.Context()
 			ns, id, baseOwner, lostOwner := "r507-"+state.NewID(), state.NewID(), state.NewID(), state.NewID()
 			scope, sourceBase := seedPromotionL1(t, source, ns, id, baseOwner, 250*time.Millisecond)
