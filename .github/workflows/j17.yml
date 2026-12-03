@@ -1,0 +1,76 @@
+name: J17 lease fencing model
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Current, CurrentControls, CurrentReplay, Fixed, Weakened]
+    env:
+      CONFIG: ${{ matrix.config }}
+      TLA_VERSION: v1.8.0
+      TLA_SHA256: 71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify the model checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/j17"
+          cd "$RUNNER_TEMP/j17"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > revision.txt
+          cp "$GITHUB_WORKSPACE/models/lease-fencing/"{LeaseFencing.tla,"$CONFIG.cfg"} .
+          java -version > java-version.txt 2>&1
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl --fail --location --retry 3 --output "$jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $jar" | sha256sum --check
+          sha256sum "$jar" LeaseFencing.tla "$CONFIG.cfg" > sha256.txt
+      - name: Check syntax and assert the registered verdict
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/j17"
+          java=(java -Xmx1g -cp "$RUNNER_TEMP/tla2tools.jar")
+          "${java[@]}" tla2sany.SANY -error-codes LeaseFencing.tla > sany.log 2>&1
+          status=0
+          "${java[@]}" tlc2.TLC -workers 1 -metadir "$RUNNER_TEMP/states" -config "$CONFIG.cfg" LeaseFencing.tla > tlc.log 2>&1 || status=$?
+          echo "$status" > tlc.exit
+          cat tlc.log
+          case "$CONFIG" in
+            Current|Weakened)
+              test "$status" -eq 12
+              grep -Fx 'Error: Invariant NoStaleLeaseEffect is violated.' tlc.log
+              grep -F 'Error: The behavior up to this point is:' tlc.log
+              grep -F '<StaleOwner ' tlc.log
+              ;;
+            Fixed|CurrentControls|CurrentReplay)
+              test "$status" -eq 0
+              grep -F 'Model checking completed. No error has been found.' tlc.log
+              grep -F 'Finished checking temporal properties' tlc.log
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: Retain the model and checker output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: j17-${{ matrix.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j17/
+          if-no-files-found: error
