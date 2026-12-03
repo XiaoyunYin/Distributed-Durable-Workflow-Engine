@@ -21,12 +21,15 @@ def test_j17_host_and_tool_pins():
         "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     ]
     assert "java-version: '21'" in WORKFLOW
-    assert "TLA_VERSION: v1.8.0" in WORKFLOW
-    digest = "71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7"
+    assert "TLA_VERSION: v1.7.4" in WORKFLOW
+    digest = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
     assert f"TLA_SHA256: {digest}" in WORKFLOW
     assert "tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar" in WORKFLOW
     verify = WORKFLOW.index('echo "$TLA_SHA256  $jar" | sha256sum --check')
-    sany = WORKFLOW.index("tla2sany.SANY -error-codes")
+    sany = WORKFLOW.index('tla2sany.SANY LeaseFencing.tla > sany.log 2>&1')
+    assert "-error-codes" not in WORKFLOW
+    assert "grep -Eq '(^\\*\\*\\* Errors:|Fatal errors)' sany.log" in WORKFLOW
+    assert "grep -F 'Semantic processing of module LeaseFencing' sany.log" in WORKFLOW
     assert verify < sany < WORKFLOW.index("tlc2.TLC -workers 1")
 
 
