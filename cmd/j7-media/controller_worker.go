@@ -31,13 +31,84 @@ type fixtureClaim struct {
 	Dispatch *state.K6Dispatch `json:"k6_dispatch"`
 }
 
+type fixtureWorkerControl struct {
+	http        fixtureHTTP
+	retryWait   func(context.Context, time.Duration) error
+	diagnostics io.Writer
+}
+
+func (c fixtureWorkerControl) post(ctx context.Context, operation, path string, raw []byte) (int, []byte, error) {
+	if c.retryWait == nil {
+		return c.http.post(ctx, path, "", raw)
+	}
+	var firstClass string
+	attempts := 0
+	defer func() {
+		if firstClass != "" && c.diagnostics != nil {
+			fmt.Fprintf(c.diagnostics, "j10-worker-retry %s %s %d\n", operation, firstClass, attempts)
+		}
+	}()
+	// The caller has already encoded the request. In particular, claim
+	// retries must reuse the same request ID even if the first claim landed.
+	for delay := 200 * time.Millisecond; ; delay = min(2*delay, 5*time.Second) {
+		if err := ctx.Err(); err != nil {
+			return 0, nil, err
+		}
+		attempts++
+		status, reply, err := c.http.post(ctx, path, "", raw)
+		if ctx.Err() != nil {
+			return 0, nil, ctx.Err()
+		}
+		class := fixtureWorkerRetryClass(status, err)
+		if class == "" {
+			return status, reply, err
+		}
+		if firstClass == "" {
+			firstClass = class
+		}
+		if err := c.retryWait(ctx, delay); err != nil {
+			return 0, nil, err
+		}
+	}
+}
+
+func fixtureWorkerRetryClass(status int, err error) string {
+	switch {
+	case status >= 400 && status < 500:
+		return ""
+	case status >= 500 && status < 600:
+		return "http-5xx"
+	case status == 0:
+		return "no-response"
+	case err != nil:
+		return "unreadable-response"
+	default:
+		return ""
+	}
+}
+
+func waitFixtureWorkerRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func attemptPath(w, n string, i int) string {
 	return fmt.Sprintf("/v1/workflows/%s/nodes/%s/iterations/%d", w, n, i)
 }
 func claimFixture(ctx context.Context, client fixtureHTTP, w, n string, i int, a int64) (fixtureClaim, int, error) {
+	return (fixtureWorkerControl{http: client}).claim(ctx, w, n, i, a)
+}
+
+func (control fixtureWorkerControl) claim(ctx context.Context, w, n string, i int, a int64) (fixtureClaim, int, error) {
 	var c fixtureClaim
 	raw, _ := json.Marshal(map[string]any{"worker_id": "j7-worker", "request_id": state.NewID(), "expected_attempt": a, "attempt_lease_ms": 60000})
-	status, response, err := client.post(ctx, attemptPath(w, n, i)+"/claim", "", raw)
+	status, response, err := control.post(ctx, "claim", attemptPath(w, n, i)+"/claim", raw)
 	if err = fixtureWorkerResponse("claim", status, http.StatusOK, response, err); err != nil {
 		return c, status, err
 	}
@@ -64,11 +135,15 @@ func resultFixture(ctx context.Context, client fixtureHTTP, w, n string, i int, 
 }
 
 func submitFixtureResult(ctx context.Context, client fixtureHTTP, w, n string, i int, c fixtureClaim, payload json.RawMessage) (int, []byte, error) {
+	return (fixtureWorkerControl{http: client}).submitResult(ctx, w, n, i, c, payload)
+}
+
+func (control fixtureWorkerControl) submitResult(ctx context.Context, w, n string, i int, c fixtureClaim, payload json.RawMessage) (int, []byte, error) {
 	raw, err := json.Marshal(map[string]any{"attempt_number": c.Attempt, "claim_token": c.Token, "attempt_state": "SUCCEEDED", "payload": payload})
 	if err != nil {
 		return 0, nil, fixtureWorkerError("result", 0, "INVALID_REQUEST", "", err)
 	}
-	status, response, err := client.post(ctx, attemptPath(w, n, i)+"/result", "", raw)
+	status, response, err := control.post(ctx, "result", attemptPath(w, n, i)+"/result", raw)
 	expected := http.StatusOK
 	if n == state.K6Activity {
 		expected = http.StatusAccepted
@@ -124,6 +199,17 @@ func runFixtureWorker(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	return consumeFixtureTasks(ctx, broker, func(ctx context.Context, message transport.Message) error {
+		token, err := os.ReadFile("/tokens/worker")
+		if err != nil {
+			return errors.New("worker fixture projected token is unavailable")
+		}
+		control := newFixtureHTTP(cfg.ControlOrigin, strings.TrimSpace(string(token)), tlsClient)
+		return acceptFixtureTask(ctx, cfg, broker, control, message, diagnostics)
+	})
+}
+
+func consumeFixtureTasks(ctx context.Context, broker transport.MessageSource, accept func(context.Context, transport.Message) error) error {
 	for ctx.Err() == nil {
 		message, err := broker.Receive(ctx)
 		if ctx.Err() != nil {
@@ -132,41 +218,49 @@ func runFixtureWorker(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		token, err := os.ReadFile("/tokens/worker")
-		if err != nil {
-			return errors.New("worker fixture projected token is unavailable")
-		}
-		control := newFixtureHTTP(cfg.ControlOrigin, strings.TrimSpace(string(token)), tlsClient)
-		if err := acceptFixtureTask(ctx, cfg, broker, control, message, diagnostics); err != nil {
+		if err := accept(ctx, message); err != nil {
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				return nil
+			}
 			return err
 		}
 	}
-	return ctx.Err()
+	return nil
 }
+
 func acceptFixtureTask(ctx context.Context, cfg workerFixtureConfig, broker transport.MessageSource,
 	control fixtureHTTP, m transport.Message, diagnostics io.Writer) error {
+	worker := fixtureWorkerControl{http: control, retryWait: waitFixtureWorkerRetry, diagnostics: diagnostics}
+	return worker.accept(ctx, cfg.Held, broker, m)
+}
+
+func (control fixtureWorkerControl) accept(ctx context.Context, held []string, broker transport.MessageSource, m transport.Message) error {
 	raw, err := json.Marshal(map[string]any{"event_id": m.EventID, "topic": m.Topic, "partition": m.Partition, "offset": m.Offset,
 		"event_type": m.EventType, "schema_version": m.SchemaVersion, "payload": []byte(m.Payload)})
 	if err != nil {
 		return err
 	}
-	status, reply, err := control.post(ctx, "/v1/worker-deliveries", "", raw)
+	status, reply, err := control.post(ctx, "delivery", "/v1/worker-deliveries", raw)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	var delivery struct {
 		Commit      bool                   `json:"commit_offset"`
 		Next        int64                  `json:"next_offset"`
 		Task        *state.RuntimeActivity `json:"task"`
 		Disposition state.InboxDisposition `json:"disposition"`
 	}
-	if err != nil || status != 200 || json.Unmarshal(reply, &delivery) != nil {
+	if err != nil || status != http.StatusOK || json.Unmarshal(reply, &delivery) != nil ||
+		safeWorkerDisposition(delivery.Disposition) == "unknown" || (delivery.Commit && delivery.Next <= m.Offset) {
 		return errors.New("ordinary worker inbox disposition was not recorded")
 	}
 	var commitErr error
 	if delivery.Commit {
 		commitErr = broker.Commit(ctx, m, delivery.Next)
 	}
-	if diagnostics != nil {
+	if control.diagnostics != nil {
 		if id, err := uuid.Parse(m.EventID); err == nil {
-			fmt.Fprintf(diagnostics, "j10-delivery %s %s %t %t\n", id,
+			fmt.Fprintf(control.diagnostics, "j10-delivery %s %s %t %t\n", id,
 				safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)
 		}
 	}
@@ -174,18 +268,31 @@ func acceptFixtureTask(ctx context.Context, cfg workerFixtureConfig, broker tran
 		return commitErr
 	}
 	task := delivery.Task
-	if task == nil || slices.Contains(cfg.Held, task.WorkflowID) {
+	if task == nil || slices.Contains(held, task.WorkflowID) {
 		return nil
 	}
 	if task.ActivityName != "pure.echo" || task.ActivityVersion != "v1" {
 		return errors.New("J7 worker received an unplanned activity")
 	}
-	cl, status, err := claimFixture(ctx, control, task.WorkflowID, task.NodeID, task.Iteration, task.AttemptNumber)
+	cl, status, err := control.claim(ctx, task.WorkflowID, task.NodeID, task.Iteration, task.AttemptNumber)
 	if status == http.StatusConflict {
+		// The ordinary scheduler or another delivery superseded this notice.
 		return nil
-	} // the ordinary scheduler or another delivery superseded this notice
+	}
 	if err != nil {
 		return err
 	}
-	return resultFixture(ctx, control, task.WorkflowID, task.NodeID, task.Iteration, cl, task.Input)
+	status, reply, err = control.submitResult(ctx, task.WorkflowID, task.NodeID, task.Iteration, cl, task.Input)
+	if err != nil {
+		return err
+	}
+	var receipt state.ResultReceipt
+	if err := json.Unmarshal(reply, &receipt); err != nil {
+		return fixtureWorkerError("result", status, "MALFORMED_SUCCESS", "", err)
+	}
+	if receipt.AttemptNumber != cl.Attempt || receipt.WorkflowID != task.WorkflowID ||
+		receipt.NodeID != task.NodeID || receipt.Iteration != task.Iteration {
+		return fixtureWorkerError("result", status, "WRONG_RECEIPT", "", nil)
+	}
+	return nil
 }

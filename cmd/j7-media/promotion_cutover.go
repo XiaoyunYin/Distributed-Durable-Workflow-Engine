@@ -30,6 +30,7 @@ func (d *promotionCell) KillPrimary(ctx context.Context, n j10.Node) error {
 	if err != nil {
 		return err
 	}
+	d.resourceProbe.promotionPrimaryID.Store(&n.ID)
 	d.resourceProbe.sourceKillRequestedNS.Store(requested)
 	raw, err := d.h.docker(ctx, "container", "kill", "--signal=KILL", n.ID)
 	if err != nil || stringTrim(raw) != n.ID {

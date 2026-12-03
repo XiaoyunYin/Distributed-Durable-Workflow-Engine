@@ -12952,6 +12952,44 @@
       "requires_database": true
     },
     {
+      "id": "j10-r509-sampler-diagnostic",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_stages.go",
+      "old": "return j10.OperationDiagnostic(message+\": \"+sampleErr.Error(), err)",
+      "new": "return j10.OperationError(message, err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsCgroupFailureDiagnostics$",
+        "-count=1"
+      ],
+      "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r509-worker-retry-http-5xx",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "case status >= 500 && status < 600:\n\t\treturn \"http-5xx\"",
+      "new": "case status >= 500 && status < 600:\n\t\treturn \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestFixtureWorkerRetriesDelivery$/^http-5xx$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_RETRY",
+      "requires_database": false
+    },
+    {
       "id": "k4b2-log-loss",
       "kind": "behavioral",
       "file": "scripts/dur053_k4_collectors.py",

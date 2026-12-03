@@ -167,8 +167,11 @@ func TestPromotionRetiresOnlyOldWritersAndPrimary(t *testing.T) {
 	if d.resourceProbe.podRetirementArmed(target) {
 		t.Fatal("retirement was armed for the target")
 	}
+	primaryID := "primary-id"
+	d.resourceProbe.promotionPrimaryID.Store(&primaryID)
 	d.resourceProbe.sourceKillRequestedNS.Store(100)
 	if !d.resourceProbe.expectedDockerExit("primary-id", sourceRole, 137) ||
+		d.resourceProbe.expectedDockerExit("other-id", sourceRole, 137) ||
 		d.resourceProbe.expectedDockerExit("retained-broker-id", sourceKafkaRole, 143) {
 		t.Fatal("J10 retirement policy must allow the primary kill and keep Kafka alive")
 	}

@@ -34,6 +34,7 @@ type liveDrill struct {
 	depPhase               atomic.Int32
 	freezing               atomic.Bool
 	sourceKillRequestedNS  atomic.Int64
+	promotionPrimaryID     atomic.Pointer[string]
 	sourceAPIRetiring      atomic.Bool
 	targetBackupStaging    atomic.Bool
 	retiringIsolatedTarget atomic.Pointer[string]
