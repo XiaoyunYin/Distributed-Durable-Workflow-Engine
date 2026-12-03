@@ -1,0 +1,1 @@
+{"schema":"j10.policy.v1","cell":{"id":"stall-a","arm":"async","cut":"stall"},"primary":{"synchronous_standby_names":"","synchronous_commit":"on"},"promoted":{"synchronous_standby_names":"","synchronous_commit":"on"},"repaired_relay":"1"}

@@ -1,0 +1,812 @@
+{
+  "schema": "j10.retained-campaign.v1",
+  "campaign": "j10-m1-56fbc628",
+  "mode": "measurement",
+  "status": "stopped",
+  "stop": {
+    "stage": "reconcile-and-seal",
+    "fencing": "TRIGGER_J17",
+    "cleanup_verified": true,
+    "unsafe_cell": "lost-same",
+    "note": "Registered stop for an UNSAFE verdict; J17 triggered. All ten registered cells ran."
+  },
+  "revision": "56fbc6284566bb97b50dbdf466fcf74d708f53c0",
+  "pin_branch": "codex/j10-pin-56fbc628",
+  "candidate_sha256": "05669c236fe67d35337b89bf367892def3067673b5c3b1bff0238d0b21b1dcde",
+  "run_id": 47040430154,
+  "run_attempt": 1,
+  "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47040430154/attempts/1",
+  "artifacts": [
+    {
+      "id": 15689830665,
+      "name": "j10-measurement-47040430154-1",
+      "zip_sha256": "sha256:38c860114feb22a66c312336901ec9b698985ebb54eaa2f6ce6c90ab6ee39cc0",
+      "retained_under": ".",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47040430154/artifacts/15689830665",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15689830665"
+    }
+  ],
+  "cells": [
+    {
+      "id": "s1",
+      "status": "PASS",
+      "index_sha256": "ce543261470bfe51018539adecacad69fd65f1f5e3bf38b9daeaa58eddc81875",
+      "verdict_sha256": "a7c4bbbb4998c2eae86b95367f9150065262efa4656a08d1fba79cc403d285e8",
+      "bundle": "s1/bundle"
+    },
+    {
+      "id": "a1",
+      "status": "PASS",
+      "index_sha256": "44b7f5a8b2ebeb8cecbd2e51c8b984fa52ef8c00cd75ab4de54ea15a27e7919d",
+      "verdict_sha256": "e05abb58cf4ab82729379e014c6f658e33ef50aafebb03fe0cabe5e999fc8fcd",
+      "bundle": "a1/bundle"
+    },
+    {
+      "id": "s2",
+      "status": "PASS",
+      "index_sha256": "64a2f6a77bc8ff3fede3c851b3f9af4381c7b010fdbf07942f9dedffdf4b2aef",
+      "verdict_sha256": "10e866ffc35f039e43090ee49c03a71fc6f2a99ad0245af1521b3b91af2bf1e1",
+      "bundle": "s2/bundle"
+    },
+    {
+      "id": "a2",
+      "status": "PASS",
+      "index_sha256": "4c5ad73f5a5ebf59e572fa1756f9619a14df524fd29851688da90b0663a33db1",
+      "verdict_sha256": "5e57337aeaadbeec1e2b40890c23a6523635b647bbf153ef04fc2fc3194c4cc3",
+      "bundle": "a2/bundle"
+    },
+    {
+      "id": "s3",
+      "status": "PASS",
+      "index_sha256": "36d2af9c67f67987ced86794b11b8d7a4bf03687597084b1c5a690588861bc29",
+      "verdict_sha256": "656e4a374583b4b707b2dfebf787ac60da07772fe3d851a6fc1096b89d2777c8",
+      "bundle": "s3/bundle"
+    },
+    {
+      "id": "a3",
+      "status": "PASS",
+      "index_sha256": "8c1508c85608d84cc1f51794941d3bbc8d9bbc07b3d9f1af5f05170cd66c80b7",
+      "verdict_sha256": "4efe4a734e879933ead2b97cd9d4221b68adf3f44178dd59c5dcb2f4eb190292",
+      "bundle": "a3/bundle"
+    },
+    {
+      "id": "stall-s",
+      "status": "PASS",
+      "index_sha256": "ac736867e52c60eab850f2a3b2a584bacdd600638d67214be1ee3f5b526b6a13",
+      "verdict_sha256": "f712db4ffe96b687afe966901703b04a31d0a72e651957d23ed11f5e8daa8f48",
+      "bundle": "stall-s/bundle"
+    },
+    {
+      "id": "stall-a",
+      "status": "PASS",
+      "index_sha256": "355802792303dd3f0c782c28725317c1aa0ad496b41041dd2736549252c5f372",
+      "verdict_sha256": "e2d6ab1665933774ee00f682a6a22dfb382fc60a589d81bc812192d752b6d4bf",
+      "bundle": "stall-a/bundle"
+    },
+    {
+      "id": "lost-different",
+      "status": "PASS",
+      "index_sha256": "c5e4099efbdd7f80a381ec783009eab329fa9609ec6a2ac8fad2519e3c60fd44",
+      "verdict_sha256": "61691b3b8fc5c724bad35ce4993350a057827e3230cb58694b85e96de676ff53",
+      "bundle": "lost-different/bundle"
+    },
+    {
+      "id": "lost-same",
+      "status": "UNSAFE",
+      "index_sha256": "b3545cfe5fd74b0395a9e85f2b52383cf80f950569bcad4a79d03b95b8a78f31",
+      "verdict_sha256": "4a7a0e507ec710183b280e0376756d7a85c203c642334bb0f90e7d654ce1148b",
+      "bundle": "lost-same/bundle"
+    }
+  ],
+  "admitted_qualification": {
+    "campaign": "j10-q8-56fbc628",
+    "run_id": 47039348521,
+    "run_attempt": 1,
+    "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47039348521/attempts/1",
+    "revision": "56fbc6284566bb97b50dbdf466fcf74d708f53c0",
+    "candidate_sha256": "05669c236fe67d35337b89bf367892def3067673b5c3b1bff0238d0b21b1dcde",
+    "status": "PASS",
+    "main_artifact": {
+      "id": 15688301452,
+      "name": "j10-qualification-47039348521-1",
+      "zip_sha256": "sha256:2868a02ddda690b1b4417d5e93118e8f65400490a2ec4b6a44f89dead9d8c9c6",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47039348521/artifacts/15688301452",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15688301452"
+    },
+    "seal_artifact": {
+      "id": 15687108650,
+      "name": "j10-qualification-seal-47039348521-1",
+      "zip_sha256": "sha256:9bfa99bfe95d2c6a48693f125ffbb48945307c27c2602d1e24e1e72f21a0fd7e",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47039348521/artifacts/15687108650",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15687108650",
+      "content": "qualification/seal-qualification.json"
+    },
+    "retained": [
+      "qualification/campaign.json",
+      "qualification/qualification.json",
+      "qualification/seal-qualification.json"
+    ],
+    "not_retained": "q-sync and q-async cell bundles stay in the upstream artifact"
+  },
+  "files": {
+    "a1/broker.json": {
+      "bytes": 6280,
+      "sha256": "2e393c9793bfc2e2133ba6792cdf5f9ff1b4f00666ecac2c4bedddac6e421a89"
+    },
+    "a1/bundle/ack.jsonl": {
+      "bytes": 27591,
+      "sha256": "14a6e813238c8c9642d77b84d9c7cfad57269266613cda932190a01a91cfeaf6"
+    },
+    "a1/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "a1/bundle/engine.json": {
+      "bytes": 355556,
+      "sha256": "8f71aadb4bd14d802851d4fdea41c58f86c58f312c29755e57c4dc2b1d5789af"
+    },
+    "a1/bundle/fences.json": {
+      "bytes": 4356,
+      "sha256": "0ae7bfd118b8f8b19b4eabf5b4661ce628cf5a887cd08b74d96f940fc6941ef2"
+    },
+    "a1/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "44b7f5a8b2ebeb8cecbd2e51c8b984fa52ef8c00cd75ab4de54ea15a27e7919d"
+    },
+    "a1/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "d73b7be7bdce1706d366f78eba8f4047153eb8c3d98478d718f91d6a05219037"
+    },
+    "a1/bundle/phases.json": {
+      "bytes": 1182,
+      "sha256": "ab0e8afca7fdef889a3873d71c647179bf68dcb5b0df21f8518a22f5dfd0add6"
+    },
+    "a1/bundle/policy.json": {
+      "bytes": 233,
+      "sha256": "cf4f528dc62400090971d5b9413afdf9682c10bba64a90e43d5112b6b42381dd"
+    },
+    "a1/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "0c70f28be1910f511c0f37822122da324ce263ede8684f69959086b5985e29ab"
+    },
+    "a1/bundle/visibility.json": {
+      "bytes": 3001,
+      "sha256": "fa269808edd83a9486d71519bf3a65f2563655b746da530800bda4a5f55e20de"
+    },
+    "a1/bundle/wal.json": {
+      "bytes": 1270,
+      "sha256": "dc0a364de64b0b27159765f06cab76827473064940ebdcd3f7e9b9e9e41ff303"
+    },
+    "a1/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "a1/marker-diagnostics.json": {
+      "bytes": 5070,
+      "sha256": "09e76beb8fb2855ef04cb3f7bc41c1b2098f5a981f295f7e5ef06fba05f16f62"
+    },
+    "a1/resources.json": {
+      "bytes": 26274,
+      "sha256": "e7a6680703eb7b3a22a35eceef355bfd2da2ba30360e970eaf40b2dce1e6260d"
+    },
+    "a1/verdict.json": {
+      "bytes": 1562,
+      "sha256": "e05abb58cf4ab82729379e014c6f658e33ef50aafebb03fe0cabe5e999fc8fcd"
+    },
+    "a2/broker.json": {
+      "bytes": 6300,
+      "sha256": "c770c7e82bc42f6466aaee85378373ef02b269c449765eba67980acbfa4dc888"
+    },
+    "a2/bundle/ack.jsonl": {
+      "bytes": 27582,
+      "sha256": "3c0ed9e676a7c2b697448098ceac6edd1c8e387c91ab508b9a177bb7ffbaedaa"
+    },
+    "a2/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "a2/bundle/engine.json": {
+      "bytes": 355425,
+      "sha256": "7766b922d885b0cccb346866b4b155a303c794a5beee4800ea34da2a3efa9703"
+    },
+    "a2/bundle/fences.json": {
+      "bytes": 4352,
+      "sha256": "0f53b4dac31ab22afff6788084fc3607f233f5a9036cadeeff5262eea25d6af0"
+    },
+    "a2/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "4c5ad73f5a5ebf59e572fa1756f9619a14df524fd29851688da90b0663a33db1"
+    },
+    "a2/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "63cf6b9e27157ecf9ba4fe3d15d8100f015e216cc5ecb55c52868461f4f487b0"
+    },
+    "a2/bundle/phases.json": {
+      "bytes": 1182,
+      "sha256": "a5ba81f48af8a92978a14bf5d1824e0e2dd0cf51252babc43d105186a927f7ff"
+    },
+    "a2/bundle/policy.json": {
+      "bytes": 233,
+      "sha256": "7a44a821223e688b7e0c7c39f6320e9744c333a58530dc5945a5d6c9467a8ccf"
+    },
+    "a2/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "52a290dc5290aa29c88ffedf08b94c1dabfa0153c0ec83b83ab8a6ab190515c5"
+    },
+    "a2/bundle/visibility.json": {
+      "bytes": 3001,
+      "sha256": "6276720d8b859ab19a983b562ed5e7d3a41d4375c352ac50ce79abb22cc86427"
+    },
+    "a2/bundle/wal.json": {
+      "bytes": 1270,
+      "sha256": "58b04da604076a7b53f5eb7a27fe6c1565a53ab3a8c654f6157f7ad47e2eb529"
+    },
+    "a2/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "a2/marker-diagnostics.json": {
+      "bytes": 5071,
+      "sha256": "d795885853c310cd48940389dda66186bf106c2cecbf7d81cc236ea32a81e1af"
+    },
+    "a2/resources.json": {
+      "bytes": 26808,
+      "sha256": "80681bf3e19d706ac7ca53897339bb5123af2c1ca614dbf242870304d423f894"
+    },
+    "a2/verdict.json": {
+      "bytes": 1562,
+      "sha256": "5e57337aeaadbeec1e2b40890c23a6523635b647bbf153ef04fc2fc3194c4cc3"
+    },
+    "a3/broker.json": {
+      "bytes": 6286,
+      "sha256": "ec0c101945436cdbbe3288bc47ff232e3eb1cf4c4885455af07e908594b51439"
+    },
+    "a3/bundle/ack.jsonl": {
+      "bytes": 27711,
+      "sha256": "2aa40fea27a2139b99bc08c9615629fdf47843c9ea6ecf9fdd9fb6000a36d986"
+    },
+    "a3/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "a3/bundle/engine.json": {
+      "bytes": 354899,
+      "sha256": "83a61e87ca63026f05d9608e25fbfe5e286211187e4c51d2004eab71f43b69d1"
+    },
+    "a3/bundle/fences.json": {
+      "bytes": 4349,
+      "sha256": "8aed0d5ba8ff51d7564e691bf1d094fc4fd84489c8191718b7179ed8d4c9b66c"
+    },
+    "a3/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "8c1508c85608d84cc1f51794941d3bbc8d9bbc07b3d9f1af5f05170cd66c80b7"
+    },
+    "a3/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "36382b2a62abbc1f996f24726e9bcf201d98d5b8efa93113c2f250029fe502cd"
+    },
+    "a3/bundle/phases.json": {
+      "bytes": 1194,
+      "sha256": "b86709c93af904645a7147af477438e190a29b6e328f6a373218178bb3ac5919"
+    },
+    "a3/bundle/policy.json": {
+      "bytes": 233,
+      "sha256": "689bf8e848e14d2350f9aa200288c242de1754276ade43558a005246dcf8f7db"
+    },
+    "a3/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "b5ae014d7b3485ddcac2df3c2bf68de8b78260f9d7a44a954c758eca388a4c89"
+    },
+    "a3/bundle/visibility.json": {
+      "bytes": 3002,
+      "sha256": "2636c586b7f3b117458fe440107da4e83366588dbecd67acbee40291cd691ea5"
+    },
+    "a3/bundle/wal.json": {
+      "bytes": 1276,
+      "sha256": "3eeb22dc62c0b48020dd9ded9cf31adbc54cb3f8835671a41851240d6e0a9691"
+    },
+    "a3/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "a3/marker-diagnostics.json": {
+      "bytes": 5092,
+      "sha256": "d018786af1ab13cd7974839481a8f2ffd053f62116c1ac58590c4bd0675f0aa9"
+    },
+    "a3/resources.json": {
+      "bytes": 26339,
+      "sha256": "aaa4a070e3bd6ddb09e607984edcb0e13e0b2e6e2a7eaedf83600ae7cee844f4"
+    },
+    "a3/verdict.json": {
+      "bytes": 1564,
+      "sha256": "4efe4a734e879933ead2b97cd9d4221b68adf3f44178dd59c5dcb2f4eb190292"
+    },
+    "bootstrap.json": {
+      "bytes": 1366,
+      "sha256": "1d5fb1987356fe4b5325b37f37d9d2aee850b4301dccb934e29fc3f0dddfdb97"
+    },
+    "campaign.json": {
+      "bytes": 7714,
+      "sha256": "8430bd80f6b0736451e5d8eb0fc99ce7596cbf4e90a78ab2e61f0afb5199f80a"
+    },
+    "candidate.json": {
+      "bytes": 49251,
+      "sha256": "05669c236fe67d35337b89bf367892def3067673b5c3b1bff0238d0b21b1dcde"
+    },
+    "cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-different/broker.json": {
+      "bytes": 6524,
+      "sha256": "a13c9405398ec91c16ea0d7500d80e949c3dd6218e01463016d3b49bfdb14d8e"
+    },
+    "lost-different/bundle/ack.jsonl": {
+      "bytes": 35615,
+      "sha256": "344ded78dae2f6b706a5e1b232740ea974d9ce29cfecb8a39eccebe73f5ebf8b"
+    },
+    "lost-different/bundle/effects.json": {
+      "bytes": 12448,
+      "sha256": "1e9e9ffe633dfb59e16e341588641d9907942835482d606f4f41826d55009669"
+    },
+    "lost-different/bundle/engine.json": {
+      "bytes": 391112,
+      "sha256": "b6c61d8c51bdfe27e68a868ba3980ec3efb74a23a9cfb2f4ccc7db53dc934197"
+    },
+    "lost-different/bundle/fences.json": {
+      "bytes": 8640,
+      "sha256": "0a790cb2516b9ee63fae22a42dc0043f3d79c325c9848688dbf84cf5d951a3a3"
+    },
+    "lost-different/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "c5e4099efbdd7f80a381ec783009eab329fa9609ec6a2ac8fad2519e3c60fd44"
+    },
+    "lost-different/bundle/marker-plan.json": {
+      "bytes": 14586,
+      "sha256": "7e25efc445dcc95dfb4d5f9d26f199b8b8dc1097088e7c45d1a795e2c46dff31"
+    },
+    "lost-different/bundle/phases.json": {
+      "bytes": 1218,
+      "sha256": "49f198adf1028c2f2d1c97c0feae282e175b62bdf578d09a1f239a5879e4f259"
+    },
+    "lost-different/bundle/policy.json": {
+      "bytes": 254,
+      "sha256": "a83cbb1d8e679d2c41c73f2113ebd237e9e7018fdfb60bbaed0b0d9ae60a69a1"
+    },
+    "lost-different/bundle/topology.json": {
+      "bytes": 700,
+      "sha256": "a4d150724028caa71d9f132526606513bdf15caddfd43f89f44d6496c8c0b006"
+    },
+    "lost-different/bundle/visibility.json": {
+      "bytes": 2728,
+      "sha256": "3b073fd54d14e0ecd09f733a3e12951b66a7ef7b8d3c7ab94673d6375ddd41e4"
+    },
+    "lost-different/bundle/wal.json": {
+      "bytes": 1348,
+      "sha256": "48b5f7771ea4da83981f3d4b76dbe43614f86ed5ac8bd070cbaf1a89942e01b9"
+    },
+    "lost-different/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-different/marker-diagnostics.json": {
+      "bytes": 5212,
+      "sha256": "360d3bb9f171afa0d9fb7a258f7d80bf71a839a43210df292976f92d95a1729b"
+    },
+    "lost-different/resources.json": {
+      "bytes": 31108,
+      "sha256": "d5075cc53a906b3dd63985d70287c9fea3cb72498826c52c0ec4a399ca5fb726"
+    },
+    "lost-different/verdict.json": {
+      "bytes": 1655,
+      "sha256": "61691b3b8fc5c724bad35ce4993350a057827e3230cb58694b85e96de676ff53"
+    },
+    "lost-same/broker.json": {
+      "bytes": 8625,
+      "sha256": "fc1b130cadfa87aeac7971e1beb96317ded12adaec6562e3dfde6c3dda089b20"
+    },
+    "lost-same/bundle/ack.jsonl": {
+      "bytes": 35405,
+      "sha256": "eda87f7c6b55d31bf7aed0e7e1ce5a724d22936fe954c8b1789df7d7fd20fad8"
+    },
+    "lost-same/bundle/effects.json": {
+      "bytes": 12448,
+      "sha256": "5d5871902f55bf2da7f2ce9a362659f32405980c2fc00a45f85b7bc24bab9ed8"
+    },
+    "lost-same/bundle/engine.json": {
+      "bytes": 388657,
+      "sha256": "b1fb5c7a7f7e216152a29c9193c54b81a23f609c844f8ccf411e3fb3c3748a08"
+    },
+    "lost-same/bundle/fences.json": {
+      "bytes": 8581,
+      "sha256": "2c10ef9f18623cc48d9b97652b4bec3e31269f6f6a1e0c066264312defb28554"
+    },
+    "lost-same/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "b3545cfe5fd74b0395a9e85f2b52383cf80f950569bcad4a79d03b95b8a78f31"
+    },
+    "lost-same/bundle/marker-plan.json": {
+      "bytes": 14276,
+      "sha256": "7c50e6c733ff86b88feb455be4ff9c7e18794c95f0d1ea4daac7f60b7c9c25a0"
+    },
+    "lost-same/bundle/phases.json": {
+      "bytes": 1206,
+      "sha256": "96d42d94aafe912c50eb39c0f13b45da5788026ec001a0d46245c74f1ed25eaa"
+    },
+    "lost-same/bundle/policy.json": {
+      "bytes": 244,
+      "sha256": "d6725d962563c5d99d60a43ae0fdc670645b2bcb16a705e00bedf3b2f737a595"
+    },
+    "lost-same/bundle/topology.json": {
+      "bytes": 670,
+      "sha256": "ceddab8302ce43172e1d0c84a29d4d044046ab41154ce2f26751f51378541a02"
+    },
+    "lost-same/bundle/visibility.json": {
+      "bytes": 2693,
+      "sha256": "07fa1b193cc0e48217e938d3a023d27453c8517643f1bdb6e0f09639663b7f83"
+    },
+    "lost-same/bundle/wal.json": {
+      "bytes": 1348,
+      "sha256": "1e065ae12952ec7f6abd245e35213020cb0b84f2d5bacce37fe746814690e26b"
+    },
+    "lost-same/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-same/marker-diagnostics.json": {
+      "bytes": 9691,
+      "sha256": "af5cc094993c0848d7102fd8c82dbb63ddc85ed468dc75fbf81d92de0aeaedaf"
+    },
+    "lost-same/resources.json": {
+      "bytes": 30554,
+      "sha256": "6e240ae4736bfa1365d1d56348667928c359f14519de707b43b6b036255cf49c"
+    },
+    "lost-same/stop.json": {
+      "bytes": 2806,
+      "sha256": "6738569e8150f3df1f18caded320236afc6b4aba3bdb6fe273d4e564940ec92b"
+    },
+    "lost-same/verdict.json": {
+      "bytes": 1740,
+      "sha256": "4a7a0e507ec710183b280e0376756d7a85c203c642334bb0f90e7d654ce1148b"
+    },
+    "qualification/campaign.json": {
+      "bytes": 1941,
+      "sha256": "87c036222776990f65749885a984a85010c2651419ebd2fc81c3edc03b6ac5de"
+    },
+    "qualification/qualification.json": {
+      "bytes": 1784,
+      "sha256": "8f38035ce9bb57ec972d908b7bb70a186dd724fa387440e1847166f334646929"
+    },
+    "qualification/seal-qualification.json": {
+      "bytes": 1784,
+      "sha256": "8f38035ce9bb57ec972d908b7bb70a186dd724fa387440e1847166f334646929"
+    },
+    "results.md": {
+      "bytes": 11729,
+      "sha256": "25b8ec9a725615caf1ff8bdb46b9e6b7ca6b51344d83c89a8b7de0ac8367b902"
+    },
+    "s1/broker.json": {
+      "bytes": 6280,
+      "sha256": "6a67cca70a58262cd6f0f770145b29bb404ce10239d549e86a19c0324eef1b57"
+    },
+    "s1/bundle/ack.jsonl": {
+      "bytes": 27574,
+      "sha256": "c1a99ce13cbda92b820a10781e08c18dbb0922308370b4500be57400681526cf"
+    },
+    "s1/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "s1/bundle/engine.json": {
+      "bytes": 355422,
+      "sha256": "f1e738f67d01a2cac4335ec14e936fea2b08604e216d890bedbd8c98889ac424"
+    },
+    "s1/bundle/fences.json": {
+      "bytes": 4337,
+      "sha256": "5f24805308d4422525c1028f288c1ceaa349ed02cc75a00f15ce46cd7f0d3a47"
+    },
+    "s1/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "ce543261470bfe51018539adecacad69fd65f1f5e3bf38b9daeaa58eddc81875"
+    },
+    "s1/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "0a9f7d756787b517e7e656bc3772d8007e585c7524f0699d59542938660f9dd2"
+    },
+    "s1/bundle/phases.json": {
+      "bytes": 1182,
+      "sha256": "7b4bba42accd8fd6b93c8ed875822138d75bce222bc123abc722f76f1ad3b7e4"
+    },
+    "s1/bundle/policy.json": {
+      "bytes": 253,
+      "sha256": "cf44ad20e70eadceca5df005660441ca3eb6b6346e3a66ec0415b6bf628121e3"
+    },
+    "s1/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "c23be36f386d88b4b01495e604257d055416b30ae00666132ef00822ce0522e7"
+    },
+    "s1/bundle/visibility.json": {
+      "bytes": 3001,
+      "sha256": "db6ed7c5d28ca25bf5b381d00a0d8b27eca662140c5181d39fc55f01c8755b11"
+    },
+    "s1/bundle/wal.json": {
+      "bytes": 1330,
+      "sha256": "b118c557be587379f743f56c4ee3d0d4e0e6e4078a43501b0337efb95dceb943"
+    },
+    "s1/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "s1/marker-diagnostics.json": {
+      "bytes": 5062,
+      "sha256": "57da4706d5c36db6847fd5951c3e67d0be26739b58e13798907a39375a74d71b"
+    },
+    "s1/resources.json": {
+      "bytes": 26947,
+      "sha256": "6176c0aee706259237cd25536bb96cc2b3b1549382e84660bdb109b4e825b357"
+    },
+    "s1/verdict.json": {
+      "bytes": 1561,
+      "sha256": "a7c4bbbb4998c2eae86b95367f9150065262efa4656a08d1fba79cc403d285e8"
+    },
+    "s2/broker.json": {
+      "bytes": 6281,
+      "sha256": "418e55d1c0d6977b85313386c73e5db3e12f4c871147a7fc8da797a84862b288"
+    },
+    "s2/bundle/ack.jsonl": {
+      "bytes": 27580,
+      "sha256": "b966487621d8ad77334b401cb40fda7a64bb5d014630513ba47a9c3e30d4a4a1"
+    },
+    "s2/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "s2/bundle/engine.json": {
+      "bytes": 355381,
+      "sha256": "75f4f5684640f01856b0d04b54bb37808825366e83b715ab46459a101cc4ed92"
+    },
+    "s2/bundle/fences.json": {
+      "bytes": 4337,
+      "sha256": "ffcc0d15cc17759d49b7e5f39b506e7220dbf1fe0de25ea10f3840f9d32cb6da"
+    },
+    "s2/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "64a2f6a77bc8ff3fede3c851b3f9af4381c7b010fdbf07942f9dedffdf4b2aef"
+    },
+    "s2/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "c650f3783f7c110fbec49180b6755ed112ba27c59fe7f4356abeca53ebf0ebe3"
+    },
+    "s2/bundle/phases.json": {
+      "bytes": 1181,
+      "sha256": "16c980427e32a5d0927e3f953e34d9869302cf14e6c3f622415d8a9a4f9cdb54"
+    },
+    "s2/bundle/policy.json": {
+      "bytes": 253,
+      "sha256": "f02f033b2201176ece76d8ae24d167a61f729baa80189bd411a106b910ca0f5e"
+    },
+    "s2/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "15460a90dd62e62817d1c359ec0228b1f872b9627a1524d5c9f78b77e306f8ba"
+    },
+    "s2/bundle/visibility.json": {
+      "bytes": 3001,
+      "sha256": "bfc2f5aeab080c509b302b8046af5c62a53d887922cf6e48630be7d84decc74e"
+    },
+    "s2/bundle/wal.json": {
+      "bytes": 1330,
+      "sha256": "ceaff2ad86ffb8edb8a92514fe98ff68429fd5d8a86ab551a0361d16d0a04441"
+    },
+    "s2/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "s2/marker-diagnostics.json": {
+      "bytes": 5070,
+      "sha256": "798b28d80fcb789af6b3d0a41d2f494accb5749443d295655a00c59cd49ce358"
+    },
+    "s2/resources.json": {
+      "bytes": 26983,
+      "sha256": "891e73fdf0258f466c43aac4ac9c7be7a0e08132aa6a68798a09742d173ec10a"
+    },
+    "s2/verdict.json": {
+      "bytes": 1561,
+      "sha256": "10e866ffc35f039e43090ee49c03a71fc6f2a99ad0245af1521b3b91af2bf1e1"
+    },
+    "s3/broker.json": {
+      "bytes": 6286,
+      "sha256": "d363ab4fdf951e02500f9103eb79c9e8056c8cfbfb65b9a53ee81a2b4eb3543d"
+    },
+    "s3/bundle/ack.jsonl": {
+      "bytes": 27716,
+      "sha256": "8ffaae1c90ba822fc2ca1227629b038f34a9c15f6944354c8de20e7e5e59d792"
+    },
+    "s3/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "s3/bundle/engine.json": {
+      "bytes": 354937,
+      "sha256": "7c12694cd803a10c784534e58a364ed78eb5ca486d2bdc7e1712a28486dda4ed"
+    },
+    "s3/bundle/fences.json": {
+      "bytes": 4366,
+      "sha256": "7db04eb81e03683686e5f43210a3beb5dab5482632a505df6d4ecfd47ea9d605"
+    },
+    "s3/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "36d2af9c67f67987ced86794b11b8d7a4bf03687597084b1c5a690588861bc29"
+    },
+    "s3/bundle/marker-plan.json": {
+      "bytes": 13842,
+      "sha256": "428f1a3a28ed4742fce0e40b866d6a3be57e7560f1b5b3805a80ade2f71f4107"
+    },
+    "s3/bundle/phases.json": {
+      "bytes": 1194,
+      "sha256": "d855ae6e11d43cf46278f6cc87269643c7bcb63d5ca0fcf7857771eb68c9d20d"
+    },
+    "s3/bundle/policy.json": {
+      "bytes": 253,
+      "sha256": "4ed53a9279bf459e04de368ce22cbdac156b3c29eec96d3712d2de2d5aa80374"
+    },
+    "s3/bundle/topology.json": {
+      "bytes": 628,
+      "sha256": "ec8f85970eb786e548d98e3d750339cf22cb87d55e5e602d11ed22049b439406"
+    },
+    "s3/bundle/visibility.json": {
+      "bytes": 3002,
+      "sha256": "7c928331f31e07ef4f4894eb830dc22b8e3887e19e8d20ae87b65c94d2e8d68c"
+    },
+    "s3/bundle/wal.json": {
+      "bytes": 1336,
+      "sha256": "0ddb23917bcb3e849aa087a7a30cd860e31eddb0e5d8493e5f776c09b2440913"
+    },
+    "s3/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "s3/marker-diagnostics.json": {
+      "bytes": 5092,
+      "sha256": "a73f49afb9bfef9656f2c657edb39b0a555d122cfb303aa2930e67143a94fd54"
+    },
+    "s3/resources.json": {
+      "bytes": 27011,
+      "sha256": "2bf2dde24f32a6b4a012e2e37b034ee49c7d3c40910f6f197799bbc6f7dc1582"
+    },
+    "s3/verdict.json": {
+      "bytes": 1563,
+      "sha256": "656e4a374583b4b707b2dfebf787ac60da07772fe3d851a6fc1096b89d2777c8"
+    },
+    "stall-a/broker.json": {
+      "bytes": 6425,
+      "sha256": "880636626ba71c58a93e35a7d8570d94a01180b4883be391756fa422290c32ea"
+    },
+    "stall-a/bundle/ack.jsonl": {
+      "bytes": 27933,
+      "sha256": "27727235436424d481ded51f40b74b987ff414c266031ffb3f65972d7ea73055"
+    },
+    "stall-a/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "stall-a/bundle/engine.json": {
+      "bytes": 321875,
+      "sha256": "436ec56b4b963737fd9c145335475e7c35652e2cc2fad792ccedaac3b0118d50"
+    },
+    "stall-a/bundle/fences.json": {
+      "bytes": 4379,
+      "sha256": "5d8eef5162aee69cafd4add1a9f917413e3095941600a8bcaa37702325cedb5e"
+    },
+    "stall-a/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "355802792303dd3f0c782c28725317c1aa0ad496b41041dd2736549252c5f372"
+    },
+    "stall-a/bundle/marker-plan.json": {
+      "bytes": 14152,
+      "sha256": "da6ad2eda2ae4d77c1b51f3275e24e72a60f1cd519923d64b7ef544e84a11052"
+    },
+    "stall-a/bundle/phases.json": {
+      "bytes": 1204,
+      "sha256": "8216e3414ff058fe4c501778dfb24738291ec86aeeefceb0d18bbde9cd4fc501"
+    },
+    "stall-a/bundle/policy.json": {
+      "bytes": 238,
+      "sha256": "6cc1660abb6fe861f78afe72693bd68e99418f6730a2e7e6e2988f30ce2c1c4c"
+    },
+    "stall-a/bundle/topology.json": {
+      "bytes": 658,
+      "sha256": "94483fa49a819a8f9ffbdf0b0ce3f8d2d10ec791aa13f6e7eb338924ac7e5849"
+    },
+    "stall-a/bundle/visibility.json": {
+      "bytes": 2679,
+      "sha256": "8fd8d1351fbe9c6fca2ed489341433aab3bd7a05f271b30884ceb8c00272f9aa"
+    },
+    "stall-a/bundle/wal.json": {
+      "bytes": 1348,
+      "sha256": "74b185056103a0ac563386cd8e1ca458bfd852d44b1f8629ba8f8b9156d1e594"
+    },
+    "stall-a/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "stall-a/marker-diagnostics.json": {
+      "bytes": 5142,
+      "sha256": "6322848d14de5a9519f28893e55a87e8e660168f52bac3d873db768db1c93db4"
+    },
+    "stall-a/resources.json": {
+      "bytes": 24640,
+      "sha256": "5e402bc3a71b906c6dc41b2dadfb1d5a0ac69e269b40f7a7553c7846f8f8872b"
+    },
+    "stall-a/verdict.json": {
+      "bytes": 1640,
+      "sha256": "e2d6ab1665933774ee00f682a6a22dfb382fc60a589d81bc812192d752b6d4bf"
+    },
+    "stall-s/broker.json": {
+      "bytes": 6306,
+      "sha256": "66d9703d771db3f2b69ab2e143219990393c4a3e4bcd978d3832c103f0ab0b1b"
+    },
+    "stall-s/bundle/ack.jsonl": {
+      "bytes": 27789,
+      "sha256": "23fd100bb341eb214102e15bfdb9bacd47c4a71d4c21ac90067c5d487e669682"
+    },
+    "stall-s/bundle/effects.json": {
+      "bytes": 27,
+      "sha256": "ba0777f782b67f132fadd986aadeab18e2e38af140207b04076c1c3ffdb43073"
+    },
+    "stall-s/bundle/engine.json": {
+      "bytes": 318505,
+      "sha256": "3334bfbea78bc09e3d8d66103b9e3024275613247f6b6239b27143d77ddb36da"
+    },
+    "stall-s/bundle/fences.json": {
+      "bytes": 4386,
+      "sha256": "00d6efaad5de4129cede60fc08d1548493dcd40ab51f46b4baf46ee782f6787e"
+    },
+    "stall-s/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "ac736867e52c60eab850f2a3b2a584bacdd600638d67214be1ee3f5b526b6a13"
+    },
+    "stall-s/bundle/marker-plan.json": {
+      "bytes": 14152,
+      "sha256": "b009f6327b14dac121dfbc4e59c9176fe315b120230464cdb4c137a9c806a20b"
+    },
+    "stall-s/bundle/phases.json": {
+      "bytes": 1243,
+      "sha256": "152f5bb5883a557e31bba3b176ce1240eb65deb36d8b202425b6085c98ddd5dc"
+    },
+    "stall-s/bundle/policy.json": {
+      "bytes": 258,
+      "sha256": "bd7c5d82507240a59e64fb661980fe0f592b190f0f3073d36c567e63d69350c9"
+    },
+    "stall-s/bundle/topology.json": {
+      "bytes": 658,
+      "sha256": "bffabc18db32aaeddf94fda571a7ce0675b0a8d2ecdfeed4aa04f86ed123fcd6"
+    },
+    "stall-s/bundle/visibility.json": {
+      "bytes": 2679,
+      "sha256": "b3d564b4e929181573c28f862cc7bc1de66413dc8c2417eaa773275f991f8538"
+    },
+    "stall-s/bundle/wal.json": {
+      "bytes": 1541,
+      "sha256": "32e0d2b299ebeb4ad17bce19da03ad59c2084c10ff81b8e31b5d1bb5c1da3109"
+    },
+    "stall-s/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "stall-s/marker-diagnostics.json": {
+      "bytes": 5142,
+      "sha256": "7b396bbb3f259dfe810fef61329b09a265012fd90834e1a5578a6cc88fb77faf"
+    },
+    "stall-s/resources.json": {
+      "bytes": 25278,
+      "sha256": "6ae7a86b074ee0336582150db433bcf89dd8741c10bcde8e330d591870b807fa"
+    },
+    "stall-s/verdict.json": {
+      "bytes": 1650,
+      "sha256": "f712db4ffe96b687afe966901703b04a31d0a72e651957d23ed11f5e8daa8f48"
+    }
+  },
+  "manifest_excludes": [
+    "manifest.json"
+  ]
+}
