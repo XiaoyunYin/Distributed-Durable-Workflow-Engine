@@ -61,15 +61,27 @@ func k4Store(t *testing.T) *Store {
 			t.Skip("K4 DB tests require DURABLE_DATABASE_URL or service CI mode")
 		}
 	}
-	// Isolated migrated DB: SQL mutations must exercise the changed migration,
-	// rather than accidentally testing the CI service's preinstalled definition.
+	t.Setenv("DUR053_K4_CAMPAIGN", "1")
+	t.Setenv("POD_UID", "k4-test-pod")
+	t.Setenv("CONTAINER_ID", "k4-test-container")
+	// SQL mutations must exercise the changed migration against a fresh DB.
+	s := newMigratedTestStore(t, databaseURL, "k4_")
+	var auditTable string
+	if err := s.pool.QueryRow(context.Background(), `SELECT to_regclass('engine.k4_audit')::text`).Scan(&auditTable); err != nil || auditTable != "engine.k4_audit" {
+		t.Fatalf("K4 isolated database is missing engine.k4_audit: %q: %v", auditTable, err)
+	}
+	return s
+}
+
+func newMigratedTestStore(t *testing.T, databaseURL, prefix string) *Store {
+	t.Helper()
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close(context.Background()) })
-	name := "k4_" + strings.ReplaceAll(NewID(), "-", "")
+	name := prefix + strings.ReplaceAll(NewID(), "-", "")
 	if _, err := admin.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +96,7 @@ func k4Store(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = conn.Close(ctx) }()
 	entries, err := migrations.SQL.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -97,32 +110,22 @@ func k4Store(t *testing.T) *Store {
 			t.Fatal(entry.Name(), err)
 		}
 	}
-	if err := conn.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DUR053_K4_CAMPAIGN", "1")
-	t.Setenv("POD_UID", "k4-test-pod")
-	t.Setenv("CONTAINER_ID", "k4-test-container")
 	target, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	target.Path = "/" + name
 	target.RawPath = ""
-	s, err := NewFromURL(context.Background(), target.String())
+	store, err := NewFromURL(ctx, target.String())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(store.Close)
 	var currentDatabase string
-	if err := s.pool.QueryRow(ctx, `SELECT current_database()`).Scan(&currentDatabase); err != nil || currentDatabase != name {
-		t.Fatalf("K4 store connected to %q, want isolated database %q: %v", currentDatabase, name, err)
+	if err := store.pool.QueryRow(ctx, `SELECT current_database()`).Scan(&currentDatabase); err != nil || currentDatabase != name {
+		t.Fatalf("store connected to %q, want isolated database %q: %v", currentDatabase, name, err)
 	}
-	var auditTable string
-	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('engine.k4_audit')::text`).Scan(&auditTable); err != nil || auditTable != "engine.k4_audit" {
-		t.Fatalf("K4 isolated database is missing engine.k4_audit: %q: %v", auditTable, err)
-	}
-	t.Cleanup(s.Close)
-	return s
+	return store
 }
 
 func TestK4HistoryLeaseJoin(t *testing.T) {
