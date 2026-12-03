@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -33,6 +34,11 @@ func TestDryRunWithoutDockerAndAdmissionClosed(t *testing.T) {
 		p.MeasurementForecast != 315 || len(p.Qualification) != 2 || len(p.Measurement) != 10 ||
 		p.Measurement[9].Relay[j10promotion.RelaySwitch] != "1" {
 		t.Fatal(p)
+	}
+	if p.LostTakeoverForecast != 115 || len(p.LostTakeover) != 2 ||
+		!reflect.DeepEqual(p.LostTakeover, p.Measurement[8:]) ||
+		p.LostTakeover[0].Cell.ID != "lost-different" || p.LostTakeover[1].Cell.ID != "lost-same" {
+		t.Fatalf("lost-takeover dry run has forecast %d and %d cells, expected the two registered lost-takeover plans", p.LostTakeoverForecast, len(p.LostTakeover))
 	}
 	if err := run([]string{"admit", "--root", root}, &b); err == nil || !strings.HasPrefix(err.Error(), "J9A_ADMISSION:") {
 		t.Fatal(err)

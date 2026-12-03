@@ -71,10 +71,8 @@ func runHostedPromotion(ctx context.Context, args []string, out io.Writer) error
 	if !id.Valid() {
 		return errors.New("missing reviewed J10 campaign identity")
 	}
-	if id.Mode == "measurement" {
-		if err := j10.CheckQualification(filepath.Join(private, "qualification.json"), env("J10_QUALIFICATION_RUN"), id); err != nil {
-			return err
-		}
+	if err := checkPromotionQualification(id, filepath.Join(private, "qualification.json"), env("J10_QUALIFICATION_RUN")); err != nil {
+		return err
 	}
 	plan, err := readControllerPlan(root)
 	if err != nil {
@@ -103,6 +101,13 @@ func runHostedPromotion(ctx context.Context, args []string, out io.Writer) error
 		_, err = fmt.Fprintln(out, "J10 campaign observation and cleanup passed")
 	}
 	return err
+}
+
+func checkPromotionQualification(id j10.RunIdentity, path, run string) error {
+	if id.Mode == j10.ModeQualification {
+		return nil
+	}
+	return j10.CheckQualification(path, run, id)
 }
 
 func (h *promotionHost) Bootstrap(ctx context.Context) error {

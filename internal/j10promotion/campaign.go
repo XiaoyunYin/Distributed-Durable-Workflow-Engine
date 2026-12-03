@@ -55,7 +55,7 @@ var revisionName = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func (r RunIdentity) Valid() bool {
 	n, err := strconv.ParseUint(r.Run, 10, 64)
-	return (r.Mode == "qualification" || r.Mode == "measurement") && runName.MatchString(r.Campaign) &&
+	return len(CampaignCells(r.Mode)) > 0 && runName.MatchString(r.Campaign) &&
 		err == nil && n > 0 && strconv.FormatUint(n, 10) == r.Run && revisionName.MatchString(r.Revision) &&
 		revisionName.MatchString(r.Main) && restoreledger.IsSHA256(r.Candidate)
 }
@@ -66,7 +66,7 @@ func CheckQualification(path, run string, r RunIdentity) error {
 		return errors.New("J10_QUALIFICATION: passing receipt is unavailable")
 	}
 	var q Qualification
-	if readObject(raw, &q) != nil || q.Schema != "j10.qualification.v1" || !q.Identity.Valid() || q.Identity.Mode != "qualification" ||
+	if readObject(raw, &q) != nil || q.Schema != "j10.qualification.v1" || !q.Identity.Valid() || q.Identity.Mode != ModeQualification ||
 		q.Identity.Run != run || q.Identity.Run == r.Run || q.Identity.Revision != r.Revision || q.Identity.Candidate != r.Candidate ||
 		len(q.Cells) != 2 {
 		return errors.New("J10_QUALIFICATION: reviewed receipt differs from the exact candidate or run")
@@ -98,9 +98,8 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	if !id.Valid() || start <= 0 || now == nil || b == nil {
 		return errors.New("invalid J10 campaign invocation")
 	}
-	qualify := id.Mode == "qualification"
-	cells := Cells(qualify)
-	initial, _ := Forecast(qualify, false, 0, 0, Minutes{})
+	cells := CampaignCells(id.Mode)
+	initial, _ := Forecast(cells, false, 0, 0, Minutes{})
 	report := CampaignReport{Schema: "j10.campaign.v1", Identity: id, Status: "STOPPED", Stage: "bootstrap", InitialForecast: initial, JobCap: JobCapMinutes, Fencing: "UNTESTED_OPEN"}
 	for _, c := range cells {
 		report.Cells = append(report.Cells, CellResult{ID: c.ID, Status: "UNPERFORMED"})
@@ -121,7 +120,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 			err = errors.Join(err, errors.New("J10 owned cleanup could not be verified"))
 		}
 		report.Fencing = CampaignFencing(verdicts)
-		if err == nil && qualify {
+		if err == nil && id.Mode == ModeQualification {
 			err = replaceJSON(retained, "qualification.json", Qualification{"j10.qualification.v1", id, report.Cells})
 			if err != nil {
 				report.Stage = "qualification-seal"
@@ -148,7 +147,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	if e != nil {
 		return e
 	}
-	if _, e = Forecast(qualify, false, ceilMinutes(used), 0, Minutes{}); e != nil {
+	if _, e = Forecast(cells, false, ceilMinutes(used), 0, Minutes{}); e != nil {
 		return e
 	}
 	left := time.Duration(JobCapMinutes-35)*time.Minute - time.Duration(used)
@@ -173,7 +172,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		if e != nil {
 			return e
 		}
-		forecast, e := Forecast(qualify, true, ceilMinutes(before), i, observed)
+		forecast, e := Forecast(cells, true, ceilMinutes(before), i, observed)
 		if e != nil {
 			return e
 		}

@@ -34,7 +34,7 @@ on:
         description: Reviewed J10 campaign
         required: true
         type: choice
-        options: [qualification, measurement]
+        options: [qualification, measurement, lost-takeover]
       campaign:
         description: Short reviewed campaign identifier
         required: true
@@ -44,13 +44,13 @@ on:
         required: true
         type: string
       qualification_run:
-        description: Passing qualification run ID for measurement
+        description: Passing qualification run ID for measurement or lost-takeover
         type: string
       qualification_artifact:
-        description: Exact qualification seal artifact ID for measurement
+        description: Exact qualification seal artifact ID for measurement or lost-takeover
         type: string
       qualification_digest:
-        description: Exact qualification seal ZIP digest for measurement
+        description: Exact qualification seal ZIP digest for measurement or lost-takeover
         type: string
 
 permissions:
@@ -120,6 +120,10 @@ jobs:
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           jq -e '.repository.private == false and .repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
+          case "$J10_MODE" in
+            qualification|measurement|lost-takeover) ;;
+            *) printf '%s\n' 'Unknown J10 dispatch mode' >&2; exit 1 ;;
+          esac
           [[ "$J10_CAMPAIGN" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]
           [[ "$J10_REVIEWED_HEAD" =~ ^[0-9a-f]{40}$ && "$J10_REVIEWED_HEAD" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           bash deploy/j10/controller check-candidate
@@ -138,7 +142,7 @@ jobs:
           printf 'J10_J9A_MAIN=%s\n' "$main_sha" >>"$GITHUB_ENV"
           go build -p 1 -o "$RUNNER_TEMP/j10-private/j7-media" ./cmd/j7-media
       - name: Retrieve the reviewed exact-head qualification seal
-        if: inputs.mode == 'measurement'
+        if: inputs.mode == 'measurement' || inputs.mode == 'lost-takeover'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -170,10 +174,12 @@ jobs:
           dir="$RUNNER_TEMP/j10-retained"
           mkdir -p "$dir"
           if [[ ! -f "$dir/campaign.json" ]]; then
-            cells='["q-sync","q-async"]'
-            if [[ "$J10_MODE" == measurement ]]; then
-              cells='["s1","a1","s2","a2","s3","a3","stall-s","stall-a","lost-different","lost-same"]'
-            fi
+            case "$J10_MODE" in
+              qualification) cells='["q-sync","q-async"]' ;;
+              measurement) cells='["s1","a1","s2","a2","s3","a3","stall-s","stall-a","lost-different","lost-same"]' ;;
+              lost-takeover) cells='["lost-different","lost-same"]' ;;
+              *) cells='[]' ;;
+            esac
             jq -n --arg mode "$J10_MODE" --arg revision "$GITHUB_SHA" --argjson cells "$cells" '
               {schema:"j10.campaign.v1",mode:$mode,revision:$revision,status:"STOPPED",reason:"preflight",
                cells:($cells|map({id:.,status:"UNPERFORMED"}))}' >"$dir/campaign.json"

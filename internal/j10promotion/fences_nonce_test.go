@@ -91,9 +91,15 @@ func TestR511V2FenceEvidenceBinding(t *testing.T) {
 
 func TestR511V2BundleReplay(t *testing.T) {
 	cells := Cells(false)
-	for _, variant := range []string{"clean", "missing nonce", "substituted nonce", "ambiguous worker churn", "attributed worker write"} {
+	var passing []Verdict
+	var unsafe Verdict
+	for _, variant := range []string{"clean", "clean different owner", "missing nonce", "substituted nonce", "ambiguous worker churn", "attributed worker write"} {
 		t.Run(variant, func(t *testing.T) {
-			f := newFixture(t, cells[len(cells)-1], true, false, false)
+			cell := cells[len(cells)-1]
+			if variant == "clean different owner" {
+				cell = cells[len(cells)-2]
+			}
+			f := newFixture(t, cell, true, false, false)
 			evidence := &f.e
 			fences, lost := &evidence.fences, evidence.fences.Lost
 			evidence.journal.Header.Schema, fences.Schema = restoreledger.NonceSchema, NonceFencesSchema
@@ -166,6 +172,16 @@ func TestR511V2BundleReplay(t *testing.T) {
 				verdict.Effects.Admissions != 1 || verdict.Effects.Mutations != 1 || verdict.Effects.Receipts != 1) {
 				t.Fatalf("incorrect v2 fence or sink witness: %+v, %+v", verdict.Fences, verdict.Effects)
 			}
+			if verdict.Status == "PASS" {
+				passing = append(passing, verdict)
+			}
+			if verdict.Status == "UNSAFE" {
+				unsafe = verdict
+			}
 		})
+	}
+	if len(passing) != 2 || CampaignFencing(passing) != "D15_REVIEW" ||
+		CampaignFencing(passing[1:]) != "UNTESTED_OPEN" || CampaignFencing([]Verdict{passing[1], unsafe}) != "TRIGGER_J17" {
+		t.Fatal("v2 fencing must reach D15 with both cases, stay open with one, and trigger J17 on unsafe evidence")
 	}
 }
