@@ -26,7 +26,7 @@ def test_j17_host_and_tool_pins():
     assert f"TLA_SHA256: {digest}" in WORKFLOW
     assert "tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar" in WORKFLOW
     verify = WORKFLOW.index('echo "$TLA_SHA256  $jar" | sha256sum --check')
-    sany = WORKFLOW.index('tla2sany.SANY LeaseFencing.tla > sany.log 2>&1')
+    sany = WORKFLOW.index("tla2sany.SANY LeaseFencing.tla > sany.log 2>&1")
     assert "-error-codes" not in WORKFLOW
     assert "grep -Eq '(^\\*\\*\\* Errors:|Fatal errors)' sany.log" in WORKFLOW
     assert "grep -F 'Semantic processing of module LeaseFencing' sany.log" in WORKFLOW
