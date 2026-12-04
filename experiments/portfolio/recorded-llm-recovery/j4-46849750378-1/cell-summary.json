@@ -1,0 +1,2600 @@
+{
+ "campaign_id": "j4-46849750378-1",
+ "cells": [
+  {
+   "arm": "C0",
+   "cell": "j4-c0-1",
+   "cell_json_sha256": "db588e409f1e2f74c263aea6563dcdc307c4b041bc787ed4883a927729e3a7b4",
+   "control": null,
+   "elapsed_seconds": 51.73,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C1",
+   "cell": "j4-c1-1",
+   "cell_json_sha256": "d4944d3c7bcbdfeaa606e8d6069c9397ceb38d1b040c13e2c853cf8ec19d8e71",
+   "control": null,
+   "elapsed_seconds": 65.735,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C2",
+   "cell": "j4-c2-1",
+   "cell_json_sha256": "5a3d2b9f11c6a1c663036ffef22358741e9f4d73c69fceffceac2b990c06e1bc",
+   "control": null,
+   "elapsed_seconds": 63.173,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C3",
+   "cell": "j4-c3-1",
+   "cell_json_sha256": "97fedd2dde9b52ce18c495f313be2584ce345c0f1ad15aea9e24b9ac1ee83f01",
+   "control": "RECORDED_REQUEST_MISMATCH",
+   "elapsed_seconds": 51.805,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "mismatch",
+      "matched": false,
+      "ordinal": 1,
+      "response_status": 422
+     }
+    ],
+    "matched_arrivals": 0,
+    "rejected_arrivals": 1,
+    "response_status_counts": {
+     "422": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 0,
+    "matched_arrivals": 0,
+    "rejected_calls": 1,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "C4",
+   "cell": "j4-c4-1",
+   "cell_json_sha256": "33dbd96ac6518c2b50bcab20cd7752e7212fb9832d93b25654d4d85ef8fd7f29",
+   "control": "IDLE_KILL_NO_OVERLAP",
+   "elapsed_seconds": 61.625,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B0",
+   "cell": "j4-b0-1",
+   "cell_json_sha256": "25aaa4b90bd533ec5b87932b7dc2b87a072eea690522bf4cc750d85c6cfd6d97",
+   "control": null,
+   "elapsed_seconds": 42.255,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.291,
+     "issue_after_eligible_ms": 1.494,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.616,
+     "issue_after_eligible_ms": 1.359,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.647,
+     "issue_after_eligible_ms": 1.219,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B1",
+   "cell": "j4-b1-1",
+   "cell_json_sha256": "96c4fd3e6c93de4d5e23817d98995c999e0f591f7dab156f2346fc16510d9f99",
+   "control": null,
+   "elapsed_seconds": 40.101,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.832,
+     "issue_after_eligible_ms": 8679.368,
+     "ordinal": 1,
+     "restart_allowance_ms": 8677.962834,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 744.583,
+     "issue_after_eligible_ms": 1.391,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 1
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B2",
+   "cell": "j4-b2-1",
+   "cell_json_sha256": "881e7a046ef88f5a5aeaa5def4c73c7aacd957a75d8e40d46cc441d14c5c6495",
+   "control": null,
+   "elapsed_seconds": 37.697,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 3,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 3,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 747.001,
+     "issue_after_eligible_ms": 7810.345,
+     "ordinal": 1,
+     "restart_allowance_ms": 7808.944861,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.337,
+     "issue_after_eligible_ms": 1.399,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 3,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B3",
+   "cell": "j4-b3-1",
+   "cell_json_sha256": "682051dd46a9be5912e98230e31649cdf46d0e993461b553abc0f6ce5ede98a7",
+   "control": null,
+   "elapsed_seconds": 41.52,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 2,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 20,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.513,
+     "issue_after_eligible_ms": 1.301,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 2,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B4",
+   "cell": "j4-b4-1",
+   "cell_json_sha256": "d117860ebb8e4bc8e9e4135b5223277905a20dff4e44c19d33643aed78f36b99",
+   "control": "PROVIDER_BUDGET_EXHAUSTED",
+   "elapsed_seconds": 88.96,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "timeout": 2
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": null
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "429": 2,
+     "None": 2
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 745.72,
+     "issue_after_eligible_ms": 1.612,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 745.52,
+     "issue_after_eligible_ms": 2.447,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 745.614,
+     "issue_after_eligible_ms": 1.997,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 1,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "B5",
+   "cell": "j4-b5-1",
+   "cell_json_sha256": "5eaa20f389bc0b582c99816be0e7a32c9493768550331221020e79f11f19ba57",
+   "control": "FIXED_DELAY_REJECTED",
+   "elapsed_seconds": 42.47,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 1,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": -351.836,
+     "issue_after_eligible_ms": 1099.602,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "late"
+    },
+    {
+     "deadline_slack_ms": 1830.075,
+     "issue_after_eligible_ms": -1082.308,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "early"
+    },
+    {
+     "deadline_slack_ms": 746.303,
+     "issue_after_eligible_ms": 1.556,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C0",
+   "cell": "j4-c0-2",
+   "cell_json_sha256": "1a219dba6cdf755b7b4b860d2908aa6d8a73789aa5c7f8614623fe9b3fef54bc",
+   "control": null,
+   "elapsed_seconds": 51.561,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C1",
+   "cell": "j4-c1-2",
+   "cell_json_sha256": "15d0ebd633f0d2a27a1261796ec6baed6e10f1b0d39e5d9ed931c3e64899f401",
+   "control": null,
+   "elapsed_seconds": 65.908,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C2",
+   "cell": "j4-c2-2",
+   "cell_json_sha256": "7ab1b75d1abd1c245790ff2d2f876a3e331356b7f9b2cb83bd05d6a1a57d8c12",
+   "control": null,
+   "elapsed_seconds": 62.642,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C3",
+   "cell": "j4-c3-2",
+   "cell_json_sha256": "8a9ebc82e1dbf4215910cedea7621ac886c33d344dbf2fc990bff0284a6e6728",
+   "control": "RECORDED_REQUEST_MISMATCH",
+   "elapsed_seconds": 51.841,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "mismatch",
+      "matched": false,
+      "ordinal": 1,
+      "response_status": 422
+     }
+    ],
+    "matched_arrivals": 0,
+    "rejected_arrivals": 1,
+    "response_status_counts": {
+     "422": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 0,
+    "matched_arrivals": 0,
+    "rejected_calls": 1,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "C4",
+   "cell": "j4-c4-2",
+   "cell_json_sha256": "f475e44a5691ff84ed2d3aca875cb31004124f3d132cee04ce79c74e3f907131",
+   "control": "IDLE_KILL_NO_OVERLAP",
+   "elapsed_seconds": 60.573,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B0",
+   "cell": "j4-b0-2",
+   "cell_json_sha256": "3161c908ec3b934cb911ae7c6d56435f3ee76d314331fea4783fdcce7e8b1382",
+   "control": null,
+   "elapsed_seconds": 42.165,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.191,
+     "issue_after_eligible_ms": 1.449,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 745.973,
+     "issue_after_eligible_ms": 1.873,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.411,
+     "issue_after_eligible_ms": 1.346,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B1",
+   "cell": "j4-b1-2",
+   "cell_json_sha256": "97195c2d785d3c7a7b1515ac6b4325a5fab71c3efdda3f63a5c54dfb29176124",
+   "control": null,
+   "elapsed_seconds": 39.467,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.668,
+     "issue_after_eligible_ms": 8659.939,
+     "ordinal": 1,
+     "restart_allowance_ms": 8658.596994,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 745.592,
+     "issue_after_eligible_ms": 1.894,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 1
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B2",
+   "cell": "j4-b2-2",
+   "cell_json_sha256": "0e5001d2bd789fe01366d42e2d22eff35f6655f011d9d547670053f77da5937b",
+   "control": null,
+   "elapsed_seconds": 40.384,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 3,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 3,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 720.44,
+     "issue_after_eligible_ms": 8531.094,
+     "ordinal": 1,
+     "restart_allowance_ms": 8529.632896,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 745.163,
+     "issue_after_eligible_ms": 2.453,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 3,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B3",
+   "cell": "j4-b3-2",
+   "cell_json_sha256": "98d74225b4fc650c12c99d88b61ff1b3d5915aec8f811a905c0e15e3db00db6c",
+   "control": null,
+   "elapsed_seconds": 42.045,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 2,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 20,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 745.976,
+     "issue_after_eligible_ms": 1.758,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 2,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B4",
+   "cell": "j4-b4-2",
+   "cell_json_sha256": "b3bb4130576fa4153c81490bf4e7ae366eb25de999097317db659c96f4d9d117",
+   "control": "PROVIDER_BUDGET_EXHAUSTED",
+   "elapsed_seconds": 89.585,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "timeout": 2
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": null
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "429": 2,
+     "None": 2
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.128,
+     "issue_after_eligible_ms": 1.697,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.142,
+     "issue_after_eligible_ms": 1.589,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.142,
+     "issue_after_eligible_ms": 1.459,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 1,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "B5",
+   "cell": "j4-b5-2",
+   "cell_json_sha256": "81ebe0c916cc357119dda134f25ad7ba15c3fe44d4c4674ce44e2158f4fa6960",
+   "control": "FIXED_DELAY_REJECTED",
+   "elapsed_seconds": 42.602,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 2,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": -351.814,
+     "issue_after_eligible_ms": 1099.607,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "late"
+    },
+    {
+     "deadline_slack_ms": 1830.393,
+     "issue_after_eligible_ms": -1082.468,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "early"
+    },
+    {
+     "deadline_slack_ms": 746.062,
+     "issue_after_eligible_ms": 1.376,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C0",
+   "cell": "j4-c0-3",
+   "cell_json_sha256": "9a4fc00aee97b6506938b0f00ccb9b90daddc004d9717ff838c18a1e8ba775c9",
+   "control": null,
+   "elapsed_seconds": 53.363,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C1",
+   "cell": "j4-c1-3",
+   "cell_json_sha256": "724e1c638f5cfda6cffff9c67074e3ad7239e028f702d058cdbc8c25efccf2f7",
+   "control": null,
+   "elapsed_seconds": 64.739,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C2",
+   "cell": "j4-c2-3",
+   "cell_json_sha256": "4c83a252a0d56c7dfc2d8d8544c38bde6d5a9b52e4f230c931fa6345c15fd39e",
+   "control": null,
+   "elapsed_seconds": 61.596,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "C3",
+   "cell": "j4-c3-3",
+   "cell_json_sha256": "6c91c40c38cd03db5e7fff50bd9e643788de80cb8e79c541759d837cbb96a85e",
+   "control": "RECORDED_REQUEST_MISMATCH",
+   "elapsed_seconds": 51.829,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "mismatch",
+      "matched": false,
+      "ordinal": 1,
+      "response_status": 422
+     }
+    ],
+    "matched_arrivals": 0,
+    "rejected_arrivals": 1,
+    "response_status_counts": {
+     "422": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 0,
+    "matched_arrivals": 0,
+    "rejected_calls": 1,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "C4",
+   "cell": "j4-c4-3",
+   "cell_json_sha256": "013a83f6e35d023c1a3931a0ed14ac5448c19c531d151a5ec7fbc7b5926a5c75",
+   "control": "IDLE_KILL_NO_OVERLAP",
+   "elapsed_seconds": 61.367,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {},
+   "reservations": 0,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 1,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 1,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1
+    }
+   },
+   "timing_rows": [],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 1,
+    "rejected_calls": 0,
+    "reservations": 0,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B0",
+   "cell": "j4-b0-3",
+   "cell_json_sha256": "f148ec823a8f80446eb51fe046f3cb1db85179e10833772da280dd89ce1ceaed",
+   "control": null,
+   "elapsed_seconds": 43.858,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 745.976,
+     "issue_after_eligible_ms": 1.692,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.089,
+     "issue_after_eligible_ms": 1.764,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.308,
+     "issue_after_eligible_ms": 1.277,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B1",
+   "cell": "j4-b1-3",
+   "cell_json_sha256": "8d9338f404ef44deb4cb71ea045b5403eac781dae3801870f6b35e731987f97d",
+   "control": null,
+   "elapsed_seconds": 40.262,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.532,
+     "issue_after_eligible_ms": 8715.583,
+     "ordinal": 1,
+     "restart_allowance_ms": 8714.044598,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.471,
+     "issue_after_eligible_ms": 1.413,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 1
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B2",
+   "cell": "j4-b2-3",
+   "cell_json_sha256": "e8a9e0787cf24261744a1041d37c24847c44e19f10690aa48795cf7dea30d2e8",
+   "control": null,
+   "elapsed_seconds": 39.663,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "ambiguous": 1,
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 3,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 2,
+    "arrivals": 3,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 1,
+      "response_status": null
+     },
+     {
+      "after_kill": true,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 3,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 747.099,
+     "issue_after_eligible_ms": 8702.405,
+     "ordinal": 1,
+     "restart_allowance_ms": 8701.171051,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.126,
+     "issue_after_eligible_ms": 1.586,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 2,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 3,
+    "rejected_calls": 0,
+    "reservations": 3,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B3",
+   "cell": "j4-b3-3",
+   "cell_json_sha256": "dafd8812db96401f2d080736d8b46b042dd027090affb64ac1f36a5d1c0f6cc3",
+   "control": null,
+   "elapsed_seconds": 41.618,
+   "killed_exit_code": 137,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "rate_limited": 1,
+    "success": 1
+   },
+   "reservations": 2,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 1,
+    "arrivals": 2,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 20,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": true,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 2,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.671,
+     "issue_after_eligible_ms": 1.326,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 1,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 2,
+    "rejected_calls": 0,
+    "reservations": 2,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 3,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  },
+  {
+   "arm": "B4",
+   "cell": "j4-b4-3",
+   "cell_json_sha256": "b92d9e335074cf967f73e4a850b5cd6e7502aee4a1177271dccbf05fd1bdaedc",
+   "control": "PROVIDER_BUDGET_EXHAUSTED",
+   "elapsed_seconds": 89.358,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "FAILED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "timeout": 2
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": null
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "429": 2,
+     "None": 2
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": 746.601,
+     "issue_after_eligible_ms": 1.327,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.656,
+     "issue_after_eligible_ms": 1.309,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    },
+    {
+     "deadline_slack_ms": 746.701,
+     "issue_after_eligible_ms": 1.162,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 0,
+    "exhaustions": 1,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 0,
+    "successful_result_consumptions": 0,
+    "unused": 0
+   },
+   "worker_attempts": 1,
+   "workflow_states": [
+    "FAILED"
+   ]
+  },
+  {
+   "arm": "B5",
+   "cell": "j4-b5-3",
+   "cell_json_sha256": "81b20f06e0d700ceece2bc2420199a3bc61dda6a4aecd6ac0777d113345bccbe",
+   "control": "FIXED_DELAY_REJECTED",
+   "elapsed_seconds": 43.903,
+   "killed_exit_code": null,
+   "node_states": {
+    "j4.recorded-llm": "SUCCEEDED",
+    "pure.echo": "SUCCEEDED"
+   },
+   "repeat": 3,
+   "reservation_outcomes": {
+    "rate_limited": 2,
+    "success": 1,
+    "timeout": 1
+   },
+   "reservations": 4,
+   "status": "pass",
+   "stub_journal": {
+    "after_kill_arrivals": 0,
+    "arrivals": 4,
+    "arrivals_detail": [
+     {
+      "after_kill": false,
+      "branch": 1,
+      "matched": true,
+      "ordinal": 1,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "withhold",
+      "matched": true,
+      "ordinal": 2,
+      "response_status": null
+     },
+     {
+      "after_kill": false,
+      "branch": 12,
+      "matched": true,
+      "ordinal": 3,
+      "response_status": 429
+     },
+     {
+      "after_kill": false,
+      "branch": "success",
+      "matched": true,
+      "ordinal": 4,
+      "response_status": 200
+     }
+    ],
+    "matched_arrivals": 4,
+    "rejected_arrivals": 0,
+    "response_status_counts": {
+     "200": 1,
+     "429": 2,
+     "None": 1
+    }
+   },
+   "timing_rows": [
+    {
+     "deadline_slack_ms": -351.544,
+     "issue_after_eligible_ms": 1099.403,
+     "ordinal": 1,
+     "restart_allowance_ms": 0.0,
+     "verdict": "late"
+    },
+    {
+     "deadline_slack_ms": 1830.314,
+     "issue_after_eligible_ms": -1082.438,
+     "ordinal": 2,
+     "restart_allowance_ms": 0.0,
+     "verdict": "early"
+    },
+    {
+     "deadline_slack_ms": 746.274,
+     "issue_after_eligible_ms": 1.43,
+     "ordinal": 3,
+     "restart_allowance_ms": 0.0,
+     "verdict": "inside"
+    }
+   ],
+   "unexpected_results": 0,
+   "verdict_counts": {
+    "calls_after_kill": 0,
+    "completions": 1,
+    "exhaustions": 0,
+    "matched_arrivals": 4,
+    "rejected_calls": 0,
+    "reservations": 4,
+    "result_consumptions": 1,
+    "success_receipts": 1,
+    "successful_result_consumptions": 1,
+    "unused": 0
+   },
+   "worker_attempts": 2,
+   "workflow_states": [
+    "SUCCEEDED"
+   ]
+  }
+ ],
+ "derived_from": "campaign.json cells[].verdict and counts, plus each cell.json stub journal and terminal_db snapshot",
+ "families": {
+  "B0": {
+   "after_kill": 0,
+   "arrivals": 12,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 12,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 12,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "B1": {
+   "after_kill": 6,
+   "arrivals": 6,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 6,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 9,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 3
+  },
+  "B2": {
+   "after_kill": 6,
+   "arrivals": 9,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 9,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 9,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "B3": {
+   "after_kill": 3,
+   "arrivals": 6,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 6,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 6,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "B4": {
+   "after_kill": 0,
+   "arrivals": 12,
+   "cells": 3,
+   "completions": 0,
+   "exhaustions": 3,
+   "matched": 12,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 12,
+   "result_consumptions": 3,
+   "success_receipts": 0,
+   "successful_consumptions": 0,
+   "unused": 0
+  },
+  "B5": {
+   "after_kill": 0,
+   "arrivals": 12,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 12,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 12,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "C0": {
+   "after_kill": 0,
+   "arrivals": 3,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 3,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 0,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "C1": {
+   "after_kill": 3,
+   "arrivals": 6,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 6,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 0,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "C2": {
+   "after_kill": 0,
+   "arrivals": 3,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 3,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 0,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  },
+  "C3": {
+   "after_kill": 0,
+   "arrivals": 3,
+   "cells": 3,
+   "completions": 0,
+   "exhaustions": 0,
+   "matched": 0,
+   "pass": 3,
+   "rejected": 3,
+   "reservations": 0,
+   "result_consumptions": 3,
+   "success_receipts": 0,
+   "successful_consumptions": 0,
+   "unused": 0
+  },
+  "C4": {
+   "after_kill": 3,
+   "arrivals": 3,
+   "cells": 3,
+   "completions": 3,
+   "exhaustions": 0,
+   "matched": 3,
+   "pass": 3,
+   "rejected": 0,
+   "reservations": 0,
+   "result_consumptions": 3,
+   "success_receipts": 3,
+   "successful_consumptions": 3,
+   "unused": 0
+  }
+ },
+ "totals": {
+  "after_kill": 21,
+  "arrivals": 75,
+  "cells": 33,
+  "completions": 27,
+  "exhaustions": 3,
+  "matched": 72,
+  "pass": 33,
+  "rejected": 3,
+  "reservations": 60,
+  "result_consumptions": 33,
+  "success_receipts": 27,
+  "successful_consumptions": 27,
+  "unused": 3
+ }
+}

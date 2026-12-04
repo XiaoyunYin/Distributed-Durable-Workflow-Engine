@@ -25,7 +25,7 @@ func TestRuntimeWakeupAcknowledgmentRequiresCurrentLease(t *testing.T) {
 	if err != nil || !acquired {
 		t.Fatalf("initial lease = %+v acquired=%v err=%v", initial, acquired, err)
 	}
-	current := LeaseRef{PartitionID: initial.PartitionID, OwnerID: initial.OwnerID, Epoch: initial.Epoch}
+	current := initial.Ref()
 	stale := current
 	definitionID, consumerID := "r091-"+NewID(), "r091-"+NewID()
 	workflowID := ""
@@ -124,7 +124,7 @@ func TestRuntimeWakeupAcknowledgmentRequiresCurrentLease(t *testing.T) {
 	if err != nil || !acquired || taken.Epoch != initial.Epoch+1 {
 		t.Fatalf("takeover = %+v acquired=%v err=%v", taken, acquired, err)
 	}
-	current = LeaseRef{PartitionID: taken.PartitionID, OwnerID: taken.OwnerID, Epoch: taken.Epoch}
+	current = taken.Ref()
 	t.Run("superseded owner", func(t *testing.T) { assertRejected(t, stale) })
 	t.Run("wrong owner with current epoch", func(t *testing.T) {
 		wrong := current
@@ -169,7 +169,7 @@ func TestM2LeaseAcquisitionLedgerIsCampaignOptInAndFailureAtomic(t *testing.T) {
 	if err != nil || !acquired {
 		t.Fatalf("default-off lease acquisition = %+v acquired=%v err=%v", leaseOff, acquired, err)
 	}
-	if err := storeOff.ReleaseLease(ctx, LeaseRef{PartitionID: leaseOff.PartitionID, OwnerID: leaseOff.OwnerID, Epoch: leaseOff.Epoch}); err != nil {
+	if err := storeOff.ReleaseLease(ctx, leaseOff.Ref()); err != nil {
 		t.Fatalf("release default-off lease: %v", err)
 	}
 	var defaultOffRows int
@@ -191,7 +191,7 @@ func TestM2LeaseAcquisitionLedgerIsCampaignOptInAndFailureAtomic(t *testing.T) {
 	defer func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
-		if err := storeOn.ReleaseLease(cleanupCtx, LeaseRef{PartitionID: leaseOn.PartitionID, OwnerID: leaseOn.OwnerID, Epoch: leaseOn.Epoch}); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
+		if err := storeOn.ReleaseLease(cleanupCtx, leaseOn.Ref()); err != nil && !errors.Is(err, ErrLeaseNotOwned) {
 			t.Errorf("release campaign-enabled lease: %v", err)
 		}
 		if _, err := storeOn.Pool().Exec(cleanupCtx, `DELETE FROM engine.lease_acquisitions WHERE owner_id = $1`, ownerOn); err != nil {
@@ -270,12 +270,12 @@ func TestM2LeaseRenewalAndTakeoverFence(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		_, _ = store.Pool().Exec(cleanupCtx, `UPDATE engine.partition_leases
-			SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 			WHERE partition_id = $1 AND owner_id::text = $2`, partitionID, ownerB)
-		_ = store.ReleaseLease(cleanupCtx, LeaseRef{PartitionID: partitionID, OwnerID: ownerA, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(cleanupCtx, lease.Ref())
 	}()
 
-	renewed, err := store.RenewLease(ctx, LeaseRef{PartitionID: partitionID, OwnerID: ownerA, Epoch: lease.Epoch}, 2*time.Minute)
+	renewed, err := store.RenewLease(ctx, lease.Ref(), 2*time.Minute)
 	if err != nil || renewed.Epoch != lease.Epoch || !renewed.LeaseExpiresAt.After(lease.LeaseExpiresAt) {
 		t.Fatalf("owner A renewal = %+v err=%v", renewed, err)
 	}
@@ -291,10 +291,10 @@ func TestM2LeaseRenewalAndTakeoverFence(t *testing.T) {
 	if err != nil || !acquired || taken.Epoch <= lease.Epoch || taken.OwnerID != ownerB {
 		t.Fatalf("owner B takeover = %+v acquired=%v err=%v", taken, acquired, err)
 	}
-	if _, err := store.RenewLease(ctx, LeaseRef{PartitionID: partitionID, OwnerID: ownerA, Epoch: lease.Epoch}, time.Minute); !errors.Is(err, ErrLeaseNotOwned) {
+	if _, err := store.RenewLease(ctx, lease.Ref(), time.Minute); !errors.Is(err, ErrLeaseNotOwned) {
 		t.Fatalf("stale owner renewal = %v, want ErrLeaseNotOwned", err)
 	}
-	if err := store.ReleaseLease(ctx, LeaseRef{PartitionID: partitionID, OwnerID: ownerA, Epoch: lease.Epoch}); !errors.Is(err, ErrLeaseNotOwned) {
+	if err := store.ReleaseLease(ctx, lease.Ref()); !errors.Is(err, ErrLeaseNotOwned) {
 		t.Fatalf("stale owner release = %v, want ErrLeaseNotOwned", err)
 	}
 	current, held, err := store.AcquireLease(ctx, partitionID, ownerB, time.Minute)
@@ -324,7 +324,7 @@ func TestM2ConcurrentExpiredLeaseHasOneWinner(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		_, _ = store.Pool().Exec(cleanupCtx, `UPDATE engine.partition_leases
-			SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 			WHERE partition_id = $1`, partitionID)
 	}()
 	if _, err := store.Pool().Exec(ctx, `UPDATE engine.partition_leases
@@ -398,7 +398,7 @@ func TestM2TakeoverWaitsForLockedLeaseTransaction(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		_, _ = store.Pool().Exec(cleanupCtx, `UPDATE engine.partition_leases
-			SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 			WHERE partition_id = $1`, initial.PartitionID)
 	}()
 	transaction, err := store.Pool().Begin(ctx)
@@ -406,10 +406,9 @@ func TestM2TakeoverWaitsForLockedLeaseTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = transaction.Rollback(ctx) }()
-	var heldEpoch int64
-	if err := transaction.QueryRow(ctx, `SELECT epoch FROM engine.partition_leases
-		WHERE partition_id = $1 FOR UPDATE`, initial.PartitionID).Scan(&heldEpoch); err != nil {
-		t.Fatal(err)
+	held, err := lockLease(ctx, transaction, initial.Ref())
+	if err != nil || held.Ref() != initial.Ref() {
+		t.Fatalf("old writer could not lock its issued lease: %+v %v", held, err)
 	}
 	type acquireResult struct {
 		lease    Lease
@@ -435,10 +434,10 @@ func TestM2TakeoverWaitsForLockedLeaseTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := <-result
-	if taken.err != nil || !taken.acquired || taken.lease.OwnerID != ownerB || taken.lease.Epoch != heldEpoch+1 {
+	if taken.err != nil || !taken.acquired || taken.lease.OwnerID != ownerB || taken.lease.Epoch != held.Epoch+1 {
 		t.Fatalf("takeover after lock release = %+v", taken)
 	}
-	if err := store.ReleaseLease(ctx, LeaseRef{PartitionID: taken.lease.PartitionID, OwnerID: ownerB, Epoch: taken.lease.Epoch}); err != nil {
+	if err := store.ReleaseLease(ctx, taken.lease.Ref()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -464,7 +463,7 @@ func TestM2ContendedLeaseAcquisitionReturnsRetryableWithinBound(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		_, _ = store.Pool().Exec(cleanupCtx, `UPDATE engine.partition_leases
-			SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 			WHERE partition_id = $1`, initial.PartitionID)
 	}()
 
@@ -519,7 +518,7 @@ func TestM2ContendedLeaseLockUsesRetryableSentinel(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		_, _ = store.Pool().Exec(cleanupCtx, `UPDATE engine.partition_leases
-			SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 			WHERE partition_id = $1`, initial.PartitionID)
 	}()
 
@@ -535,11 +534,7 @@ func TestM2ContendedLeaseLockUsesRetryableSentinel(t *testing.T) {
 	}
 
 	started := time.Now()
-	_, renewErr := store.RenewLease(ctx, LeaseRef{
-		PartitionID: initial.PartitionID,
-		OwnerID:     initial.OwnerID,
-		Epoch:       initial.Epoch,
-	}, time.Minute)
+	_, renewErr := store.RenewLease(ctx, initial.Ref(), time.Minute)
 	elapsed := time.Since(started)
 	if !errors.Is(renewErr, ErrLeaseAcquisitionTimeout) {
 		t.Fatalf("contended renewal error = %v, want ErrLeaseAcquisitionTimeout", renewErr)

@@ -38,6 +38,7 @@ from dur053_k4_collectors import (
     durable_claims,
     export_seals,
     history_kind,
+    idle_delivery_times,
     journal_rows,
     reconciled,
     session_rows,
@@ -699,7 +700,7 @@ class K4Driver:
             "created_at,updated_at,"
             "encode(sha256(convert_to(COALESCE(claim_token::text,''),'UTF8')),'hex') "
             "AS token_hash FROM engine.activity_attempts",
-            "history": 'SELECT h.*, k."order",k.partition,k.owner,k.epoch,k.session '
+            "history": 'SELECT h.*, k."order",k.partition,k.owner,k.epoch,k.session,k.lease_nonce '
             "FROM engine.transition_history h JOIN engine.k4_history_order k USING(transition_id)",
             "leases": "SELECT * FROM engine.k4_lease_audit",
             "claim_audit": 'SELECT * FROM engine.k4_claim_audit ORDER BY "order"',
@@ -1352,8 +1353,21 @@ class K4Driver:
             ]
             require(len(candidates) == 1, "k4-db-container-session-ambiguous")
             candidates[0]["session"] = raw["session"]
+        lease_schemas = {row["schema"] for row in snapshot["leases"]}
+        legacy_schema = "dur053.k4-lease-audit.v1"
+        current_schema = "dur053.k4-lease-audit.v2"
+        require(
+            lease_schemas in (set(), {legacy_schema}, {current_schema}),
+            "k4-snapshot-lease-schema",
+        )
+        # Retained snapshots without lease rows still carry the history column shape.
+        legacy = lease_schemas == {legacy_schema} or (
+            not lease_schemas
+            and bool(snapshot["history"])
+            and all("lease_nonce" not in row for row in snapshot["history"])
+        )
         timeline = dict(
-            schema="dur053.k4-timeline.v1",
+            schema="dur053.k4-timeline.v1" if legacy else "dur053.k4-timeline.v2",
             episode=cell["episode"],
             namespace=ns,
             sessions=sessions,
@@ -1419,6 +1433,14 @@ class K4Driver:
                 actor_kind=raw["actor_kind"],
                 revision=raw["revision"],
             )
+            if legacy:
+                require(raw.get("lease_nonce") is None, "k4-snapshot-history-lease-nonce")
+            else:
+                require(
+                    "lease_nonce" in raw and (raw["lease_nonce"] is not None) == bool(raw["owner"]),
+                    "k4-snapshot-history-lease-nonce",
+                )
+                row["lease_nonce"] = raw["lease_nonce"]
             if (
                 raw["owner"]
                 and raw["revision"] == workflows[raw["workflow_id"]]["revision"]
@@ -1517,24 +1539,18 @@ class K4Driver:
                     errors=0,
                 )
             )
-        leases = [
-            {
-                **{
-                    k: r[k]
-                    for k in (
-                        "order",
-                        "kind",
-                        "partition",
-                        "owner",
-                        "epoch",
-                        "session",
-                        "transaction",
-                    )
-                },
-                "at": utc(r["at"]),
+        leases = []
+        for raw in snapshot["leases"]:
+            nonce = raw.get("lease_nonce")
+            require((nonce is None) == legacy, "k4-snapshot-lease-nonce")
+            row = {
+                k: raw[k]
+                for k in ("order", "kind", "partition", "owner", "epoch", "session", "transaction")
             }
-            for r in snapshot["leases"]
-        ]
+            row["at"] = utc(raw["at"])
+            if not legacy:
+                row["lease_nonce"] = nonce
+            leases.append(row)
         raw = self.arrival_journal(ns)
         plan, updates, torn = journal_rows(raw)
         require(not torn, "k4-arrival-journal-torn")
@@ -1743,7 +1759,11 @@ class K4Driver:
             )
         docs = dict(
             timeline=timeline,
-            leases=dict(schema="dur053.k4-lease-audit.v1", episode=cell["episode"], rows=leases),
+            leases=dict(
+                schema=legacy_schema if legacy else current_schema,
+                episode=cell["episode"],
+                rows=leases,
+            ),
             confirmation=confirmation,
             arrivals=dict(schema="dur053.k4-arrivals.v1", episode=cell["episode"], rows=arrivals),
             kafka=dict(
@@ -1790,6 +1810,7 @@ class K4Driver:
             timeout=timeout,
             witness_available=True,
             witness_activity=[r["at"] for r in traces],
+            witness_idle_deliveries=idle_delivery_times(traces),
             quiet_since=quiet,
             clock_brackets=[r["data"]["bracket"] for r in self.samples if r["data"]],
             files={

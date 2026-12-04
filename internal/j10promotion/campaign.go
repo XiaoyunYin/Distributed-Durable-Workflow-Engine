@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,28 +18,31 @@ type RunIdentity struct {
 	Mode, Campaign, Run, Revision, Candidate, Main string
 }
 type CellResult struct {
-	ID          string `json:"id"`
-	Status      string `json:"status"`
-	Stage       string `json:"stage,omitempty"`
-	Reason      string `json:"reason,omitempty"`
-	Forecast    int    `json:"forecast_minutes,omitempty"`
-	VerdictSHA  string `json:"verdict_sha256,omitempty"`
-	IndexSHA    string `json:"index_sha256,omitempty"`
-	ResourceSHA string `json:"resource_sha256,omitempty"`
-	Cleanup     bool   `json:"cleanup_verified"`
-	BrokerSHA   string `json:"broker_sha256,omitempty"`
-	CleanupSHA  string `json:"cleanup_sha256,omitempty"`
+	ID                   string   `json:"id"`
+	Status               string   `json:"status"`
+	Stage                string   `json:"stage,omitempty"`
+	SubStep              CellStep `json:"sub_step,omitempty"`
+	Reason               string   `json:"reason,omitempty"`
+	Forecast             int      `json:"forecast_minutes,omitempty"`
+	VerdictSHA           string   `json:"verdict_sha256,omitempty"`
+	IndexSHA             string   `json:"index_sha256,omitempty"`
+	ResourceSHA          string   `json:"resource_sha256,omitempty"`
+	Cleanup              bool     `json:"cleanup_verified"`
+	BrokerSHA            string   `json:"broker_sha256,omitempty"`
+	CleanupSHA           string   `json:"cleanup_sha256,omitempty"`
+	MarkerDiagnosticsSHA string   `json:"marker_diagnostics_sha256,omitempty"`
 }
 type CampaignReport struct {
-	Schema          string       `json:"schema"`
-	Identity        RunIdentity  `json:"identity"`
-	Status          string       `json:"status"`
-	Stage           string       `json:"stage"`
-	Cells           []CellResult `json:"cells"`
-	Fencing         string       `json:"fencing"`
-	InitialForecast int          `json:"initial_forecast_minutes"`
-	JobCap          int          `json:"job_cap_minutes"`
-	Cleanup         bool         `json:"cleanup_verified"`
+	Schema           string            `json:"schema"`
+	Identity         RunIdentity       `json:"identity"`
+	Status           string            `json:"status"`
+	Stage            string            `json:"stage"`
+	Cells            []CellResult      `json:"cells"`
+	Fencing          string            `json:"fencing"`
+	InitialForecast  int               `json:"initial_forecast_minutes"`
+	JobCap           int               `json:"job_cap_minutes"`
+	Cleanup          bool              `json:"cleanup_verified"`
+	BootstrapFailure *BootstrapFailure `json:"bootstrap_failure,omitempty"`
 }
 type Qualification struct {
 	Schema   string       `json:"schema"`
@@ -51,7 +55,7 @@ var revisionName = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func (r RunIdentity) Valid() bool {
 	n, err := strconv.ParseUint(r.Run, 10, 64)
-	return (r.Mode == "qualification" || r.Mode == "measurement") && runName.MatchString(r.Campaign) &&
+	return len(CampaignCells(r.Mode)) > 0 && runName.MatchString(r.Campaign) &&
 		err == nil && n > 0 && strconv.FormatUint(n, 10) == r.Run && revisionName.MatchString(r.Revision) &&
 		revisionName.MatchString(r.Main) && restoreledger.IsSHA256(r.Candidate)
 }
@@ -62,7 +66,7 @@ func CheckQualification(path, run string, r RunIdentity) error {
 		return errors.New("J10_QUALIFICATION: passing receipt is unavailable")
 	}
 	var q Qualification
-	if readObject(raw, &q) != nil || q.Schema != "j10.qualification.v1" || !q.Identity.Valid() || q.Identity.Mode != "qualification" ||
+	if readObject(raw, &q) != nil || q.Schema != "j10.qualification.v1" || !q.Identity.Valid() || q.Identity.Mode != ModeQualification ||
 		q.Identity.Run != run || q.Identity.Run == r.Run || q.Identity.Revision != r.Revision || q.Identity.Candidate != r.Candidate ||
 		len(q.Cells) != 2 {
 		return errors.New("J10_QUALIFICATION: reviewed receipt differs from the exact candidate or run")
@@ -94,9 +98,8 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	if !id.Valid() || start <= 0 || now == nil || b == nil {
 		return errors.New("invalid J10 campaign invocation")
 	}
-	qualify := id.Mode == "qualification"
-	cells := Cells(qualify)
-	initial, _ := Forecast(qualify, false, 0, 0, Minutes{})
+	cells := CampaignCells(id.Mode)
+	initial, _ := Forecast(cells, false, 0, 0, Minutes{})
 	report := CampaignReport{Schema: "j10.campaign.v1", Identity: id, Status: "STOPPED", Stage: "bootstrap", InitialForecast: initial, JobCap: JobCapMinutes, Fencing: "UNTESTED_OPEN"}
 	for _, c := range cells {
 		report.Cells = append(report.Cells, CellResult{ID: c.ID, Status: "UNPERFORMED"})
@@ -117,7 +120,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 			err = errors.Join(err, errors.New("J10 owned cleanup could not be verified"))
 		}
 		report.Fencing = CampaignFencing(verdicts)
-		if err == nil && qualify {
+		if err == nil && id.Mode == ModeQualification {
 			err = replaceJSON(retained, "qualification.json", Qualification{"j10.qualification.v1", id, report.Cells})
 			if err != nil {
 				report.Stage = "qualification-seal"
@@ -128,7 +131,9 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		} else {
 			report.Status = "STOPPED"
 		}
-		err = errors.Join(err, save())
+		if saveErr := save(); saveErr != nil {
+			err = errors.Join(err, errors.New("J10 campaign status could not be retained"))
+		}
 	}()
 	elapsed := func() (int64, error) {
 		mark, err := now()
@@ -142,7 +147,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	if e != nil {
 		return e
 	}
-	if _, e = Forecast(qualify, false, ceilMinutes(used), 0, Minutes{}); e != nil {
+	if _, e = Forecast(cells, false, ceilMinutes(used), 0, Minutes{}); e != nil {
 		return e
 	}
 	left := time.Duration(JobCapMinutes-35)*time.Minute - time.Duration(used)
@@ -152,7 +157,9 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 	err = b.Bootstrap(bootCtx)
 	revoke()
 	if err != nil {
-		return errors.New("J10 bootstrap failed")
+		failure := publicBootstrapError(err)
+		report.BootstrapFailure = &failure.failure
+		return fmt.Errorf("J10 bootstrap failed (%s): %w", failure.failure.Stage, failure)
 	}
 	elapsedBoot, e := elapsed()
 	if e != nil {
@@ -165,7 +172,7 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		if e != nil {
 			return e
 		}
-		forecast, e := Forecast(qualify, true, ceilMinutes(before), i, observed)
+		forecast, e := Forecast(cells, true, ceilMinutes(before), i, observed)
 		if e != nil {
 			return e
 		}
@@ -179,14 +186,24 @@ func RunCampaign(ctx context.Context, now restoreledger.Clock, start int64, id R
 		if got.Status == "" {
 			got.Status = "STOPPED"
 		}
-		report.Cells[i] = got
 		verdicts = append(verdicts, v)
-		if e != nil || !cellPassed(got, c) || v.Status != "PASS" || v.Cell != c || v.Campaign != id.Campaign || v.Revision != id.Revision {
+		cellFailed := e != nil || !cellPassed(got, c) || v.Status != "PASS" || v.Cell != c || v.Campaign != id.Campaign || v.Revision != id.Revision
+		if cellFailed {
 			report.Stage = got.Stage
 			if report.Stage == "" {
 				report.Stage = "cell"
 			}
-			return errors.New("J10 cell " + c.ID + " stopped at " + report.Stage)
+			if got.SubStep == "" {
+				got.SubStep = CellExecute
+			}
+			got.Reason = FailureMessage("cell execution or evidence was incomplete", e)
+		}
+		report.Cells[i] = got
+		if cellFailed {
+			return &operationError{
+				message: fmt.Sprintf("J10 cell %s stopped at %s (%s): %s", c.ID, report.Stage, got.SubStep, got.Reason),
+				cause:   e,
+			}
 		}
 		after, e := elapsed()
 		if e != nil {

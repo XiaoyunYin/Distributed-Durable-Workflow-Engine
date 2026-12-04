@@ -38,7 +38,7 @@ func TestPostgresObserverPrivileges(t *testing.T) {
 	}
 	adminLogin := dbLogin{role: "j7_fixture"}
 	admin := connect(adminLogin)
-	if err := applyFixtureMigrations(ctx, admin, migrations.SQL, 23); err != nil {
+	if err := applyFixtureMigrations(ctx, admin, migrations.SQL, migrations.BaseVersions()); err != nil {
 		t.Fatal(err)
 	}
 	observer, e1 := newDBLogin(observerRole), newDBLogin(orphanObserverRole)
@@ -118,7 +118,7 @@ func checkOtherObserverQueries(t *testing.T, ctx context.Context, admin, observe
 	if err := observer.QueryRow(ctx, endpointObserverSQL).Scan(&system, &timeline, &readOnly); err != nil || !readOnly {
 		t.Fatalf("endpoint observerSQL did not return a read-only observation: %v", err)
 	}
-	if err := checkEngineMigrations(ctx, observer, 23); err != nil {
+	if err := checkEngineMigrations(ctx, observer); err != nil {
 		t.Fatal(err)
 	}
 }

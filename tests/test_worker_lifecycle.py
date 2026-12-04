@@ -465,6 +465,8 @@ def test_worker_consumer_generation_keeps_earliest_and_manual_commit(
     assert options["group_id"] == group
     assert options["enable_auto_commit"] is False
     assert options["auto_offset_reset"] == "earliest"
+    # kafka-python 2.3.2 enforces receive_message_max_bytes; both constructors bound fetches.
+    assert {name: options[name] for name in worker.FETCH_LIMITS} == worker.FETCH_LIMITS
 
 
 def test_unregistered_worker_generation_fails_before_starting_slots(

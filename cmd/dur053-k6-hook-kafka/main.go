@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -81,6 +82,139 @@ func probe(ctx context.Context, address, topic, nonce string) (probeResult, erro
 			return result, nil
 		}
 	}
+}
+
+// Readiness classes. Only retriable outcomes are worth waiting out.
+const (
+	classOK        = "ok"
+	classRetriable = "retriable"
+	classFatal     = "fatal"
+)
+
+type leaderRow struct {
+	Partition int    `json:"partition"`
+	Ready     bool   `json:"ready"`
+	First     int64  `json:"first"`
+	Next      int64  `json:"next"`
+	ErrorCode int    `json:"error_code"`
+	Error     string `json:"error"`
+	Class     string `json:"class"`
+}
+
+type leaderReport struct {
+	Topic      string      `json:"topic"`
+	Ready      bool        `json:"ready"`
+	Class      string      `json:"class"`
+	ErrorCode  int         `json:"error_code"`
+	Error      string      `json:"error"`
+	Partitions []leaderRow `json:"partitions"`
+}
+
+// classify maps a leader-path error to a readiness class. Kafka errors 5
+// (LeaderNotAvailable) and 6 (NotLeaderForPartition) and a refused or reset
+// connection are the transient outcomes of a broker that is still taking
+// over its partitions. Everything else is unexpected. The code is the Kafka
+// error code, or -1 when the error is not a Kafka error.
+func classify(err error) (int, string) {
+	if err == nil {
+		return 0, classOK
+	}
+	var kafkaError kafka.Error
+	if errors.As(err, &kafkaError) {
+		if kafkaError == kafka.LeaderNotAvailable || kafkaError == kafka.NotLeaderForPartition {
+			return int(kafkaError), classRetriable
+		}
+		return int(kafkaError), classFatal
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+		return -1, classRetriable
+	}
+	return -1, classFatal
+}
+
+func failedRow(partition int, err error) leaderRow {
+	code, class := classify(err)
+	return leaderRow{Partition: partition, ErrorCode: code, Error: err.Error(), Class: class}
+}
+
+// summarize derives the topic outcome from its partitions: fatal if any
+// partition failed unexpectedly, retriable if any failed transiently, and
+// ready only when every partition answered.
+func summarize(topic string, rows []leaderRow) leaderReport {
+	report := leaderReport{Topic: topic, Class: classOK, Partitions: rows}
+	if report.Partitions == nil {
+		report.Partitions = []leaderRow{}
+	}
+	if len(rows) == 0 {
+		report.Class, report.ErrorCode, report.Error = classFatal, -1, "topic metadata lists no partitions"
+		return report
+	}
+	for _, row := range rows {
+		if row.Class == classOK {
+			continue
+		}
+		if report.Class == classOK || (row.Class == classFatal && report.Class == classRetriable) {
+			report.Class, report.ErrorCode, report.Error = row.Class, row.ErrorCode, row.Error
+		}
+	}
+	report.Ready = report.Class == classOK
+	return report
+}
+
+// leaders checks the leader-side path the verdict read uses, per partition:
+// the metadata lookup, a leader dial and one ListOffsets request. It seeks
+// and reads no messages. Its offsets are audit data and never reach a verdict.
+func leaders(ctx context.Context, address, topic string) leaderReport {
+	dialer := kafka.Dialer{DialFunc: bridgeDial(address)}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return failedReport(topic, err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return failedReport(topic, err)
+	}
+	metadata, err := conn.ReadPartitions(topic)
+	_ = conn.Close()
+	if err != nil {
+		return failedReport(topic, err)
+	}
+	rows := make([]leaderRow, 0, len(metadata))
+	for _, partition := range metadata {
+		rows = append(rows, leaderRead(ctx, &dialer, address, topic, partition.ID))
+	}
+	return summarize(topic, rows)
+}
+
+func failedReport(topic string, err error) leaderReport {
+	code, class := classify(err)
+	return leaderReport{
+		Topic: topic, Class: class, ErrorCode: code, Error: err.Error(), Partitions: []leaderRow{},
+	}
+}
+
+func leaderRead(ctx context.Context, dialer *kafka.Dialer, address, topic string, id int) leaderRow {
+	conn, err := dialer.DialLeader(ctx, "tcp", address, topic, id)
+	if err != nil {
+		return failedRow(id, err)
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return failedRow(id, err)
+	}
+	first, next, err := conn.ReadOffsets()
+	if err != nil {
+		return failedRow(id, err)
+	}
+	return leaderRow{Partition: id, Ready: true, First: first, Next: next, Class: classOK}
+}
+
+// leadersArguments rejects combining the readiness mode with any option
+// that selects a group sample, a partition or a produce probe.
+func leadersArguments(nonce, group string, partition int) bool {
+	return nonce == "" && group == "" && partition == -1
 }
 
 type record struct {
@@ -206,6 +340,7 @@ func main() {
 	topic := flag.String("topic", "", "topic to inspect")
 	group := flag.String("group", "", "sample the group's committed offset")
 	partition := flag.Int("partition", -1, "partition, or -1 for all log ranges")
+	leadersMode := flag.Bool("leaders", false, "check each partition's leader path with metadata and one offsets request, no messages")
 	nonce := flag.String("probe", "", "produce and read back a nonce on an isolated F2 probe topic")
 	timeout := flag.Duration("timeout", 5*time.Second, "deadline for the entire sample")
 	flag.Parse()
@@ -218,6 +353,15 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	if *leadersMode {
+		if !leadersArguments(*nonce, *group, *partition) {
+			fmt.Fprintln(os.Stderr, "K6F2_KAFKA_LEADERS_ARGUMENTS")
+			os.Exit(2)
+		}
+		report := leaders(ctx, *address, *topic)
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
+	}
 	if *nonce != "" {
 		if !strings.HasPrefix(*topic, probePrefix) || *group != "" || *partition != -1 {
 			fmt.Fprintln(os.Stderr, "K6F2_KAFKA_PROBE_TOPIC_REQUIRED")

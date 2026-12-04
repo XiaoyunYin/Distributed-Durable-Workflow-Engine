@@ -330,7 +330,7 @@ func (e *Engine) Run(ctx context.Context, workflowID string) (result RunResult, 
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		ref := state.LeaseRef{PartitionID: ownedLease.PartitionID, OwnerID: ownedLease.OwnerID, Epoch: ownedLease.Epoch}
+		ref := ownedLease.Ref()
 		if e.ExternalActivities && runErr == nil {
 			runErr = e.Store.AcknowledgeWorkflowWakeups(cleanup, ref, workflowID, result.Workflow.Revision)
 		}
@@ -364,7 +364,7 @@ func (e *Engine) Run(ctx context.Context, workflowID string) (result RunResult, 
 	}
 	hookPassed = true
 	if e.ExternalActivities {
-		ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+		ref := lease.Ref()
 		if err := e.Store.ApplyRuntimeCancellations(ctx, ref, workflowID, actorID); err != nil {
 			return RunResult{}, err
 		}
@@ -382,7 +382,7 @@ func (e *Engine) Run(ctx context.Context, workflowID string) (result RunResult, 
 					if wf.State == state.StateWaitingApproval || (node.ID == state.K6Activity && wf.State != state.StateRunnable) {
 						return RunResult{Workflow: wf, Blocked: true}, nil
 					}
-					ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+					ref := lease.Ref()
 					err := e.Store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{Lease: ref, WorkflowID: wf.WorkflowID,
 						ExpectedRevision: wf.Revision, NewState: state.StatePausedUnsupportedVersion,
 						ActorID: actorID, Reason: "LOCAL_ACTIVITY_UNSUPPORTED"})
@@ -401,9 +401,7 @@ func (e *Engine) Run(ctx context.Context, workflowID string) (result RunResult, 
 	}
 	for steps := 0; steps < maxSteps; steps++ {
 		var renewedLease state.Lease
-		ref := state.LeaseRef{
-			PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch,
-		}
+		ref := lease.Ref()
 		if e.leaseTakeover.Renew != nil {
 			renewedLease, err = e.leaseTakeover.Renew(ctx, e.schedulerContext, e.Store, wf, ref, ttl)
 		} else {
@@ -456,7 +454,7 @@ func (e *Engine) Run(ctx context.Context, workflowID string) (result RunResult, 
 				nodeProgress = true
 			case state.StateWaitingApproval:
 				if e.K6 != nil && node.NodeID == state.K6Activity {
-					ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+					ref := lease.Ref()
 					nodeProgress, err = e.prepareK6Activity(ctx, wf, node, ref, actorID)
 					if err != nil {
 						return RunResult{}, err
@@ -510,7 +508,7 @@ func (e *Engine) advanceDueTimer(ctx context.Context, wf state.Workflow, nodes [
 		}
 		if found && !due.After(databaseNow) {
 			newState := state.StateRunnable
-			ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+			ref := lease.Ref()
 			err := e.Store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{Lease: ref,
 				WorkflowID: wf.WorkflowID, ExpectedRevision: wf.Revision, NewState: newState,
 				ActorID: actorID, Reason: "TIMER_DUE", NodeID: node.NodeID,
@@ -523,7 +521,7 @@ func (e *Engine) advanceDueTimer(ctx context.Context, wf state.Workflow, nodes [
 
 func (e *Engine) runNode(ctx context.Context, wf state.Workflow, node state.NodeInstance, definitionNode Node, graph Graph,
 	lease state.Lease, workerID, actorID string) error {
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	switch definitionNode.Kind {
 	case "activity":
 		return e.runActivity(ctx, wf, node, definitionNode, graph, ref, workerID, actorID)
@@ -574,8 +572,7 @@ func (e *Engine) advanceFromControl(ctx context.Context, wf state.Workflow, node
 	if err != nil {
 		return err
 	}
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
-	_, err = e.Store.AdvanceGraph(ctx, state.AdvanceGraphInput{Lease: ref, WorkflowID: wf.WorkflowID,
+	_, err = e.Store.AdvanceGraph(ctx, state.AdvanceGraphInput{Lease: lease, WorkflowID: wf.WorkflowID,
 		FromNodeID: node.NodeID, Iteration: node.Iteration, ExpectedRevision: wf.Revision, Next: next, ActorID: actorID})
 	return err
 }
@@ -756,7 +753,7 @@ func (e *Engine) consumeRecordedResult(ctx context.Context, workflowID string, n
 
 func (e *Engine) recoverActivity(ctx context.Context, wf state.Workflow, node state.NodeInstance, definitionNode Node,
 	graph Graph, lease state.Lease, workerID, actorID string) (bool, error) {
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	if node.CurrentAttempt == nil {
 		if err := e.startActivity(ctx, wf, node, definitionNode, graph, ref, workerID, actorID); err != nil {
 			if e.K6 != nil && node.NodeID == state.K6Activity && errors.Is(err, state.ErrApprovalExpired) {
@@ -853,7 +850,7 @@ func (e *Engine) recoverSucceeded(ctx context.Context, wf state.Workflow, node s
 	if allExist && len(next) > 0 {
 		return false, nil
 	}
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	_, err = e.Store.AdvanceGraph(ctx, state.AdvanceGraphInput{Lease: ref, WorkflowID: wf.WorkflowID,
 		FromNodeID: node.NodeID, Iteration: node.Iteration, ExpectedRevision: wf.Revision,
 		Next: next, ActorID: actorID})

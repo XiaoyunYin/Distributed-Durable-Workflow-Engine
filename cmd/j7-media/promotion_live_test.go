@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,28 @@ import (
 	j10 "durable-agent-execution-engine/internal/j10promotion"
 	"durable-agent-execution-engine/internal/state"
 )
+
+func TestPromotionDispatchModesRequireTheReviewedQualification(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qualification.json")
+	for _, tc := range []struct {
+		mode     string
+		requires bool
+	}{
+		{"qualification", false}, {"measurement", true}, {"lost-takeover", true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			id := j10.RunIdentity{Mode: tc.mode, Campaign: "j10-mode-test", Run: "1",
+				Revision: strings.Repeat("a", 40), Candidate: strings.Repeat("b", 64), Main: strings.Repeat("c", 40)}
+			if !id.Valid() {
+				t.Fatal("dispatch mode was rejected by the host identity check")
+			}
+			err := checkPromotionQualification(id, path, "2")
+			if (err != nil) != tc.requires || (err != nil && !strings.HasPrefix(err.Error(), "J10_QUALIFICATION:")) {
+				t.Fatalf("missing seal with mode %s: %v", tc.mode, err)
+			}
+		})
+	}
+}
 
 func TestPromotionWALGateStopsForwardingWithoutClosingReceiver(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -167,8 +190,11 @@ func TestPromotionRetiresOnlyOldWritersAndPrimary(t *testing.T) {
 	if d.resourceProbe.podRetirementArmed(target) {
 		t.Fatal("retirement was armed for the target")
 	}
+	primaryID := "primary-id"
+	d.resourceProbe.promotionPrimaryID.Store(&primaryID)
 	d.resourceProbe.sourceKillRequestedNS.Store(100)
 	if !d.resourceProbe.expectedDockerExit("primary-id", sourceRole, 137) ||
+		d.resourceProbe.expectedDockerExit("other-id", sourceRole, 137) ||
 		d.resourceProbe.expectedDockerExit("retained-broker-id", sourceKafkaRole, 143) {
 		t.Fatal("J10 retirement policy must allow the primary kill and keep Kafka alive")
 	}

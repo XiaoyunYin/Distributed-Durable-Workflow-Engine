@@ -60,6 +60,7 @@ func main() {
 	workflowID := flag.String("workflow-id", "", "workflow to probe")
 	partitionID := flag.Int("partition-id", -1, "partition captured before takeover")
 	ownerID := flag.String("owner-id", "", "owner captured before takeover")
+	nonce := flag.String("lease-nonce", "", "lease nonce captured before takeover")
 	epoch := flag.Int64("epoch", 0, "epoch captured before takeover")
 	nodeID := flag.String("node-id", "", "superseded attempt node for an optional late-result probe")
 	iteration := flag.Int("iteration", 0, "superseded attempt iteration for an optional late-result probe")
@@ -72,8 +73,8 @@ func main() {
 	if *sameOwnerEpoch && !campaignOutboxSuppressionEnabled() {
 		fatal("same-owner stale-epoch probe requires the campaign-only outbox-suppression build")
 	}
-	if !*sameOwnerEpoch && (*partitionID < 0 || *ownerID == "" || *epoch <= 0) {
-		fatal("partition-id, owner-id, and a positive epoch are required")
+	if !*sameOwnerEpoch && (*partitionID < 0 || *ownerID == "" || *epoch <= 0 || !state.ValidLeaseNonce(*nonce)) {
+		fatal("partition-id, owner-id, positive epoch, and lease-nonce are required")
 	}
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -114,7 +115,7 @@ func main() {
 		BeforeRevision: workflow.Revision,
 	}
 	err = store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{
-		Lease:            state.LeaseRef{PartitionID: int16(*partitionID), OwnerID: *ownerID, Epoch: *epoch},
+		Lease:            state.LeaseRef{PartitionID: int16(*partitionID), OwnerID: *ownerID, Epoch: *epoch, LeaseNonce: *nonce},
 		WorkflowID:       workflow.WorkflowID,
 		ExpectedRevision: workflow.Revision,
 		NewState:         state.StateCanceled,
@@ -167,7 +168,7 @@ func runSameOwnerStaleEpoch(ctx context.Context, store *state.Store, workflowID 
 	if err != nil {
 		return result, fmt.Errorf("acquire initial probe lease: %w", err)
 	}
-	staleRef := state.LeaseRef{PartitionID: first.PartitionID, OwnerID: first.OwnerID, Epoch: first.Epoch}
+	staleRef := first.Ref()
 	if err := store.ReleaseLease(ctx, staleRef); err != nil {
 		return result, fmt.Errorf("release initial probe lease: %w", err)
 	}
@@ -175,7 +176,7 @@ func runSameOwnerStaleEpoch(ctx context.Context, store *state.Store, workflowID 
 	if err != nil {
 		return result, fmt.Errorf("reacquire probe lease: %w", err)
 	}
-	currentRef := state.LeaseRef{PartitionID: current.PartitionID, OwnerID: current.OwnerID, Epoch: current.Epoch}
+	currentRef := current.Ref()
 	result.OwnerID = ownerID
 	result.StaleEpoch = first.Epoch
 	result.CurrentEpoch = current.Epoch

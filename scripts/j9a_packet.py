@@ -6,14 +6,16 @@ import argparse
 import re
 import shutil
 import stat
+import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from j9a_workflow import json_bytes, read, require, sha, write
 
 CAP = 500 << 20
+TOTAL_CAP = 4000 << 20
 MEASUREMENT_LIMIT = CAP * 4 // 5
 LARGE_JSON = 64 << 20
 EVIDENCE = "evidence"
@@ -21,6 +23,7 @@ EQUALITIES = "equalities.json"
 INDEX = "index.json"
 STATUS = "evidence/status.json"
 RECEIPT = "qualification.json"
+OBSERVER_RECEIPT = "observer-qualification.json"
 WORKFLOW_ARM = "evidence/profile/workflow-arm-1/"
 
 
@@ -143,17 +146,24 @@ def report_sizes(packet: zipfile.ZipFile, aliases: dict[str, Equality]) -> None:
 
 
 def qualification_sizes(
-    output: Path, members: list[zipfile.ZipInfo], aliases: dict[str, Equality]
+    output: Path,
+    members: list[zipfile.ZipInfo],
+    aliases: dict[str, Equality],
+    *,
+    observer: bool = False,
 ) -> dict[str, int | str]:
     by_name = {member.filename: member for member in members}
-    workflow_names = {name for name in by_name if name.startswith(WORKFLOW_ARM)}
-    workflow_names.update(
-        f"{EVIDENCE}/{row['source']}"
-        for name, row in aliases.items()
-        if f"{EVIDENCE}/{name}".startswith(WORKFLOW_ARM)
-    )
-    workflow = sum(by_name[name].compress_size for name in workflow_names)
-    require(workflow > 0, "qualification packet is missing its workflow arm")
+    arm_sizes = []
+    for prefix in (WORKFLOW_ARM, WORKFLOW_ARM.replace("arm-1", "arm-2"))[: 2 if observer else 1]:
+        workflow_names = {name for name in by_name if name.startswith(prefix)}
+        workflow_names.update(
+            f"{EVIDENCE}/{row['source']}"
+            for name, row in aliases.items()
+            if f"{EVIDENCE}/{name}".startswith(prefix)
+        )
+        size = sum(by_name[name].compress_size for name in workflow_names)
+        require(size > 0, "qualification packet is missing a workflow arm")
+        arm_sizes.append(size)
     compressed = output.stat().st_size
     raw = sum(member.file_size for member in members)
     saved = sum(by_name[f"{EVIDENCE}/{row['source']}"].file_size for row in aliases.values())
@@ -162,9 +172,13 @@ def qualification_sizes(
         "raw_bytes": raw,
         "logical_raw_bytes": raw + saved,
         "compressed_bytes": compressed,
+        "workflow_1_compressed_bytes": arm_sizes[0],
         # Keep the entire qualification, including diagnostics and candidate
         # pins, and budget one more full-volume workflow arm and its ZIP headers.
-        "projected_pair_compressed_bytes": compressed + workflow + overhead,
+        "projected_pair_compressed_bytes": compressed
+        + (0 if observer else arm_sizes[0])
+        + overhead,
+        **({"workflow_2_compressed_bytes": arm_sizes[1]} if observer else {}),
         "sha256": sha(output),
     }
 
@@ -184,21 +198,73 @@ def require_measurement_margin(receipt: object) -> None:
     )
 
 
+def require_campaign_storage(regular: dict[str, Any], observer: dict[str, Any]) -> None:
+    require_measurement_margin(regular)
+    require_measurement_margin(observer)
+    base, full = regular["packet"], observer["packet"]
+    measured_arm = max(full[f"workflow_{i}_compressed_bytes"] for i in (1, 2))
+    increase = max(0, measured_arm - base["workflow_1_compressed_bytes"])
+    require(
+        base["projected_pair_compressed_bytes"] + increase <= MEASUREMENT_LIMIT,
+        "candidate campaign projected pair with the larger observer arm exceeds the 80% limit",
+    )
+    require(
+        base["compressed_bytes"] + full["compressed_bytes"] + 4 * CAP <= TOTAL_CAP,
+        "candidate campaign total storage reservation exceeds its cap",
+    )
+
+
 def pack(source: Path, output: Path) -> None:
+    started = time.monotonic()
     files = files_under(source)
     retained: list[tuple[Path, zipfile.ZipInfo]] = []
     limited = False
     evidence_names = {
         name.removeprefix(f"{EVIDENCE}/") for name in files if name.startswith(f"{EVIDENCE}/")
     }
-    if "verdict.json" in files or RECEIPT in files:
+    receipt_names = {RECEIPT, OBSERVER_RECEIPT} & files.keys()
+    require(len(receipt_names) <= 1, "J9a packet has competing qualification receipts")
+    if "verdict.json" in files or receipt_names:
         require(INDEX in evidence_names, "J9a packet is missing its evidence index")
     aliases = indexed_equalities(source / EVIDENCE, evidence_names, packed=False)
     verified: set[str] = set()
     for alias, row in aliases.items():
         equal_source(source / EVIDENCE, row, verified)
         require(sha(source / EVIDENCE / alias) == row["sha256"], "J9a alias hash differs")
-    draft = files.pop(RECEIPT, None)
+    receipt_name = next(iter(receipt_names), RECEIPT)
+    draft = files.pop(receipt_name, None)
+    if draft is not None:
+        require(
+            read(files[STATUS])["status"] == "PASS" and "verdict.json" in files,
+            "attempt without a passing verdict cannot issue a receipt",
+        )
+    stop = read(files["evidence/stop.json"]) if "evidence/stop.json" in files else {}
+    step = stop.get("step_stop")
+    stop_members = {STATUS, "evidence/stop.json"}
+    priority: set[str] = set()
+    raw_priority: set[str] = set()
+    if step is not None:
+        episode = f"evidence/{checked_name(step['episode_path'])}"
+        priority.update(
+            f"{episode}/{name}"
+            for name in (
+                "schedule.json",
+                "cell-scrape-evidence.json",
+                "drain-result.json",
+                "exporter-attempt-capture.json",
+            )
+        )
+        raw_priority.update(
+            f"{episode}/{name}"
+            for name in (
+                "prometheus-samples.json",
+                "exporter-attempts.jsonl",
+                "independent-checker.json",
+            )
+        )
+        priority.update(
+            name for name in files if re.fullmatch(r"evidence/workflow-[1-2]\.json", name)
+        )
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as packet:
         if STATUS not in files:
             packet.writestr(
@@ -207,7 +273,14 @@ def pack(source: Path, output: Path) -> None:
             report_sizes(packet, {})
             return
         central_bytes = 4096
-        for name, member in files.items():
+        for name, member in sorted(
+            files.items(),
+            key=lambda item: (
+                item[0] not in stop_members,
+                item[0] not in priority,
+                item[0] not in raw_priority,
+            ),
+        ):
             if name.startswith(f"{EVIDENCE}/") and name.removeprefix(f"{EVIDENCE}/") in aliases:
                 continue
             method = (
@@ -226,8 +299,16 @@ def pack(source: Path, output: Path) -> None:
     receipt_bytes = b""
     if draft is not None and not limited and output.stat().st_size <= CAP:
         with zipfile.ZipFile(output) as packet:
-            sizes = qualification_sizes(output, packet.infolist(), aliases)
-        receipt_bytes = json_bytes({**read(draft), "packet": sizes})
+            sizes = qualification_sizes(
+                output, packet.infolist(), aliases, observer=receipt_name == OBSERVER_RECEIPT
+            )
+        receipt_bytes = json_bytes(
+            {
+                **read(draft),
+                "packet": sizes,
+                "packaging_seconds": int(time.monotonic() - started) + 1,
+            }
+        )
         limited = output.stat().st_size + len(receipt_bytes) > CAP
     if limited or output.stat().st_size > CAP:
         output.unlink()
@@ -242,8 +323,17 @@ def pack(source: Path, output: Path) -> None:
                     f"{EVIDENCE}/{EQUALITIES}",
                 }:
                     packet.write(member, info.filename, compress_type=info.compress_type)
+            status = read(files[STATUS]) if step is not None else {}
             packet.writestr(
-                STATUS, '{"status":"INVALID","stop":"compressed evidence byte cap","bounded":true}'
+                STATUS,
+                json_bytes(
+                    {
+                        **status,
+                        "status": "INVALID",
+                        "stop": "compressed evidence byte cap",
+                        "bounded": True,
+                    }
+                ),
             )
         if output.stat().st_size > CAP:
             output.unlink()
@@ -251,17 +341,24 @@ def pack(source: Path, output: Path) -> None:
         print(f"J9a bounded diagnostic packet: compressed={output.stat().st_size} bytes")
         raise ValueError("J9a packet exceeds its compressed evidence cap")
     if receipt_bytes:
-        output.with_suffix(".qualification.json").write_bytes(receipt_bytes)
+        output.with_suffix(f".{receipt_name}").write_bytes(receipt_bytes)
     print(f"J9a packet: compressed={output.stat().st_size} bytes including ZIP headers")
 
 
-def unpack(source: Path, directory: Path, receipt: Path | None = None) -> None:
+def unpack(
+    source: Path, directory: Path, receipt: Path | None = None, *, observer: bool = False
+) -> None:
     size = source.stat().st_size
     if receipt is not None:
         size += receipt.stat().st_size
     require(size <= CAP, "J9a input packet exceeds its registered compressed cap")
     if receipt is not None:
-        report = read(receipt)["packet"]
+        document = read(receipt)
+        report = document["packet"]
+        require(
+            not observer or document.get("kind") == "observer-qualification",
+            "expected an observer qualification receipt",
+        )
         require(
             report["compressed_bytes"] == source.stat().st_size and report["sha256"] == sha(source),
             "qualification receipt does not bind this J9a packet",
@@ -269,9 +366,10 @@ def unpack(source: Path, directory: Path, receipt: Path | None = None) -> None:
     directory.mkdir()
     try:
         with zipfile.ZipFile(source) as packet:
+            members = packet.infolist()
             available = shutil.disk_usage(directory).free
             names: set[str] = set()
-            for member in packet.infolist():
+            for member in members:
                 name = checked_name(member.filename)
                 available -= member.file_size
                 require(
@@ -289,10 +387,15 @@ def unpack(source: Path, directory: Path, receipt: Path | None = None) -> None:
         inventory = {
             name.removeprefix(f"{EVIDENCE}/") for name in names if name.startswith(f"{EVIDENCE}/")
         }
-        if receipt is not None or "verdict.json" in names or RECEIPT in names:
+        require(
+            not names.intersection({RECEIPT, OBSERVER_RECEIPT}),
+            "receipt must be separate from packet",
+        )
+        if receipt is not None or "verdict.json" in names:
             require(INDEX in inventory, "J9a packet is missing its evidence index")
         verified: set[str] = set()
-        for alias, row in indexed_equalities(evidence, inventory, packed=True).items():
+        aliases = indexed_equalities(evidence, inventory, packed=True)
+        for alias, row in aliases.items():
             original = equal_source(evidence, row, verified)
             available -= original.stat().st_size
             require(available >= 0, "insufficient space to restore J9a evidence aliases")
@@ -301,7 +404,12 @@ def unpack(source: Path, directory: Path, receipt: Path | None = None) -> None:
             with original.open("rb") as stream, target.open("xb") as out:
                 shutil.copyfileobj(stream, out)
         if receipt is not None:
-            with receipt.open("rb") as stream, (directory / RECEIPT).open("xb") as out:
+            require(
+                report == qualification_sizes(source, members, aliases, observer=observer),
+                "qualification receipt storage forecast differs from packed evidence",
+            )
+            receipt_name = OBSERVER_RECEIPT if observer else RECEIPT
+            with receipt.open("rb") as stream, (directory / receipt_name).open("xb") as out:
                 shutil.copyfileobj(stream, out)
     except Exception:
         shutil.rmtree(directory)
@@ -313,12 +421,19 @@ def main() -> None:
     parser.add_argument("command", choices=("pack", "unpack"))
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--qualification-receipt", type=Path)
+    receipts = parser.add_mutually_exclusive_group()
+    receipts.add_argument("--qualification-receipt", type=Path)
+    receipts.add_argument("--observer-receipt", type=Path)
     args = parser.parse_args()
     if args.command == "pack":
         pack(args.source, args.destination)
     else:
-        unpack(args.source, args.destination, args.qualification_receipt)
+        unpack(
+            args.source,
+            args.destination,
+            args.qualification_receipt or args.observer_receipt,
+            observer=args.observer_receipt is not None,
+        )
 
 
 if __name__ == "__main__":

@@ -275,8 +275,8 @@
       "id": "state-current-owner-stale-epoch",
       "kind": "behavioral",
       "file": "internal/state/store.go",
-      "old": "if owner == nil || expiry == nil || *owner != ref.OwnerID || epoch != ref.Epoch || !expiry.After(databaseNow) {",
-      "new": "if owner == nil || expiry == nil || *owner != ref.OwnerID || !expiry.After(databaseNow) { // mutation: accept a stale epoch from the current owner",
+      "old": "*owner == ref.OwnerID && epoch == ref.Epoch &&",
+      "new": "*owner == ref.OwnerID &&",
       "command": [
         "go",
         "test",
@@ -8528,6 +8528,22 @@
       "requires_database": false
     },
     {
+      "id": "k3-r498-node-image-pull-retry",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k3.py",
+      "old": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 4):",
+      "new": "image = LOCK[\"node\"]\n        backoff = (10, 30)\n        for attempt in range(1, 2):",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_k3_repairs.py::K3RepairTests::test_kind_node_image_pull_retries_once_and_records_each_attempt",
+        "-q"
+      ],
+      "expected": "node-image pull retry bypassed",
+      "requires_database": false
+    },
+    {
       "id": "k3-engineering-ledger-scope",
       "kind": "behavioral",
       "file": "scripts/dur053_k3.py",
@@ -12198,8 +12214,8 @@
       "id": "j4-forward-restart-pacing",
       "kind": "behavioral",
       "file": "deploy/j4/host.py",
-      "old": "if now < next_forward:",
-      "new": "if now < next_forward and False:  # mutation: restart the forward without pacing",
+      "old": "if now < pace.next_ns:",
+      "new": "if now < pace.next_ns and False:  # mutation: restart the forward without pacing",
       "command": [
         "uv",
         "run",
@@ -12210,6 +12226,60 @@
         "-q"
       ],
       "expected": "forward restarts must be paced",
+      "requires_database": false
+    },
+    {
+      "id": "j4-replacement-reforward",
+      "kind": "behavioral",
+      "file": "deploy/j4/cells.py",
+      "old": "if not self.t.keep_forward(\"worker\", pace, probe, replace_by):",
+      "new": "if False:  # mutation: poll the replacement through the forward the kill terminated",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_diagnostics.py::test_replacement_wait_revives_the_forward_the_kill_terminated",
+        "-q"
+      ],
+      "expected": "J4 replacement readiness",
+      "requires_database": false
+    },
+    {
+      "id": "j4-r489-caller-ready-before-reserve",
+      "kind": "behavioral",
+      "file": "python/workers/recorded_retry.py",
+      "old": "reply = call_provider(config, call, value, deadline_ns, record_send, caller=caller)",
+      "new": "reply = call_provider(config, call, value, deadline_ns, record_send)  # mutation: spawn the caller after the reservation",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_recorded_retry.py::test_slow_caller_is_ready_before_reservation_and_sends_after_commit",
+        "-q"
+      ],
+      "expected": "caller startup consumed the send bound",
+      "requires_database": false
+    },
+    {
+      "id": "j4-r497-witness-settle",
+      "kind": "behavioral",
+      "file": "deploy/j4/cells.py",
+      "old": "if witness_caught_up(sample[\"db\"], read_jsonl(self.t.broker_file)):",
+      "new": "if True:  # mutation: take the final observation without waiting for the Kafka witness",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_j4_campaign.py::test_final_observation_waits_for_the_witness_to_sample_the_durable_offset",
+        "-q"
+      ],
+      "expected": "BROKER_COMMITTED_OFFSET",
       "requires_database": false
     },
     {
@@ -13177,6 +13247,86 @@
       "requires_database": false
     },
     {
+      "id": "k4r517-idle-counted",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_evidence.py",
+      "old": "list((remaining - idle).elements())",
+      "new": "list(remaining.elements())",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_offline.py::test_idle_delivery_polls_do_not_reset_quiet"
+      ],
+      "expected": "idle deliveries after the quiet point reset the quiet timer",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-idle-subset",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_evidence.py",
+      "old": "and not idle - remaining",
+      "new": "and True",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_offline.py::test_idle_delivery_polls_do_not_reset_quiet"
+      ],
+      "expected": "idle list larger than the retained activity was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-no-idle-recorded",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "    return sorted(idle)",
+      "new": "    return []",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-quarantine-idle",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "if not r[\"workflow\"] and r[\"disposition\"] != \"QUARANTINED\":",
+      "new": "if not r[\"workflow\"]:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-failed-delivery-idle",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "and (r[\"session\"], r[\"request\"], r[\"attempt\"]) in finished",
+      "new": "and True",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
       "id": "k4a-explicit-mode",
       "kind": "behavioral",
       "file": "cmd/dur049-checker/main.go",
@@ -13705,7 +13855,7 @@
     {
       "id": "k4b1-audit-commit-lock",
       "kind": "behavioral",
-      "file": "migrations/000021_k4_claim_audit.up.sql",
+      "file": "migrations/000027_lease_nonce.up.sql",
       "old": "PERFORM pg_advisory_xact_lock(530004, 1);",
       "new": "PERFORM 1;",
       "command": [
@@ -13741,7 +13891,7 @@
     {
       "id": "k4b1-history-owner-label",
       "kind": "behavioral",
-      "file": "migrations/000020_k4_audit.up.sql",
+      "file": "migrations/000027_lease_nonce.up.sql",
       "old": "ELSE COALESCE(current_setting('durable.k4_owner', true), '') END",
       "new": "ELSE NEW.actor_id END",
       "command": [
@@ -13844,6 +13994,278 @@
         "-v"
       ],
       "expected": "K4 per-acquisition acknowledgment missing",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-runner-io-persistence",
+      "kind": "behavioral",
+      "file": "scripts/j9a_runner_io.py",
+      "old": "if streak is None or streak[\"upper_mono_ns\"] != first_stamp:",
+      "new": "if False:  # mutation: a single joint crossing confirms the fault",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j9a_harness.py::test_runner_io_requires_two_consecutive_crossings_on_pair_1_and_leaves_q3_running"
+      ],
+      "expected": "J9A_MUT_SINGLE_CROSSING",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-step-status",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if not isinstance(status, str) or status not in {\"pass\", \"failed_gate\"}:",
+      "new": "if False:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_report.py::test_q6_shaped_step_stop_flows_through_hosted_packet_and_report"
+      ],
+      "expected": "J9A_MUT_STEP_STATUS",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-stop-null-health",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if origin is None or end is None or origin >= end or name not in points:\n            return None",
+      "new": "if origin is None or end is None or origin >= end or name not in points:\n            return 0",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_step_stop_preserves_nulls_and_partial_observations"
+      ],
+      "expected": "J9A_MUT_STOP_NULL_HEALTH",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-report-stop",
+      "kind": "behavioral",
+      "file": "scripts/j9a_report.py",
+      "old": "step_stop=step,",
+      "new": "step_stop={**step, \"failed_queries\": 0},",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_report.py::test_q6_shaped_step_stop_flows_through_hosted_packet_and_report"
+      ],
+      "expected": "J9A_MUT_REPORT_STOP",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-coverage-gap",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "if gap > MAXIMUM_GAP_NS or empty:",
+      "new": "if gap >= MAXIMUM_GAP_NS or empty:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_coverage_nanosecond_boundary"
+      ],
+      "expected": "J9A_MUT_OBSERVER_GAP_BOUND",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-attempt-continuity",
+      "kind": "behavioral",
+      "file": "scripts/j9a_workflow.py",
+      "old": "and row[\"sequence\"] == sequence",
+      "new": "and row[\"sequence\"] >= sequence",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_candidate_attempt_replay_requires_contiguous_evidence[sequence]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-receipt-hash",
+      "kind": "behavioral",
+      "file": "scripts/j9a_hosted.py",
+      "old": "require(digest == sha(path), f\"{kind} receipt hash differs\")",
+      "new": "require(True, f\"{kind} receipt hash differs\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_receipt_replay_rejects_substitution[unreviewed_hash]"
+      ],
+      "expected": "J9A_MUT_OBSERVER_RECEIPT",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-receipt-episode",
+      "kind": "behavioral",
+      "file": "scripts/j9a_hosted.py",
+      "old": "all(receipt.get(key) == value for key, value in expected.items())",
+      "new": "all(receipt.get(key) == value for key, value in expected.items() if key != \"episodes\")",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_receipt_replay_rejects_substitution[partial]"
+      ],
+      "expected": "J9A_MUT_OBSERVER_RECEIPT",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-storage",
+      "kind": "behavioral",
+      "file": "scripts/j9a_packet.py",
+      "old": "base[\"projected_pair_compressed_bytes\"] + increase <= MEASUREMENT_LIMIT",
+      "new": "base[\"projected_pair_compressed_bytes\"] <= MEASUREMENT_LIMIT",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_j9a_harness.py::test_observer_storage_forecast_counts_the_larger_arm"
+      ],
+      "expected": "J9A_MUT_OBSERVER_STORAGE",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-job",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/bundle.go",
+      "old": "else if m.Job != 0 {",
+      "new": "else if m.Job != 0 && m.Kind != ObserverQualification {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverQualificationJobAndReplay$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_JOB",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-member",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/bundle.go",
+      "old": "[]string{\"exporter-attempts.jsonl\", \"exporter-attempt-capture.json\",",
+      "new": "[]string{\"exporter-attempt-capture.json\",",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverQualificationJobAndReplay$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_MEMBER",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-observer-forecast",
+      "kind": "behavioral",
+      "file": "internal/j9aharness/plan.go",
+      "old": "remaining += max(phase.Minutes*60, observed[phase.Stage])",
+      "new": "remaining += phase.Minutes * 60",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j9aharness",
+        "-run",
+        "^TestObserverForecastUsesComparableDurations$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_OBSERVER_FORECAST",
+      "requires_database": false
+    },
+    {
+      "id": "j9a-q7-attempt-db-time",
+      "kind": "behavioral",
+      "file": "experiments/portfolio/relay-throughput/observer/main.go",
+      "old": "row.Outcome, row.FailureClass = \"failure\", failureClass(err, ctx)",
+      "new": "row.Outcome, row.FailureClass = \"failure\", failureClass(err, ctx)\n\t\tif row.SampledAt == nil { stamp := end.UTC(); row.SampledAt = &stamp }",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./experiments/portfolio/relay-throughput/observer",
+        "-run",
+        "^TestJ2ScrapeBytesAndAttemptContinuity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J9A_MUT_DB_STAMP",
+      "requires_database": false
+    },
+    {
+      "id": "j3-exporter-verify-build-head",
+      "kind": "behavioral",
+      "file": "scripts/j3_build_exporter.sh",
+      "old": "    bash \"$(dirname \"${BASH_SOURCE[0]}\")/j3_export_source.sh\" \"$build_head\" \"$src\"",
+      "new": "    src=. # mutation: verify builds the current tree instead of the locked commit",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "experiments/portfolio/observability/test_j3_build_exporter.py::test_verify_builds_from_an_export_of_the_locked_commit"
+      ],
+      "expected": "assert context != \".\"",
+      "requires_database": false
+    },
+    {
+      "id": "j3-exporter-build-head-missing",
+      "kind": "behavioral",
+      "file": "scripts/j3_export_source.sh",
+      "old": "if ! git cat-file -e \"$build_head^{commit}\"; then",
+      "new": "if false; then # mutation: missing build_head is not detected up front",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "experiments/portfolio/observability/test_j3_build_exporter.py::test_verify_fails_closed_when_the_locked_commit_is_missing"
+      ],
+      "expected": "assert \"not available\" in result.stderr",
       "requires_database": false
     },
     {
@@ -14370,6 +14792,444 @@
         "-q"
       ],
       "expected": "empty owner authorized",
+      "requires_database": false
+    },
+    {
+      "id": "j10-drop-cell-cause",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/campaign.go",
+      "old": "\t\treport.Cells[i] = got",
+      "new": "\t\treport.Cells[i] = got\n\t\treport.Cells[i].Reason = \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestCampaignRetainsCellCause$/^capacity$/^exit-status$",
+        "-count=1"
+      ],
+      "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-drop-basebackup-class",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_db.go",
+      "old": "return j10.OperationError(j10.ClassifyBaseBackup(commandStderr(err)).Message(\"take the physical streaming base backup\"), err)",
+      "new": "return j10.OperationError(\"take the physical streaming base backup\", err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsBaseBackupClass$/^hba-rejected$",
+        "-count=1"
+      ],
+      "expected": "J10_BASEBACKUP_CLASS_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-worker-control-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.ns",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionQ4MarkerNamespaceRender$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_NAMESPACE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-token-review-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t\tcontrol.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace\n\t\tcontrol.env[\"RUNTIME_TOKEN_NAMESPACE\"] = a.markerNamespace",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionQ4MarkerNamespaceRender$",
+        "-count=1"
+      ],
+      "expected": "J10_POD_IDENTITY",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-j7-runtime-namespace",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_apps.go",
+      "old": "\tif a.h.promotion {\n\t\tscheduler.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "new": "\t{\n\t\tscheduler.env[\"RUNTIME_NAMESPACE\"] = a.markerNamespace",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestJ7MarkerNamespaceRenderBytes$",
+        "-count=1"
+      ],
+      "expected": "J7_MARKER_RENDER",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-j7-worker-fixture-bytes",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "bool `json:\",omitempty\"`",
+      "new": "bool",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestJ7MarkerNamespaceRenderBytes$",
+        "-count=1"
+      ],
+      "expected": "J7_MARKER_RENDER",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-running-namespace-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "pod.Workflow = fields[2]",
+      "new": "pod.Workflow = witness.Plan",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionCapturesRunningMarkerNamespaces$",
+        "-count=1"
+      ],
+      "expected": "J10_RUNNING_NAMESPACES",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-effective-deadline",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "step.DeadlineNS = step.StartedNS + int64(time.Until(deadline))",
+      "new": "step.DeadlineNS = step.StartedNS + int64(time.Until(deadline)) + int64(time.Second)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerStepUsesEffectiveDeadline$",
+        "-count=1"
+      ],
+      "expected": "J10_EFFECTIVE_MARKER_DEADLINE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-limit",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "const sourceTerminalLimit = 3 * time.Second",
+      "new": "const sourceTerminalLimit = 4 * time.Second",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerStepUsesEffectiveDeadline$",
+        "-count=1"
+      ],
+      "expected": "J10_SOURCE_TERMINAL_LIMIT",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-population",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "ids := make([]string, 0, n)\n\tfor _, m := range d.work.markers.Markers[:n] {",
+      "new": "ids := make([]string, 0, n)\n\tfor _, m := range d.work.markers.Markers[:n-1] {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionMarkerPlanIdentities$",
+        "-count=1"
+      ],
+      "expected": "J10_BASELINE_POPULATION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-last-source-observation",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.markers.LastSource = &sample",
+      "new": "d.markers.LastSource = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_LAST_SOURCE_POLL",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-source-query-error",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.markers.LastSourceError = sample.Error",
+      "new": "d.markers.LastSourceError = sample.Error\n\t\t\t\td.markers.LastSource = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollSeparatesQueryError$",
+        "-count=1"
+      ],
+      "expected": "J10_SOURCE_QUERY_CAUSE",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-diagnostic-redaction",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "Cause: j10.FailureMessage(\"marker diagnostic \"+class, err),",
+      "new": "Cause: err.Error(),",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollSeparatesQueryError$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_REDACTION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-diagnostic-receipt",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cell.go",
+      "old": "result.MarkerDiagnosticsSHA = markerSHA",
+      "new": "result.MarkerDiagnosticsSHA = markerSHA[:0]",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_MARKER_RETENTION",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-stop-delivery",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cell.go",
+      "old": "d.captureStopDelivery(ctx)",
+      "new": "// skip stop delivery diagnostics",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionPollRetainsExpiryAndLastObservation$",
+        "-count=1"
+      ],
+      "expected": "J10_STOP_DELIVERY",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-wal-partial",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "d.wal.Healthy = sample\n\t\t}\n\t\treturn err",
+      "new": "d.wal.Healthy = sample\n\t\t} else {\n\t\t\td.wal.Healthy = sample\n\t\t}\n\t\treturn err",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWALKeepsPartialAndLastReplay$",
+        "-count=1"
+      ],
+      "expected": "J10_PARTIAL_WAL",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-replay-last-lsn",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_marker_diagnostics.go",
+      "old": "r.LastReplay = safeMarkerLSN(lsn)",
+      "new": "r.LastReplay = \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWALKeepsPartialAndLastReplay$",
+        "-count=1"
+      ],
+      "expected": "J10_REPLAY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-worker-task-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)",
+      "new": "safeWorkerDisposition(delivery.Disposition), false, delivery.Commit && commitErr == nil)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWorkerWitnessJoinsExactDelivery$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_DELIVERY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r503-marker-worker-offset-witness",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, delivery.Commit && commitErr == nil)",
+      "new": "safeWorkerDisposition(delivery.Disposition), delivery.Task != nil, false)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionWorkerWitnessJoinsExactDelivery$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_DELIVERY_WITNESS",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r507-held-probe-scheduling",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_probe.go",
+      "old": "if err := store.ApplyOwnerTransition(ctx, transition); err != nil {\n\t\t\treturn d.probeStoreFailure(ctx, store, w.Revision, err)\n\t\t}",
+      "new": "// mutation: omit the fenced ACTIVITY_SCHEDULED transition",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionHeldL1CompletionPostgres$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J10_HELD_L1_COMPLETION: probe stopped at create-attempt",
+      "requires_database": true
+    },
+    {
+      "id": "j10-r509-sampler-diagnostic",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_stages.go",
+      "old": "return j10.OperationDiagnostic(message+\": \"+sampleErr.Error(), err)",
+      "new": "return j10.OperationError(message, err)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionRetainsCgroupFailureDiagnostics$",
+        "-count=1"
+      ],
+      "expected": "J10_CELL_CAUSE_MISSING",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r510-source-effect-retirement",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_resource_exits.go",
+      "old": "\tcase \"source-effect\":\n\t\tretiring := d.retiringEffectPod.Load()\n\t\treturn resource.role == \"scheduler\" && retiring != nil && *retiring == resource.podUID\n",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestSampleCgroupRechecksSourceEffectRetirement$",
+        "-count=1"
+      ],
+      "expected": "allowed exit was not accounted for",
+      "requires_database": false
+    },
+    {
+      "id": "j10-r509-worker-retry-http-5xx",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/controller_worker.go",
+      "old": "case status >= 500 && status < 600:\n\t\treturn \"http-5xx\"",
+      "new": "case status >= 500 && status < 600:\n\t\treturn \"\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestFixtureWorkerRetriesDelivery$/^http-5xx$",
+        "-count=1"
+      ],
+      "expected": "J10_WORKER_RETRY",
       "requires_database": false
     },
     {
@@ -14987,9 +15847,9 @@
     {
       "id": "k4r240-claim-commit-clock",
       "kind": "behavioral",
-      "file": "migrations/000021_k4_claim_audit.up.sql",
-      "old": "NEW.transition_id, NEW.claim_identity, clock_timestamp()",
-      "new": "NEW.transition_id, NEW.claim_identity, NEW.at",
+      "file": "migrations/000027_lease_nonce.up.sql",
+      "old": "NEW.transition_id, NEW.claim_identity, clock_timestamp(), NEW.lease_nonce",
+      "new": "NEW.transition_id, NEW.claim_identity, NEW.at, NEW.lease_nonce",
       "command": [
         "go",
         "test",
@@ -18895,6 +19755,22 @@
       "requires_database": false
     },
     {
+      "id": "k6f2-kafka-leadership-wait",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k6_f2_smoke.py",
+      "old": "self.await_engine_leaders()",
+      "new": "pass",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k6_f2.py::test_kafka_restart_waits_for_leaders_then_reads_verdict_once"
+      ],
+      "expected": "F2_KAFKA_VERDICT_READ_BEFORE_LEADERSHIP",
+      "requires_database": false
+    },
+    {
       "id": "k6f2-b-derived-coverage",
       "kind": "behavioral",
       "file": "scripts/dur053_k6_f2_inputs.py",
@@ -19036,6 +19912,25 @@
         "tests/test_k6_f3.py::test_owner_and_epoch_cannot_change_between_cuts"
       ],
       "expected": "F3_MUT_NO_TAKEOVER",
+      "requires_database": false
+    },
+    {
+      "id": "j10-drop-bootstrap-cause",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/campaign.go",
+      "old": "\t\treport.BootstrapFailure = &failure.failure",
+      "new": "\t\treport.BootstrapFailure = nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestCampaignRetainsBootstrapCause$/^capacity$",
+        "-count=1"
+      ],
+      "expected": "J10_BOOTSTRAP_CAUSE_MISSING",
       "requires_database": false
     },
     {
@@ -20344,8 +21239,8 @@
       "id": "k6g3a2-owner-release",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/engine_order.go",
-      "old": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && !prior.released",
-      "new": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"]",
+      "old": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && prior.nonce == a[\"lease_nonce\"] && !prior.released",
+      "new": "matches := prior.epoch == epoch && prior.id == a[\"owner_id\"] && prior.nonce == a[\"lease_nonce\"]",
       "command": [
         "go",
         "test",
@@ -21693,8 +22588,8 @@
       "id": "k6g3c-lease-audit",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/capture_closure.go",
-      "old": "if audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] {",
-      "new": "if audit != nil && (audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"]) {",
+      "old": "if audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] || audit[\"lease_nonce\"] != a[\"lease_nonce\"] {",
+      "new": "if audit != nil && (audit[\"owner_id\"] != a[\"owner_id\"] || audit[\"epoch\"] != a[\"epoch\"] || audit[\"lease_nonce\"] != a[\"lease_nonce\"]) {",
       "command": [
         "go",
         "test",
@@ -23828,7 +24723,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_startup_server_outcomes[wrong_pid]"
+        "tests/test_k6_phase_c.py::test_phase_c_startup_authorization_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid startup authorization evidence",
       "requires_database": false,
@@ -24049,7 +24944,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_k6_phase_c.py::test_phase_c_trace_host_pre_auth_exit_requires_server_log[missing_session-DB_STARTUP_VANISHED_ENGINE]"
+        "tests/test_k6_phase_c.py::test_phase_c_pre_auth_receipt_stays_in_own_session[other_session]"
       ],
       "expected": "accepted invalid pre-auth exit evidence",
       "requires_database": false,
@@ -26040,8 +26935,8 @@
       "id": "k6g3a4b-source-binding",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/stale_challenge.go",
-      "old": " && s.Binding == Binding(m)",
-      "new": "",
+      "old": "if s.Binding != Binding(m) {",
+      "new": "if s.Binding != s.Binding {",
       "command": [
         "go",
         "test",
@@ -26435,8 +27330,8 @@
       "id": "k6g3a4b2-medium3-actual-query",
       "kind": "behavioral",
       "file": "internal/invariants/k6v1/stale_partition.go",
-      "old": "strings.Join(strings.Fields(b.Query), \" \") !=\n\t\t\t\"SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp() FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE\" ||\n\t\t",
-      "new": "",
+      "old": "strings.Join(strings.Fields(b.Query), \" \") != lockSQL ||\n\t\t",
+      "new": "lockSQL == \"\" ||\n\t\t",
       "command": [
         "go",
         "test",
@@ -26561,6 +27456,226 @@
         "-q"
       ],
       "expected": "live fixtures must have private mounts",
+      "requires_database": false
+    },
+    {
+      "id": "r511-lease-nonce-equality",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "strings.EqualFold(*nonce, ref.LeaseNonce)",
+      "new": "strings.EqualFold(*nonce, *nonce)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^lost_lifetime$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-mint-from-epoch",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "current.LeaseNonce = NewID()",
+      "new": "current.LeaseNonce = fmt.Sprintf(\"00000000-0000-4000-8000-%012x\", current.Epoch)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseIdentity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "equal owner and epoch across histories must have distinct nonce",
+      "requires_database": false
+    },
+    {
+      "id": "r511-remint-live-acquire",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "if !ValidLeaseNonce(current.LeaseNonce) {\n\t\t\treturn Lease{}, false, errors.New(\"live partition lease has no valid nonce\")\n\t\t}",
+      "new": "if !ValidLeaseNonce(current.LeaseNonce) {\n\t\t\treturn Lease{}, false, errors.New(\"live partition lease has no valid nonce\")\n\t\t}\n\t\tcurrent.LeaseNonce = NewID()",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseIdentity$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "live retry changed the issued reference",
+      "requires_database": false
+    },
+    {
+      "id": "r511-remint-renewal",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "SET lease_expires_at = clock_timestamp() + ($2::double precision * interval '1 second'),",
+      "new": "SET lease_nonce = gen_random_uuid(), lease_expires_at = clock_timestamp() + ($2::double precision * interval '1 second'),",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseLifecyclePostgres$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "renewed reference stopped authorizing",
+      "requires_database": true
+    },
+    {
+      "id": "r511-accept-empty-nonce",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "nonce != nil && ValidLeaseNonce(ref.LeaseNonce) && strings.EqualFold(*nonce, ref.LeaseNonce) &&",
+      "new": "nonce != nil && (ref.LeaseNonce == \"\" || ValidLeaseNonce(ref.LeaseNonce) && strings.EqualFold(*nonce, ref.LeaseNonce)) &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^missing_nonce$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-omit-epoch",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "*owner == ref.OwnerID && epoch == ref.Epoch &&",
+      "new": "*owner == ref.OwnerID &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/state",
+        "-run",
+        "^TestR511LeaseAuthorization$/^wrong_epoch$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "lease authorization = true, want false",
+      "requires_database": false
+    },
+    {
+      "id": "r511-rebuild-saved-reference",
+      "kind": "behavioral",
+      "file": "cmd/j7-media/promotion_cutover.go",
+      "old": "d.newDB, old, \"stale-owner\"",
+      "new": "d.newDB, restoreledger.LeaseRef(d.freshLease.Ref()), \"stale-owner\"",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestR511SchedulerAgentRetainsSavedReference$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "stale-owner substituted the queued lease reference",
+      "requires_database": false
+    },
+    {
+      "id": "r511-wakeup-nonce",
+      "kind": "behavioral",
+      "file": "internal/state/m3.go",
+      "old": "claimNonce == nil || !strings.EqualFold(*claimNonce, lease.LeaseNonce)",
+      "new": "claimNonce == nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionLostL1Postgres$/^lost-same$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "fresh lease accepted an earlier lifetime's wakeup",
+      "requires_database": true
+    },
+    {
+      "id": "r511-worker-result-token",
+      "kind": "behavioral",
+      "file": "internal/state/store.go",
+      "old": "AND claim_token = $5\n\t\tFOR UPDATE`, input.WorkflowID, input.NodeID, input.Iteration, input.AttemptNumber, input.ClaimToken).Scan(",
+      "new": "AND $5::uuid IS NOT NULL\n\t\tFOR UPDATE`, input.WorkflowID, input.NodeID, input.Iteration, input.AttemptNumber, input.ClaimToken).Scan(",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j7-media",
+        "-run",
+        "^TestPromotionLostL1Postgres$/^lost-same$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "ledger outcome for stale-worker:",
+      "requires_database": true
+    },
+    {
+      "id": "r511-checker-compare-epoch-owner",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/fences.go",
+      "old": "func sameLeaseReference(a, b restoreledger.LeaseRef) bool {\n\treturn a == b",
+      "new": "func sameLeaseReference(a, b restoreledger.LeaseRef) bool {\n\treturn a.PartitionID == b.PartitionID && a.OwnerID == b.OwnerID && a.Epoch == b.Epoch",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestR511V2FenceEvidenceBinding$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "same owner and epoch from another issuance compared equal",
+      "requires_database": false
+    },
+    {
+      "id": "r512-attribute-all-churn",
+      "kind": "behavioral",
+      "file": "internal/j10promotion/fences.go",
+      "old": "if workerRowsChanged(m, ref) {",
+      "new": "if workerRowsChanged(m, ref) || !equalState(m.Before, m.After) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j10promotion",
+        "-run",
+        "^TestR512ResultAttribution$/^unrelated_churn$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "unrelated churn must be ambiguous",
       "requires_database": false
     }
   ]

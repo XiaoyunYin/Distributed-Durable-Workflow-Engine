@@ -47,10 +47,10 @@ func (s *Store) recordK4Lease(ctx context.Context, tx pgx.Tx, kind string, ref L
 		return nil
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO engine.k4_audit_queue
-        (kind, partition_id, owner_id, epoch, session_id, pod_uid, container_id)
+        (kind, partition_id, owner_id, epoch, session_id, pod_uid, container_id, lease_nonce)
         VALUES ($1, $2, $3, $4, current_setting('durable.k4_session'),
-                current_setting('durable.k4_pod_uid'), current_setting('durable.k4_container_id'))`,
-		kind, ref.PartitionID, ref.OwnerID, ref.Epoch)
+                current_setting('durable.k4_pod_uid'), current_setting('durable.k4_container_id'), $5::uuid)`,
+		kind, ref.PartitionID, ref.OwnerID, ref.Epoch, ref.LeaseNonce)
 	return err
 }
 
@@ -61,7 +61,7 @@ func recordK4Authorization(ctx context.Context, tx pgx.Tx, ref LeaseRef) error {
 	if tx.Conn().Config().RuntimeParams["durable.k4_campaign"] != "on" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `SELECT set_config('durable.k4_owner', $1, true)`, ref.OwnerID)
+	_, err := tx.Exec(ctx, `SELECT set_config('durable.k4_owner', $1, true), set_config('durable.k4_lease_nonce', $2, true)`, ref.OwnerID, ref.LeaseNonce)
 	return err
 }
 
@@ -80,6 +80,7 @@ type K4LeaseAuditRow struct {
 	Partition   int16   `json:"partition"`
 	Owner       string  `json:"owner"`
 	Epoch       int64   `json:"epoch"`
+	LeaseNonce  string  `json:"lease_nonce"`
 	Session     string  `json:"session"`
 	Transaction string  `json:"transaction"`
 }
@@ -87,8 +88,8 @@ type K4LeaseAuditRow struct {
 // ExportK4LeaseAudit performs one read-only statement with a single MVCC
 // snapshot; it can also be called on the existing read-only checker pool.
 func (s *Store) ExportK4LeaseAudit(ctx context.Context, databaseOrigin time.Time) (K4LeaseAudit, error) {
-	result := K4LeaseAudit{Schema: "dur053.k4-lease-audit.v1", Rows: []K4LeaseAuditRow{}}
-	rows, err := s.pool.Query(ctx, `SELECT "order", at, kind, partition, owner, epoch, session, "transaction"
+	result := K4LeaseAudit{Schema: "dur053.k4-lease-audit.v2", Rows: []K4LeaseAuditRow{}}
+	rows, err := s.pool.Query(ctx, `SELECT "order", at, kind, partition, owner, epoch, session, "transaction", lease_nonce::text
 		FROM engine.k4_lease_audit ORDER BY "order"`)
 	if err != nil {
 		return result, err
@@ -97,7 +98,7 @@ func (s *Store) ExportK4LeaseAudit(ctx context.Context, databaseOrigin time.Time
 	for rows.Next() {
 		var row K4LeaseAuditRow
 		var at time.Time
-		if err := rows.Scan(&row.Order, &at, &row.Kind, &row.Partition, &row.Owner, &row.Epoch, &row.Session, &row.Transaction); err != nil {
+		if err := rows.Scan(&row.Order, &at, &row.Kind, &row.Partition, &row.Owner, &row.Epoch, &row.Session, &row.Transaction, &row.LeaseNonce); err != nil {
 			return result, err
 		}
 		row.At = at.Sub(databaseOrigin).Seconds()

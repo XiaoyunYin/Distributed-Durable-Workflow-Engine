@@ -111,10 +111,10 @@ parsers. The mutation gate requires a healthy baseline and the expected
 contract-specific failure after an injected change. [Named fault results](experiments/m5/f01-f11-results.json)
 · [Reference model](internal/reference/model.go) · [Mutation gate](mutations/README.md).
 
-The current manifest declares 1,381 mutation cases. Tracked sources contain
-430 Go test functions, 4 Go fuzz targets, and 826 Python test functions.
-Those are declaration counts. The README records the smaller historical
-populations in the committed mutation reports. [Mutation manifest](mutations/manifest.json)
+At commit `dbc6ba9` the manifest declares 1,411 mutation cases. Tracked
+sources contain 681 Go test functions, 4 Go fuzz targets, and 1,350 Python
+test functions. Those are declaration counts. The README records the smaller
+historical populations in the committed mutation reports. [Mutation manifest](mutations/manifest.json)
 · [Test inventory and result snapshots](README.md#correctness-evidence).
 
 The Kubernetes lifecycle checker uses durable evidence and observed

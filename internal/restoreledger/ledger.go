@@ -114,7 +114,7 @@ func (j *journal) accept(r row, raw []byte) error {
 		j.report.Exchanges = append(j.report.Exchanges, Exchange{Operation: *r.Send, SendRecordedNS: r.Monotonic, sendRow: r.Number})
 	case r.Outcome != nil:
 		x := j.exchange(r.Outcome.RequestID)
-		if x == nil || x.Outcome != nil || !r.Outcome.valid(x.Operation, x.SendSynced, r.Monotonic) {
+		if x == nil || x.Outcome != nil || !r.Outcome.valid(j.report.Header, x.Operation, x.SendSynced, r.Monotonic) {
 			return errors.New("unmatched, duplicate or invalid outcome")
 		}
 		x.Outcome, x.outcomeRow = r.Outcome, r.Number

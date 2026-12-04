@@ -56,7 +56,7 @@ func configureK6ClockLease(ctx context.Context, options *engine.ServeOptions) {
 			return lease, true, nil, nil
 		}
 		return lease, true, func() (bool, error) {
-			ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+			ref := lease.Ref()
 			return holdK6ClockLease(ctx, filepath.Join(control, "lease-release"), store, ref, ttl)
 		}, nil
 	}

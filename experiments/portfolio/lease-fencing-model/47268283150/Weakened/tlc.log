@@ -1,0 +1,258 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 82 and seed 7218347273212300649 with 1 worker on 4 cores with 1024MB heap and 64MB offheap memory [pid: 2232] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /home/runner/work/_temp/j17/LeaseFencing.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module LeaseFencing
+Starting... (2026-12-04 04:43:23)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-04 04:43:24.
+Error: Invariant NoStaleLeaseEffect is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 0, token |-> 0]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "expire baseline"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+
+State 2: <Expire line 37, col 5 to line 40, col 105 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 0, token |-> 0]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "source acquire"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0],
+  live |-> FALSE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+
+State 3: <SourceAcquire line 47, col 5 to line 50, col 94 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 0, token |-> 0]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "schedule"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 4: <Schedule line 54, col 5 to line 57, col 105 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 0, token |-> 0]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "create attempt"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 2,
+  status |-> "waiting",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 5: <CreateAttempt line 60, col 5 to line 63, col 105 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 0, token |-> 0]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "claim"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 3,
+  status |-> "dispatchable",
+  attempt |-> 1,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 6: <Claim line 66, col 5 to line 74, col 82 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "cut"
+/\ sink = [deliveries |-> 0, receipt |-> FALSE, admissions |-> 0]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 3,
+  status |-> "claimed",
+  attempt |-> 1,
+  token |-> 1 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 7: <Deliver line 132, col 5 to line 135, col 107 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 1
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "cut"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 3,
+  status |-> "claimed",
+  attempt |-> 1,
+  token |-> 1 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 8: <Promote line 77, col 5 to line 81, col 95 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 2
+/\ scenario = "undecided"
+/\ freshLease = [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0]
+/\ pc = "reissue"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "A", epoch |-> 1, partition |-> 2, nonce |-> 0],
+  live |-> FALSE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 9: <Reissue line 84, col 5 to line 90, col 83 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 2
+/\ scenario = "later"
+/\ freshLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+/\ pc = "expire reissue"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 10: <Expire line 37, col 5 to line 40, col 105 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 2
+/\ scenario = "later"
+/\ freshLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+/\ pc = "later acquire"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0],
+  live |-> FALSE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 11: <LaterAcquire line 93, col 5 to line 96, col 93 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 0,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 2
+/\ scenario = "later"
+/\ freshLease = [owner |-> "B", epoch |-> 3, partition |-> 2, nonce |-> 0]
+/\ pc = "stale owner"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 3, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 1,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+State 12: <StaleOwner line 102, col 5 to line 105, col 91 of module LeaseFencing>
+/\ freshClaim = [attempt |-> 0, token |-> 0]
+/\ observations = [ lostOwnerDelta |-> 1,
+  freshOwnerDelta |-> 0,
+  lostWorkerChanged |-> FALSE,
+  freshWorkerChanged |-> FALSE ]
+/\ lostClaim = [attempt |-> 1, token |-> 1]
+/\ timeline = 2
+/\ scenario = "later"
+/\ freshLease = [owner |-> "B", epoch |-> 3, partition |-> 2, nonce |-> 0]
+/\ pc = "fresh owner"
+/\ sink = [deliveries |-> 1, receipt |-> TRUE, admissions |-> 1]
+/\ db = [ lease |-> [owner |-> "B", epoch |-> 3, partition |-> 2, nonce |-> 0],
+  live |-> TRUE,
+  revision |-> 2,
+  status |-> "runnable",
+  attempt |-> 0,
+  token |-> 0 ]
+/\ lostLease = [owner |-> "B", epoch |-> 2, partition |-> 2, nonce |-> 0]
+
+34 states generated, 22 distinct states found, 2 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 2 and the 95th percentile is 2).
+Finished in 01s at (2026-12-04 04:43:24)

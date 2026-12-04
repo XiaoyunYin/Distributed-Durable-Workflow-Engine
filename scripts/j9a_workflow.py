@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -19,6 +20,17 @@ from j2_observation_errors import report_error
 
 SECOND = 10**9
 ABOUND = 21_002
+MAXIMUM_GAP_NS = 5 * SECOND
+ATTEMPT_LOG_LIMIT = 8 << 20
+ATTEMPT_CLASSES = {
+    "none",
+    "statement_timeout",
+    "context_deadline",
+    "connection",
+    "other_db",
+    "decode",
+    "unknown",
+}
 J2_HEAD = "df1bc3117d0d903a69b4a052aa61f95f30a3ffa8"
 J2_IMAGE_ARTIFACT = 15002748377
 J2_RUN = 46167877628
@@ -141,7 +153,243 @@ def normalized(value: Any, run_id: str) -> Any:
     return value
 
 
-def replay_episode(path: Path, mode: str, bundle: Path) -> dict[str, object]:
+class StepStop(ValueError):
+    def __init__(self, record: dict[str, Any]) -> None:
+        self.record = record
+        super().__init__(record["reason"])
+
+
+def step_diagnostics(path: Path, spec: dict[str, Any]) -> dict[str, Any]:
+    """Replay each registered series, preserving whatever evidence remains usable."""
+    unavailable: list[str] = []
+    metrics = tool("j2_qualify_volume").METRICS
+    raw: dict[str, Any] = {}
+    try:
+        raw = read(path / "prometheus-samples.json")
+        require(isinstance(raw, dict), "invalid Prometheus inventory")
+    except (OSError, ValueError):
+        raw = {}
+        unavailable.append("prometheus-samples.json")
+    points: dict[str, dict[Decimal, Decimal]] = {}
+    for name in metrics:
+        try:
+            (series,) = raw[name]
+            values = [(Decimal(str(t)), Decimal(str(v))) for t, v in series["values"]]
+            require(all(t.is_finite() and v.is_finite() for t, v in values), "nonfinite")
+            require(len(dict(values)) == len(values), "duplicate scrape time")
+            if name in {"up", "j2_query_ok"}:
+                require(all(v in (0, 1) for _, v in values), "invalid health observation")
+            points[name] = dict(values)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            unavailable.append(f"prometheus-samples.json:{name}")
+
+    def schedule_time(key: str) -> int | None:
+        value = spec.get(key)
+        if type(value) is int:
+            return value
+        unavailable.append(f"schedule.json:{key}")
+        return None
+
+    origin, start, end = (schedule_time(key) for key in ("origin_ns", "hold_end_ns", "stop_ns"))
+    if start is not None and end is not None and start >= end:
+        unavailable.append("schedule.json:invalid step window")
+    if origin is not None and end is not None and origin >= end:
+        unavailable.append("schedule.json:invalid health count window")
+    health = ("up", "j2_query_ok", "j2_sample_timestamp_seconds")
+    stamps: dict[Decimal, int] = {}
+    if all(name in points for name in health):
+        up, ok, stamp = (points[name] for name in health)
+        stamps = {t: int(ns * SECOND) for t, ns in stamp.items() if up.get(t) == ok.get(t) == 1}
+    coverage = {}
+    affected: list[str] = []
+    for name in metrics:
+        gap, empty = None, None
+        if (
+            start is not None
+            and end is not None
+            and start < end
+            and name in points
+            and all(key in points for key in health)
+        ):
+            edges = [start + (end - start) * i // 6 for i in range(7)]
+            actual = sorted(
+                {ns for t, ns in stamps.items() if t in points[name] and start <= ns < end}
+            )
+            ordered = [start, *actual, end]
+            gap = max(b - a for a, b in zip(ordered, ordered[1:], strict=False))
+            empty = [
+                i + 1
+                for i, (lo, hi) in enumerate(zip(edges, edges[1:], strict=False))
+                if not any(lo <= ns < hi for ns in actual)
+            ]
+            if gap > MAXIMUM_GAP_NS or empty:
+                affected.append(name)
+        coverage[name] = {"maximum_gap_ns": gap, "empty_bins": empty}
+
+    def count(name: str) -> int | None:
+        if origin is None or end is None or origin >= end or name not in points:
+            return None
+        return sum(v == 0 for t, v in points[name].items() if origin <= t * SECOND < end)
+
+    return {
+        "cohort": "step",
+        "start_ns": start,
+        "end_ns": end,
+        "allowed_maximum_gap_ns": MAXIMUM_GAP_NS,
+        "affected_series": affected,
+        "series": coverage,
+        "failed_queries": count("j2_query_ok"),
+        "failed_scrapes": count("up"),
+        "health_count_window_ns": [origin, end],
+        "unavailable_inputs": unavailable,
+    }
+
+
+def step_stop(
+    path: Path,
+    spec: dict[str, Any],
+    cohort: dict[str, Any],
+    diagnostics: dict[str, Any],
+    reason: str,
+    identity: dict[str, Any],
+) -> StepStop:
+    missing = list(diagnostics["unavailable_inputs"])
+
+    def field(source: dict[str, Any], key: str, kind: type[Any], label: str) -> Any:
+        value = source.get(key)
+        if type(value) is kind:
+            return value
+        missing.append(f"{label}:{key}")
+        return None
+
+    gate = cohort.get("gate")
+    if not isinstance(gate, dict):
+        gate = {}
+    context = {**spec, **identity}
+    fields = {
+        name: field(context, name, kind, "workflow identity")
+        for name, kind in (
+            ("campaign", str),
+            ("head", str),
+            ("kind", str),
+            ("job", int),
+            ("arm_index", int),
+            ("mode", str),
+        )
+    }
+    successes = field(cohort, "in_window_success", list, "cohorts.json:step")
+    return StepStop(
+        {
+            "schema": "j9a.step-stop.v1",
+            "reason": reason,
+            **fields,
+            **diagnostics,
+            "run_id": field(spec, "run_id", str, "schedule.json"),
+            "j2_status": field(gate, "status", str, "cohorts.json:step:gate"),
+            "gate_maximum_gap_ns": field(
+                gate, "maximum_sample_gap_ns", int, "cohorts.json:step:gate"
+            ),
+            **{
+                name: field(cohort, name, int, "cohorts.json:step")
+                for name in ("offered", "admitted", "checked_success")
+            },
+            "in_window_success_count": len(successes) if successes is not None else None,
+            "episode_path": path.as_posix(),
+            "unavailable_inputs": missing,
+        }
+    )
+
+
+def replay_attempts(path: Path, spec: dict[str, Any]) -> dict[str, Any]:
+    raw = path / "exporter-attempts.jsonl"
+    capture = read(path / "exporter-attempt-capture.json")
+    data = raw.read_bytes()
+    require(
+        capture["collector_loss"] is False
+        and capture["truncated"] is False
+        and 0 < len(data) < ATTEMPT_LOG_LIMIT
+        and data.endswith(b"\n")
+        and capture["sha256"] == sha(raw),
+        "exporter attempt capture is incomplete",
+    )
+    utc_ns = tool("j2_offline").utc_ns
+    starts = ends = 0
+    sources: set[int] = set()
+    classes = dict.fromkeys(sorted(ATTEMPT_CLASSES), 0)
+    lines = data.splitlines()
+    for sequence, line in enumerate(lines, 1):
+        row = json.loads(line)
+        start, end, duration = (row[k] for k in ("start_unix_ns", "end_unix_ns", "duration_ns"))
+        require(
+            type(row["sequence"]) is int
+            and row["sequence"] == sequence
+            and all(type(value) is int for value in (start, end, duration))
+            and 0 < start <= end
+            and start >= ends
+            and duration >= 0,
+            "invalid exporter attempt sequence or serial brackets",
+        )
+        if sequence == 1:
+            starts = start
+        ends = end
+        failure_class, stamp = row["failure_class"], row["sampled_at"]
+        require(
+            failure_class in ATTEMPT_CLASSES
+            and row["outcome"] == ("success" if failure_class == "none" else "failure")
+            and (stamp is not None or failure_class != "none"),
+            "invalid exporter attempt outcome or missing DB timestamp",
+        )
+        if stamp is not None:
+            require(isinstance(stamp, str) and stamp.endswith("Z"), "invalid DB timestamp")
+            try:
+                source = utc_ns(stamp)
+            except (AttributeError, ValueError) as error:
+                raise ValueError("invalid DB timestamp") from error
+            require(source % 1000 == 0, "DB timestamp differs from microsecond exposition")
+            if failure_class == "none":
+                sources.add(source)
+        classes[failure_class] += 1
+    lower, upper = (capture[k] for k in ("start_unix_ns", "end_unix_ns"))
+    require(
+        type(lower) is int
+        and type(upper) is int
+        and lower <= upper
+        and starts <= spec["origin_ns"] < spec["stop_ns"] <= ends <= upper
+        and ends >= lower - 5 * SECOND
+        and bool(capture["pod_uid"]),
+        "exporter attempt capture does not span the episode",
+    )
+    raw_series = read(path / "prometheus-samples.json")
+    up, ok, timestamps = (
+        dict(raw_series[name][0]["values"])
+        for name in ("up", "j2_query_ok", "j2_sample_timestamp_seconds")
+    )
+    require(
+        all(
+            stamp in sources
+            for at, value in timestamps.items()
+            if Decimal(up.get(at, 0)) == Decimal(ok.get(at, 0)) == 1
+            and spec["origin_ns"] <= (stamp := int(Decimal(value) * SECOND)) < spec["stop_ns"]
+        ),
+        "a healthy scrape has no successful DB attempt",
+    )
+    return {
+        "records": len(lines),
+        "failure_classes": classes,
+        "sha256": capture["sha256"],
+        "first_start_unix_ns": starts,
+        "last_end_unix_ns": ends,
+    }
+
+
+def replay_episode(
+    path: Path,
+    mode: str,
+    bundle: Path,
+    *,
+    identity: dict[str, Any] | None = None,
+    coverage_out: dict[str, Any] | None = None,
+) -> dict[str, object]:
     j2 = tool("j2_integrated_evidence")
     result = j2.summarize_episode(path)
     spec, drain = read(path / "schedule.json"), read(path / "drain-result.json")
@@ -176,12 +424,12 @@ def replay_episode(path: Path, mode: str, bundle: Path) -> dict[str, object]:
     expected, _ = tool("j2_drain").expected_arrivals(
         raw, spec, schedule_sha256=sha(path / "schedule.json")
     )
-    cohort = []
+    normalized_cohort = []
     plan = json.loads(raw.split(b"\n", 1)[0])["plan"]["rows"]
     for request in plan:
         item = expected[request["key"]]
         payload = request["request"]["initial_input"]
-        cohort.append(
+        normalized_cohort.append(
             (
                 item["scheduled_ns"] - spec["origin_ns"],
                 request["activity"],
@@ -189,12 +437,38 @@ def replay_episode(path: Path, mode: str, bundle: Path) -> dict[str, object]:
                 normalized(item["result"], spec["run_id"]),
             )
         )
-    require(len(cohort) == ABOUND, "J2 checked sender population changed")
-    plan_sha = hashlib.sha256(json.dumps(sorted(cohort), sort_keys=True).encode()).hexdigest()
+    require(len(normalized_cohort) == ABOUND, "J2 checked sender population changed")
+    plan_sha = hashlib.sha256(
+        json.dumps(sorted(normalized_cohort), sort_keys=True).encode()
+    ).hexdigest()
     is_expiry = drain.get("classification") == "drain_failure"
-    step = result["cohorts"]["step"]["gate"]
-    require(step["status"] in {"pass", "failed_gate"}, "unchecked J2 overload-step gate")
-    step_status = "overload_unconfirmed" if not step.get("sustained_growth") else step["status"]
+    cohort = result["cohorts"].get("step")
+    if not isinstance(cohort, dict):
+        cohort = {}
+    gate = cohort.get("gate")
+    step = gate if isinstance(gate, dict) else {}
+    diagnostics = step_diagnostics(path, spec)
+    stop_identity = {"mode": mode, **(identity or {})}
+    status = step.get("status")
+    if not isinstance(status, str) or status not in {"pass", "failed_gate"}:
+        raise step_stop(
+            path.relative_to(bundle),
+            spec,
+            cohort,
+            diagnostics,
+            "J9A_STEP_GATE_INVALID",
+            stop_identity,
+        )
+    if diagnostics["affected_series"] or diagnostics["unavailable_inputs"]:
+        raise step_stop(
+            path.relative_to(bundle),
+            spec,
+            cohort,
+            diagnostics,
+            "J9A_STEP_COVERAGE_INVALID",
+            stop_identity,
+        )
+    step_status = "overload_unconfirmed" if not step.get("sustained_growth") else status
     quiet = (
         0 if is_expiry else drain["quiet_end_lower_mono_ns"] - drain["quiet_start_upper_mono_ns"]
     )
@@ -206,6 +480,13 @@ def replay_episode(path: Path, mode: str, bundle: Path) -> dict[str, object]:
         and not telemetry.coverage_gaps(scrape),
         "required J2 scrape coverage is incomplete",
     )
+    if coverage_out is not None:
+        coverage_out.update(
+            diagnostics,
+            j2_status=step["status"],
+            gate_maximum_gap_ns=step["maximum_sample_gap_ns"],
+            attempts=replay_attempts(path, spec),
+        )
     return {
         "mode": mode,
         "seed": spec["seed"],

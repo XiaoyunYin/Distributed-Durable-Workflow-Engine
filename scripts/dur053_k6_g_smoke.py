@@ -94,12 +94,52 @@ finally:
 class PhaseGEvidence(Evidence):
     schema = "dur053.k6-phase-g-smoke.v1"
 
+    def __init__(self, root: Path) -> None:
+        self.current_step = "setup"
+        self.current_substep = ""
+        super().__init__(root)
+
     @contextmanager
     def step(self, name: str) -> Iterator[Json]:
+        previous_step, previous_substep = self.current_step, self.current_substep
+        self.current_step, self.current_substep = name, ""
         started = time.monotonic_ns()
-        with super().step(name) as row:
-            yield row
-            row["elapsed_ns"] = time.monotonic_ns() - started
+        try:
+            with super().step(name) as row:
+                yield row
+                row["elapsed_ns"] = time.monotonic_ns() - started
+        except BaseException:
+            raise
+        else:
+            self.current_step, self.current_substep = previous_step, previous_substep
+
+    @contextmanager
+    def setup_substep(self, name: str) -> Iterator[None]:
+        previous = self.current_substep
+        self.current_substep = name
+        try:
+            yield
+        except BaseException:
+            raise
+        else:
+            self.current_substep = previous
+
+    def safe_reason(self, error: BaseException) -> str:
+        if isinstance(error, SmokeFailure):
+            return super().safe_reason(error)
+        if self.current_step != "hosted-engineering-setup":
+            return super().safe_reason(error)
+        detail = (
+            f"UNEXPECTED_{type(error).__name__.upper()}"
+            f" step={self.current_step}"
+            f" substep={self.current_substep or 'unknown'}"
+            f" message={str(error)[:300]}"
+        )
+        try:
+            self.check(detail.encode())
+        except SmokeFailure:
+            return "CREDENTIAL_SCAN_FAILED"
+        return detail
 
     def retain_broker_diagnostics(self, raw: bytes) -> None:
         for history in json.loads(raw).values():
@@ -518,7 +558,7 @@ class Episode(Matrix):
         component_list = components(objects, self.database)
         self.manifest = {
             **self.binding,
-            "schema": "dur053.k6-evidence.v1",
+            "schema": "dur053.k6-evidence.v2",
             "campaign": "g2c-engineering",
             "job": "k6-phase-g-smoke",
             "run_id": os.environ["GITHUB_RUN_ID"],
@@ -1593,53 +1633,63 @@ def run(output: Path) -> int:
     scratch = None
     try:
         with evidence.step("hosted-engineering-setup"):
-            require(
-                os.name == "posix"
-                and bool(os.getenv("RUNNER_TEMP"))
-                and bool(os.getenv("GITHUB_ACTIONS")),
-                "HOSTED_LINUX_RUNNER_REQUIRED",
-            )
-            check_source(evidence, os.environ["DUR053_HEAD_SHA"])
-            scratch = Path(tempfile.mkdtemp(prefix="dur053-k6-g-", dir=os.environ["RUNNER_TEMP"]))
-            kind, shared = scratch / "kind", scratch / "bin"
-            kind.mkdir()
-            shared.mkdir()
-            nested = scratch / "kind-evidence"
-            nested.mkdir()
-            harness = Driver(nested, kind)
-            harness.install()
-            harness.build(runtime_tags="dur053_k6")
+            with evidence.setup_substep("preflight"):
+                require(
+                    os.name == "posix"
+                    and bool(os.getenv("RUNNER_TEMP"))
+                    and bool(os.getenv("GITHUB_ACTIONS")),
+                    "HOSTED_LINUX_RUNNER_REQUIRED",
+                )
+                check_source(evidence, os.environ["DUR053_HEAD_SHA"])
+            with evidence.setup_substep("scratch"):
+                scratch = Path(
+                    tempfile.mkdtemp(prefix="dur053-k6-g-", dir=os.environ["RUNNER_TEMP"])
+                )
+                kind, shared = scratch / "kind", scratch / "bin"
+                kind.mkdir()
+                shared.mkdir()
+                nested = scratch / "kind-evidence"
+                nested.mkdir()
+                harness = Driver(nested, kind)
+            with evidence.setup_substep("install"):
+                harness.install()
+            with evidence.setup_substep("build"):
+                harness.build(runtime_tags="dur053_k6")
             for name, addon in LOCK["addons"].items():
-                if addon["installed_in_k3a"]:
-                    harness.prepare_addon(name)
-            config = json.loads((K8S / "kind-cluster.yaml").read_bytes())
-            config["nodes"][0]["extraMounts"] = [
-                {"hostPath": str(scratch), "containerPath": str(scratch)}
-            ]
-            kind_config = kind / "phase-g-cluster.json"
-            kind_config.write_bytes(canonical(config))
-            addresses = harness.cluster(config=kind_config)
+                with evidence.setup_substep("addon:" + name):
+                    if addon["installed_in_k3a"]:
+                        harness.prepare_addon(name)
+            with evidence.setup_substep("cluster-config"):
+                config = json.loads((K8S / "kind-cluster.yaml").read_bytes())
+                config["nodes"][0]["extraMounts"] = [
+                    {"hostPath": str(scratch), "containerPath": str(scratch)}
+                ]
+                kind_config = kind / "phase-g-cluster.json"
+                kind_config.write_bytes(canonical(config))
+            with evidence.setup_substep("cluster"):
+                addresses = harness.cluster(config=kind_config)
             for name, package, flags in (
                 ("collector", "dur053-k6-collect", []),
                 ("checker-smoke", "dur049-checker", ["-tags=k6g2c_smoke"]),
                 ("checker-default", "dur049-checker", []),
                 ("injector", "dur053-k6-g-inject", []),
             ):
-                harness.command(
-                    [
-                        "go",
-                        "build",
-                        "-p",
-                        "1",
-                        "-trimpath",
-                        *flags,
-                        "-o",
-                        str(shared / name),
-                        "./cmd/" + package,
-                    ],
-                    env=dict(harness.env, CGO_ENABLED="0", GOFLAGS=""),
-                    timeout=300,
-                )
+                with evidence.setup_substep("go-build:" + name):
+                    harness.command(
+                        [
+                            "go",
+                            "build",
+                            "-p",
+                            "1",
+                            "-trimpath",
+                            *flags,
+                            "-o",
+                            str(shared / name),
+                            "./cmd/" + package,
+                        ],
+                        env=dict(harness.env, CGO_ENABLED="0", GOFLAGS=""),
+                        timeout=300,
+                    )
         registry = read_registry()
         pure, effect = select_cells(registry)
         hook, partition = (

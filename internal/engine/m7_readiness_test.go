@@ -84,5 +84,5 @@ func cleanupReadinessFixture(t *testing.T, ctx context.Context, store *state.Sto
 	t.Helper()
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 	_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-	_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+	_ = store.ReleaseLease(ctx, lease.Ref())
 }

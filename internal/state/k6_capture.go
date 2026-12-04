@@ -29,8 +29,9 @@ func captureOwner(ctx context.Context, tx pgx.Tx, ref LeaseRef) (bool, error) {
 	}
 	_, err := tx.Exec(ctx, `SELECT set_config('durable.k4_owner', $1, true),
 		set_config('durable.k6_owner_partition', $2::smallint::text, true),
-		set_config('durable.k6_owner_epoch', $3::bigint::text, true)`,
-		ref.OwnerID, ref.PartitionID, ref.Epoch)
+		set_config('durable.k6_owner_epoch', $3::bigint::text, true),
+		set_config('durable.k4_lease_nonce', $4, true)`,
+		ref.OwnerID, ref.PartitionID, ref.Epoch, ref.LeaseNonce)
 	return true, err
 }
 

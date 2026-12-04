@@ -12,9 +12,13 @@ import (
 	"strings"
 
 	"durable-agent-execution-engine/internal/dur050"
+	"github.com/google/uuid"
 )
 
-const Schema = "j7.ack-ledger.v1"
+const (
+	Schema      = "j7.ack-ledger.v1"
+	NonceSchema = "j7.ack-ledger.v2"
+)
 
 // Clock is a monotonic nanosecond clock on the header's host and boot.
 type Clock func() (int64, error)
@@ -51,7 +55,7 @@ type Header struct {
 }
 
 func (h Header) valid() bool {
-	return h.Schema == Schema && identifier(h.Campaign) && identifier(h.Drill) &&
+	return (h.Schema == Schema || h.Schema == NonceSchema) && identifier(h.Campaign) && identifier(h.Drill) &&
 		h.RunID > 0 && h.RunAttempt > 0 && identifier(h.BootID) &&
 		identifier(h.Source) && identifier(h.Target) && h.Source != h.Target &&
 		hexString(h.Revision, 40) && IsSHA256(h.WorkloadSHA256) && IsSHA256(h.TopologySHA256) &&
@@ -64,6 +68,7 @@ type LeaseRef struct {
 	PartitionID int16  `json:"partition_id"`
 	OwnerID     string `json:"owner_id"`
 	Epoch       int64  `json:"epoch"`
+	LeaseNonce  string `json:"lease_nonce,omitempty"`
 }
 
 type ClaimRef struct {
@@ -101,7 +106,7 @@ type Operation struct {
 func (o Operation) valid(h Header) bool {
 	if !identifier(o.RequestID) || !identifier(o.Phase) || !h.authority(o.Authority) ||
 		!IsSHA256(o.RequestSHA256) || o.Sequence < 0 || o.ScheduledNS < 0 ||
-		!validRefs(o.Lease, o.Claim) {
+		!validRefs(h, o.Lease, o.Claim) {
 		return false
 	}
 	switch o.Kind {
@@ -143,11 +148,11 @@ type Outcome struct {
 	Claim          *ClaimRef `json:"claim,omitempty"`
 }
 
-func (o Outcome) valid(op Operation, sendSynced, now int64) bool {
+func (o Outcome) valid(h Header, op Operation, sendSynced, now int64) bool {
 	if sendSynced <= 0 || (o.HTTPStatus != 0 && (o.HTTPStatus < 100 || o.HTTPStatus > 599)) ||
 		(o.PayloadHash != "" && !identifier(o.PayloadHash)) ||
 		(o.ResponseSHA256 != "" && !IsSHA256(o.ResponseSHA256)) ||
-		!validRefs(o.Lease, o.Claim) {
+		!validRefs(h, o.Lease, o.Claim) {
 		return false
 	}
 	if o.Disposition == NotSent {
@@ -214,7 +219,7 @@ type Witness struct {
 func (w Witness) valid(h Header, now int64) bool {
 	if !h.authority(w.Authority) || !identifier(w.Phase) || !IsSHA256(w.EvidenceSHA) ||
 		w.StartedNS <= 0 || w.CompletedNS < w.StartedNS || w.CompletedNS > now ||
-		!validRefs(w.Lease, w.Claim) {
+		!validRefs(h, w.Lease, w.Claim) {
 		return false
 	}
 	switch w.Kind {
@@ -245,10 +250,16 @@ func (w Witness) archiveBoundaryValid() bool {
 	return w.Segment == name && end == (index+1)*segmentSize
 }
 
-func validRefs(lease *LeaseRef, claim *ClaimRef) bool {
-	return (lease == nil || (lease.PartitionID >= 0 && identifier(lease.OwnerID) && lease.Epoch > 0)) &&
+func validRefs(h Header, lease *LeaseRef, claim *ClaimRef) bool {
+	return (lease == nil || (lease.PartitionID >= 0 && identifier(lease.OwnerID) && lease.Epoch > 0 &&
+		(h.Schema == Schema && lease.LeaseNonce == "" || h.Schema == NonceSchema && IsLeaseNonce(lease.LeaseNonce)))) &&
 		(claim == nil || (identifier(claim.NodeID) && claim.Iteration >= 0 &&
 			claim.Attempt > 0 && IsSHA256(claim.TokenSHA256)))
+}
+
+func IsLeaseNonce(nonce string) bool {
+	id, err := uuid.Parse(nonce)
+	return err == nil && id.String() == nonce && id.Version() == 4 && id.Variant() == uuid.RFC4122
 }
 
 func identifier(s string) bool {

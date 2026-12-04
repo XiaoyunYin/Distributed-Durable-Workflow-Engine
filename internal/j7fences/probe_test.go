@@ -95,7 +95,7 @@ func (f *fakeOwner) AcquireLease(_ context.Context, partition int16, owner strin
 	if ttl != probeLease || f.reads < 2 || f.j.sends[len(f.j.sends)-1].Kind != restoreledger.AcquireLease {
 		f.t.Fatal("acquisition preceded its ledger row or changed the lease period")
 	}
-	f.lease = Lease{owner, f.lease.Epoch + 1, utcFixture.Add(ttl)}
+	f.lease = Lease{Owner: owner, Epoch: f.lease.Epoch + 1, Expires: utcFixture.Add(ttl)}
 	return state.Lease{PartitionID: partition, OwnerID: owner, Epoch: f.lease.Epoch, LeaseExpiresAt: f.lease.Expires}, true, nil
 }
 func (f *fakeOwner) ReleaseLease(_ context.Context, r state.LeaseRef) error {
@@ -130,7 +130,7 @@ func TestOwnerProbePairsFencedWritesAndReleases(t *testing.T) {
 			j := journalFixture()
 			scope := Scope{Namespace: "j7", Workflow: "l1", Partition: 3}
 			f := &fakeOwner{t: t, j: j, dirty: tc.dirty,
-				lease:    Lease{"old-owner", 4, utcFixture.Add(-time.Second)},
+				lease:    Lease{Owner: "old-owner", Epoch: 4, Expires: utcFixture.Add(-time.Second)},
 				workflow: Workflow{"l1", "j7", 3, state.StateRunnable, 1},
 				history:  []history{{Revision: 1, Reason: "CREATED", NewState: state.StateRunnable}}}
 			src := SourceOwner{Authority: j.header.Source, BootID: j.header.BootID, Database: dbSource, Scope: scope,

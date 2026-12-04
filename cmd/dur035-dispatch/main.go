@@ -466,13 +466,13 @@ func (p *workerPool) process(workerID string, job dispatchJob) error {
 		p.metrics.RecordLeaseAcquired()
 	}
 	defer func() {
-		_ = p.store.ReleaseLease(context.Background(), state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = p.store.ReleaseLease(context.Background(), lease.Ref())
 	}()
 	wf, err := p.store.GetWorkflow(context.Background(), task.WorkflowID)
 	if err != nil {
 		return err
 	}
-	if _, err := p.store.ConsumeResult(context.Background(), state.ConsumeResultInput{Lease: state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if _, err := p.store.ConsumeResult(context.Background(), state.ConsumeResultInput{Lease: lease.Ref(),
 		WorkflowID: task.WorkflowID, NodeID: task.NodeID, Iteration: task.Iteration, AttemptNumber: claim.AttemptNumber,
 		ExpectedRevision: wf.Revision, NewWorkflowState: state.StateSucceeded, ActorID: "dur035-scheduler"}); err != nil {
 		return fmt.Errorf("consume worker result: %w", err)
@@ -679,7 +679,7 @@ func scheduleActivity(ctx context.Context, store *state.Store, workflowID, actor
 	if err != nil {
 		return state.Attempt{}, err
 	}
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	defer func() { _ = store.ReleaseLease(context.Background(), ref) }()
 	nodeState := state.StateWaitingActivity
 	if err := store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{Lease: ref, WorkflowID: workflowID,

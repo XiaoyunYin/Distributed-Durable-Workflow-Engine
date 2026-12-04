@@ -569,6 +569,7 @@ and enum alternatives are exact strings.
 | `timeout` | `boolean` |
 | `witness_available` | `boolean` |
 | `witness_activity` | `[number]` |
+| `witness_idle_deliveries` | `[number]?` |
 | `quiet_since` | `number?` |
 | `clock_brackets` | `[{start: number, end: number, width: number}]` |
 | `baseline_flags` | `[string]` |
@@ -690,6 +691,7 @@ and enum alternatives are exact strings.
 | `timeout` | `boolean` |
 | `witness_available` | `boolean` |
 | `witness_activity` | `[number]` |
+| `witness_idle_deliveries` | `[number]?` |
 | `quiet_since` | `number?` |
 | `clock_brackets` | `[{start: number, end: number, width: number}]` |
 | `baseline_flags` | `[string]` |
@@ -819,6 +821,30 @@ and enum alternatives are exact strings.
 | `schema` | `'dur053.k4-observers.v1'` |
 | `episode` | `string` |
 | `rows` | `[SAMPLE]` |
+
+### dur053.k4-timeline.v2
+
+| Required field | Type |
+| --- | --- |
+| `schema` | `'dur053.k4-timeline.v2'` |
+| `episode` | `string` |
+| `namespace` | `string` |
+| `sessions` | `[SESSION]` |
+| `claims` | `[CLAIM]` |
+| `invocations` | `[INVOCATION]` |
+| `history` | `[{identity: IDENTITY, order: integer, at: number, kind: 'cancel' \| 'claim' \| 'receipt' \| 'supersede' \| 'terminal' \| 'transition', receipt: string, partition: integer, owner: string, epoch: integer, scheduler_epoch: integer?, actor_kind: string, revision: integer, lease_nonce: lease_nonce?}]` |
+| `receipts` | `[RECEIPT]` |
+| `workflows` | `[WORKFLOW]` |
+| `http` | `[HTTP]` |
+| `witness` | `[WITNESS]` |
+
+### dur053.k4-lease-audit.v2
+
+| Required field | Type |
+| --- | --- |
+| `schema` | `'dur053.k4-lease-audit.v2'` |
+| `episode` | `string` |
+| `rows` | `[{order: integer, at: number, kind: 'acquire' \| 'release', partition: integer, owner: string, epoch: integer, session: string, transaction: string, lease_nonce: lease_nonce}]` |
 
 ## Round 239 binding Phase B2 additions
 

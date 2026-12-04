@@ -108,8 +108,27 @@ var captureProjections = func() map[string]captureProjection {
 	return projections
 }()
 
-func validateCaptureShape(row Row) error {
-	p, ok := captureProjections[row["subject"].(string)]
+var (
+	leaseNonceColumn  = Column{Source: "lease_nonce", Name: "lease_nonce", Kind: LeaseNonce, Nullable: true}
+	wakeupNonceColumn = Column{Source: "claim_nonce", Name: "claim_nonce", Kind: LeaseNonce, Nullable: true}
+)
+
+func captureFields(subject string, nonce bool) []Column {
+	fields := captureProjections[subject].fields
+	if nonce {
+		switch subject {
+		case leases, acquisitions:
+			return append(append([]Column{}, fields...), leaseNonceColumn)
+		case wakeups:
+			return append(append([]Column{}, fields...), wakeupNonceColumn)
+		}
+	}
+	return fields
+}
+
+func validateCaptureShape(row Row, nonce bool) error {
+	subject := row["subject"].(string)
+	p, ok := captureProjections[subject]
 	key := row["row_key"].([]any)
 	if !ok || len(key) != len(p.keys) {
 		return fmt.Errorf("%w: capture key", errShape)
@@ -124,7 +143,7 @@ func validateCaptureShape(row Row) error {
 			continue
 		}
 		image := row[name].(map[string]any)
-		fields := p.fields
+		fields := captureFields(subject, nonce)
 		if row["subject"] == publicationStart && len(image) == 2 {
 			fields = fields[:2] // G3c1 starts lacked the wire identity.
 		}

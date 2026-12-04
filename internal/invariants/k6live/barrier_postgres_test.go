@@ -99,7 +99,7 @@ func newPair(t *testing.T) (*pgx.Conn, *pgx.Conn, Config) {
 	exporter.User = url.UserPassword("k6_sink_exporter", "dur053-k6-test")
 	fill := k6v1.Hash(nil)
 	m := k6v1.Manifest{
-		Schema: k6v1.EvidenceVersion, Campaign: "test", Job: "paired", RunID: "1",
+		Schema: k6v1.NonceEvidenceVersion, Campaign: "test", Job: "paired", RunID: "1",
 		Episode: "medium-12-0", Ordinal: 90, Seed: 530091, Cell: "medium-12", Workload: "COOPERATING_EFFECT",
 		Namespace: "episode", ResetID: "reset", BarrierID: "barrier", Database: engine.Config().Database, EngineInstance: "engine-test",
 		Sink: &k6v1.DatabaseIdentity{Database: sink.Config().Database, Instance: "sink-test"}, RegistrySHA256: k6v1.RegistrySHA256,
@@ -183,7 +183,7 @@ func TestK6CutPairedRetry(t *testing.T) {
 		})
 	}
 	t.Run("IdleLeaseRenewalAllowed", func(t *testing.T) {
-		runSQL(t, engine, "UPDATE engine.partition_leases SET owner_id='00000000-0000-0000-0000-000000000001', lease_expires_at=clock_timestamp()+interval '1 minute' WHERE partition_id=0")
+		runSQL(t, engine, "UPDATE engine.partition_leases SET owner_id='00000000-0000-0000-0000-000000000001', lease_nonce = gen_random_uuid(), lease_expires_at=clock_timestamp()+interval '1 minute' WHERE partition_id=0")
 		cfg := pairSources(t, config, time.Now().Add(10*time.Second))
 		if err := acquire(context.Background(), cfg, func(db string, generation int) {
 			if db == "engine" && generation == 1 {

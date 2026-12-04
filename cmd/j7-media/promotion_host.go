@@ -71,10 +71,8 @@ func runHostedPromotion(ctx context.Context, args []string, out io.Writer) error
 	if !id.Valid() {
 		return errors.New("missing reviewed J10 campaign identity")
 	}
-	if id.Mode == "measurement" {
-		if err := j10.CheckQualification(filepath.Join(private, "qualification.json"), env("J10_QUALIFICATION_RUN"), id); err != nil {
-			return err
-		}
+	if err := checkPromotionQualification(id, filepath.Join(private, "qualification.json"), env("J10_QUALIFICATION_RUN")); err != nil {
+		return err
 	}
 	plan, err := readControllerPlan(root)
 	if err != nil {
@@ -90,7 +88,7 @@ func runHostedPromotion(ctx context.Context, args []string, out io.Writer) error
 		return errors.New("runner budget has no anchor")
 	}
 	host := &promotionHost{fixtureHost: fixtureHost{root: root, private: private, cluster: "j10-" + id.Run + "-1", kubeconfig: filepath.Join(private, "kubeconfig"),
-		runID: id.Run, campaign: id.Campaign, plan: plan, run: execTool, promotion: true}, id: id, retained: retained, now: clock, boot: boot}
+		meminfo: hostMeminfo, runID: id.Run, campaign: id.Campaign, plan: plan, run: execTool, promotion: true}, id: id, retained: retained, now: clock, boot: boot}
 	manifest, err := os.ReadFile(filepath.Join(root, j10.CandidatePath))
 	if err != nil || restoreledger.SHA256(manifest) != candidate {
 		return errors.New("J10 candidate changed at admission")
@@ -105,6 +103,13 @@ func runHostedPromotion(ctx context.Context, args []string, out io.Writer) error
 	return err
 }
 
+func checkPromotionQualification(id j10.RunIdentity, path, run string) error {
+	if id.Mode == j10.ModeQualification {
+		return nil
+	}
+	return j10.CheckQualification(path, run, id)
+}
+
 func (h *promotionHost) Bootstrap(ctx context.Context) error {
 	cap, err := h.hostCapacity(ctx, true)
 	if err != nil {
@@ -116,10 +121,19 @@ func (h *promotionHost) Bootstrap(ctx context.Context) error {
 	}
 	var witness bootstrapWitness
 	raw, err := evidenceFile(h.private, "bootstrap.json")
-	if err != nil || evidenceJSON(raw, &witness) != nil || witness.Boot != h.boot || witness.CandidateSHA != h.id.Candidate {
-		return errors.New("J10 bootstrap witness unavailable")
+	if err != nil {
+		return bootstrapProblem(j10.BootstrapWitness, "read private bootstrap witness", err)
 	}
-	return writeControllerJSON(filepath.Join(h.retained, "bootstrap.json"), witness)
+	if err = evidenceJSON(raw, &witness); err != nil {
+		return bootstrapProblem(j10.BootstrapWitness, "decode private bootstrap witness", err)
+	}
+	if witness.Boot != h.boot || witness.CandidateSHA != h.id.Candidate {
+		return bootstrapProblem(j10.BootstrapWitness, "verify the bootstrap witness boot and candidate", nil)
+	}
+	if err = writeControllerJSON(filepath.Join(h.retained, "bootstrap.json"), witness); err != nil {
+		return bootstrapProblem(j10.BootstrapWitness, "retain bootstrap witness", err)
+	}
+	return nil
 }
 func (h *promotionHost) Between(ctx context.Context) error {
 	_, err := h.hostCapacity(ctx, false)

@@ -1,0 +1,39 @@
+{
+  "schema": "j10.qualification.v1",
+  "identity": {
+    "Mode": "qualification",
+    "Campaign": "j10-q9-2c5e0e17",
+    "Run": "47264681754",
+    "Revision": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b",
+    "Candidate": "8602de4d278f3a46987c6a8b893b002fadcfc7a09a0153182da8a1b7d0fd6476",
+    "Main": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b"
+  },
+  "cells": [
+    {
+      "id": "q-sync",
+      "status": "PASS",
+      "stage": "complete",
+      "forecast_minutes": 80,
+      "verdict_sha256": "0d2dd4ada762890e7abd0aced4d285c55f71d18ad2b3d3fea9132ad3c52c98fc",
+      "index_sha256": "b250f7f7aa2a2e854a06077713bf0064bdfd001df8ecb2c6a1b4a2bc985ce222",
+      "resource_sha256": "c05738f07a316d3dde2607879e43dddb96f470db42ddfb20a8db2002448e37cc",
+      "cleanup_verified": true,
+      "broker_sha256": "6197c821cd4aa3efaa3fa3ffaab17a45121d824ff5c7a15177348d64331922cc",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "c7708a10e1ab9e862724961858fdedc15681e91d0fbb619dcad6b8234254f9be"
+    },
+    {
+      "id": "q-async",
+      "status": "PASS",
+      "stage": "complete",
+      "forecast_minutes": 55,
+      "verdict_sha256": "0545889ba9a1e7ca35adad45cd4ab15ab3e4dc010f6dd1f74143536a5ec22bce",
+      "index_sha256": "992959c588745e9f5947dda3810227f5b7c48a52d31ca139616c2750d8291a55",
+      "resource_sha256": "b17b35f0c78817320cf2e71073e459a7d95a88ab15148d258e02da7c00fca473",
+      "cleanup_verified": true,
+      "broker_sha256": "438b5e59c334b632ad5a2f8a1c5391a3c444bf2d62360dee3bcd9fb19f548c7c",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "18853bdb8e2cb4999a05e7f186b8ecea0c1f52feeafae5b600fe168e8de72cb7"
+    }
+  ]
+}

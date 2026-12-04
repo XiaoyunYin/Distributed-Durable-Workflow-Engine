@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +12,11 @@ from typing import Any
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import j9a_hosted  # noqa: E402
+import j9a_packet  # noqa: E402
 import j9a_report  # noqa: E402
+import j9a_workflow  # noqa: E402
+from test_j9a_harness import FakeDriver, step_series  # noqa: E402
 
 CAMPAIGN = "j9a-test-campaign"
 ROWS = 20
@@ -213,6 +218,428 @@ def bridge_packet(directory: Path) -> Path:
             "evidence/workflow-1.json": workflow("off", drain="drain_failure"),
         },
     )
+
+
+def sealed_sender(
+    path: Path, spec: dict[str, Any], *, missed: tuple[int, int] | None = None
+) -> list[dict[str, Any]]:
+    """Write a closed sender journal; `missed=(sequence, lateness_ns)` refuses that offer early."""
+    from j2_checked_cut_fixture import ORIGIN, make_plan
+    from j2_schedule import schedule_slots, sender_report
+
+    assert spec["origin_ns"] == ORIGIN
+    slots = list(schedule_slots(spec))
+    plan = make_plan(spec, slots)
+    encode = j9a_workflow.json_bytes
+    schema = spec["dispatch_journal"]
+    schedule_sha = j9a_workflow.sha(path / "schedule.json")
+    prefix = [
+        encode(
+            {
+                "event": "plan",
+                "plan": plan,
+                "schema": schema,
+                "schedule_sha256": schedule_sha,
+                "origin_ns": ORIGIN,
+            }
+        )
+    ]
+    outcomes: list[bytes] = []
+
+    def flush(batch: int, at: int) -> bytes:
+        return encode(
+            {
+                "event": "flush",
+                "batch": batch,
+                "sync_entry_ns": at,
+                "sync_return_ns": at,
+                "directory_sync_return_ns": at,
+                "lock_acquired_ns": None,
+            }
+        )
+
+    for number, (row, (at, cutoff)) in enumerate(zip(plan["rows"], slots, strict=True)):
+        key = row["key"]
+        row["outcome"] = "NOT_SENT"
+        request = encode(row["request"]).rstrip(b"\n")
+        prefix.append(
+            encode(
+                {
+                    "event": "intent",
+                    "sequence": number,
+                    "key": key,
+                    "workflow_id": key,
+                    "at_ns": at - ORIGIN,
+                    "cutoff_ns": cutoff - ORIGIN,
+                    "request_sha256": hashlib.sha256(request).hexdigest(),
+                    "prepared_ns": -5 * SECOND,
+                }
+            )
+        )
+        batch = number // 64 + 1
+        if missed is not None and number == missed[0]:
+            late = at - ORIGIN + missed[1]
+            outcomes.append(
+                encode(
+                    {
+                        "event": "outcome",
+                        "batch": batch,
+                        "sequence": number,
+                        "key": key,
+                        "acknowledged_workflow_id": None,
+                        "dispatch_intent_ns": late,
+                        "transport_entry_ns": None,
+                        "request_written_ns": None,
+                        "completed_ns": None,
+                        "refusal_ns": late,
+                        "in_flight_at_release": 0,
+                        "write_callbacks": 0,
+                        "status": 0,
+                        "outcome": "unsent",
+                        "error": "missed-deadline",
+                    }
+                )
+            )
+            continue
+        outcomes.append(
+            encode(
+                {
+                    "event": "outcome",
+                    "batch": batch,
+                    "sequence": number,
+                    "key": key,
+                    "acknowledged_workflow_id": key,
+                    "dispatch_intent_ns": at - ORIGIN,
+                    "transport_entry_ns": at - ORIGIN,
+                    "request_written_ns": at - ORIGIN,
+                    "completed_ns": at - ORIGIN + 1,
+                    "refusal_ns": None,
+                    "in_flight_at_release": 1,
+                    "write_callbacks": 1,
+                    "status": 201,
+                    "outcome": "accepted",
+                    "error": "",
+                }
+            )
+        )
+        if number % 64 == 63 or number == len(slots) - 1:
+            outcomes.append(flush(batch, at - ORIGIN + 1))
+    # The header must bind the final immutable NOT_SENT plan.
+    prefix[0] = encode(
+        {
+            "event": "plan",
+            "plan": plan,
+            "schema": schema,
+            "schedule_sha256": schedule_sha,
+            "origin_ns": ORIGIN,
+        }
+    )
+    precommitted = b"".join(prefix)
+    seals = encode(
+        {
+            "event": "precommit",
+            "count": len(slots),
+            "sha256": hashlib.sha256(precommitted).hexdigest(),
+        }
+    )
+    suffix = b"".join([flush(0, -4 * SECOND), *outcomes])
+    closed = encode(
+        {"event": "closed", "count": len(slots), "sha256": hashlib.sha256(suffix).hexdigest()}
+    )
+    raw = precommitted + seals + suffix + closed
+    (path / "sender-journal.jsonl").write_bytes(raw)
+    skipped = None if missed is None else missed[0]
+    committed = [row["key"] for i, row in enumerate(plan["rows"]) if i != skipped]
+    report = sender_report(raw, spec, committed, schedule_sha256=schedule_sha)
+    j9a_workflow.write(path / "sender-report.json", report)
+    assert report["closed"] and not report["outside_slot"] and not report["torn_suffix"]
+    assert report["offered"] == 21_002
+    if missed is None:
+        assert not report["timing_exceptions"] and report["all_accepted_verdict"] == "PASS"
+    return plan["rows"]
+
+
+def test_single_missed_deadline_fails_the_j2_sender_gate_for_q7_and_q8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The q7 stop: 21,001 of 21,002 offers sent and admitted, one refused 42.735331 ms late.
+
+    J9a imports J2's sender-validity rule unchanged, so q8 must fail on the same fixture.
+    """
+    import inspect
+
+    from j2_checked_cut_fixture import ORIGIN
+    from j2_qualification_evidence import file_record
+
+    spec = j9a_workflow.schedule("j9a-q8-aaaaaaaa", 1, "on", "j2-harness", ORIGIN)
+    arm = tmp_path / "arm"
+    j9a_workflow.write(arm / "schedule.json", spec)
+    sealed_sender(arm, spec, missed=(17_542, 42_735_331))
+    sender = j9a_workflow.read(arm / "sender-report.json")
+    (exception,) = sender["timing_exceptions"]
+    assert exception["reason"] == exception["error"] == "missed-deadline"
+    assert exception["outcome"] == "unsent" and exception["sequence"] == 17_542
+    assert exception["recorded_intent_lateness_ns"] == 42_735_331
+    assert sender["explicitly_unsent"] == [exception["key"]]
+    assert len(sender["sent_keys"]) == len(sender["durable_admissions"]) == 21_001
+    assert sender["all_accepted_verdict"] == "FAIL" and sender["offered"] == 21_002
+    # Pin the J2 rule that J9a imports: any timing exception invalidates the sender.
+    assert "timing_exceptions" in inspect.getsource(
+        j9a_workflow.tool("j2_integrated_evidence").summarize_episode
+    )
+    j9a_workflow.write(arm / "drain-result.json", {"admitted": 21_001})
+    j9a_workflow.write(arm / "snapshot.json", {})
+    j9a_workflow.write(arm / "recomputed-checker.json", {"verdict": "PASS"})
+    j9a_workflow.write(
+        arm / "independent-checker.json",
+        {"verdict": "PASS", "identities": 21_001, "snapshot": file_record(arm / "snapshot.json")},
+    )
+    for cut in ("before", "after"):
+        (arm / f"relay-{cut}.prom").write_text("# TYPE durable_j9a_relay_stage_seconds histogram\n")
+    monkeypatch.setattr(
+        j9a_workflow.tool("j2_integrated_evidence"),
+        "summarize_episode",
+        # J2's verdict for this sender: any timing exception leaves the sender invalid.
+        lambda _: {"sender_valid": not sender["timing_exceptions"], "cohorts": {}},
+    )
+    with pytest.raises(ValueError, match="invalid J2 sender"):
+        j9a_workflow.replay_episode(arm, "on", tmp_path)
+
+
+def test_q6_shaped_step_stop_flows_through_hosted_packet_and_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from j2_checked_cut_fixture import ORIGIN
+    from j2_control_evidence import gates_samples
+    from j2_measure_telemetry import cell_samples
+    from j2_offline import bins_gate, utc_ns
+    from j2_qualification_evidence import file_record
+
+    head = "a" * 40
+    source = tmp_path / "stopped"
+    out = source / "evidence"
+    gap = 5_934_521_000
+    spec = j9a_workflow.schedule(CAMPAIGN, 2, "off", "j2-harness", ORIGIN)
+
+    def perform(job: j9a_hosted.Job) -> None:
+        job.driver = FakeDriver(out / "profile")
+        job.stage, job.pending = "workflow-off", ["off"]
+        arm = out / "profile/workflow-arm-2"
+        job.driver.output = arm
+        j9a_workflow.write(out / "workflow-1.json", workflow("on"))
+        j9a_workflow.write(arm / "schedule.json", spec)
+        plan = sealed_sender(arm, spec)
+        raw = step_series(spec, gap)
+        j9a_workflow.write(arm / "prometheus-samples.json", raw)
+        j9a_workflow.write(arm / "cell-scrape-evidence.json", cell_samples(raw, spec))
+        residual = {
+            "classification": "drain_failure",
+            "check_status": "PASS",
+            "drain_seconds": 600,
+            "admitted": 21_002,
+            "succeeded": 21_002,
+            "unpublished": 7460,
+            "claimed": 0,
+        }
+        j9a_workflow.write(arm / "drain-result.json", residual)
+        j9a_workflow.write(arm / "snapshot.json", {})
+        j9a_workflow.write(
+            arm / "independent-checker.json",
+            {
+                "verdict": "PASS",
+                "identities": 21_002,
+                "snapshot": file_record(arm / "snapshot.json"),
+            },
+        )
+        j9a_workflow.write(arm / "recomputed-checker.json", {"verdict": "PASS"})
+        for cut in ("before", "after"):
+            (arm / f"relay-{cut}.prom").write_text(
+                "# TYPE durable_j9a_relay_stage_seconds histogram\n"
+            )
+        first, last = spec["hold_end_ns"], spec["stop_ns"]
+        rows = []
+        for item in plan[13_702:]:
+            at = utc_ns(item["scheduled_at"])
+            rows.append(
+                {
+                    "workflow_id": item["key"],
+                    "scheduled_ns": at,
+                    "status": "observed",
+                    "terminal_state": "SUCCEEDED",
+                    "raw_end_to_end_ns": 1,
+                    "terminal_ns": at + 1 if len(rows) < 2749 else last + 1,
+                }
+            )
+        gate = bins_gate(rows, gates_samples(raw), first, last, True, checked_expiry=True)
+        assert len(rows) == 7300 and all(row["samples"] for row in gate["bins"])
+        assert gate["status"] == "invalid_gate_inputs" and gate["maximum_sample_gap_ns"] == gap
+        cohort = {
+            "offered": len(rows),
+            "admitted": len(rows),
+            "checked_success": len(rows),
+            "in_window_success": [row["workflow_id"] for row in rows if row["terminal_ns"] < last],
+            "gate": gate,
+        }
+        # Reuse J2's sender and complete-sample gate with a synthetic checked cohort.
+        monkeypatch.setattr(
+            j9a_workflow.tool("j2_integrated_evidence"),
+            "summarize_episode",
+            lambda _: {"sender_valid": True, "cohorts": {"step": cohort}},
+        )
+        j9a_workflow.replay_episode(
+            arm,
+            "off",
+            out,
+            identity={
+                "campaign": CAMPAIGN,
+                "head": head,
+                "kind": "pair",
+                "job": 2,
+                "arm_index": 2,
+            },
+        )
+
+    monkeypatch.setenv("J9A_STARTED", str(int(time.time())))
+    monkeypatch.setattr(j9a_hosted, "admission", lambda _: head)
+    monkeypatch.setattr(j9a_hosted.Job, "perform", perform)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_hosted.py",
+            "--kind",
+            "pair",
+            "--job",
+            "2",
+            "--campaign",
+            CAMPAIGN,
+            "--reviewed-head",
+            head,
+            "--j2-source",
+            str(tmp_path),
+            "--output",
+            str(out),
+            "--scratch",
+            str(tmp_path / "scratch"),
+        ],
+    )
+    assert j9a_hosted.main() == 1
+    status = j9a_workflow.read(out / "status.json")
+    assert status["status"] == "INVALID" and status["reason"] == "J9A_STEP_GATE_INVALID", (
+        "J9A_MUT_STEP_STATUS"
+    )
+    assert status["mode"] == "off" and status["arm_verdict"] == "incomplete"
+    assert status["unstarted_cells"] == [] and status["cleanup_verified"] is True
+    stop = j9a_workflow.read(out / "stop.json")
+    assert stop["stage"] == "workflow-off" and stop["cleanup_verified"] is True
+    assert any(row["source"].startswith("closeout:diagnostics") for row in stop["errors"])
+    step = stop["step_stop"]
+    assert step["schema"] == "j9a.step-stop.v1" and step["j2_status"] == "invalid_gate_inputs"
+    assert step["run_id"] == spec["run_id"] and step["cohort"] == "step"
+    assert [step["start_ns"], step["end_ns"]] == [spec["hold_end_ns"], spec["stop_ns"]]
+    assert step["health_count_window_ns"] == [spec["origin_ns"], spec["stop_ns"]]
+    assert step["gate_maximum_gap_ns"] == gap and step["allowed_maximum_gap_ns"] == 5 * SECOND
+    assert [
+        step[k] for k in ("offered", "admitted", "checked_success", "in_window_success_count")
+    ] == [7300, 7300, 7300, 2749]
+    assert step["failed_queries"] == 4 and step["failed_scrapes"] == 0
+    assert step["unavailable_inputs"] == []
+    assert set(step["affected_series"]) == step["series"].keys()
+    assert all(row == {"maximum_gap_ns": gap, "empty_bins": []} for row in step["series"].values())
+    packet = tmp_path / "j9a-pair-123-2.zip"
+    j9a_packet.pack(source, packet)
+    with zipfile.ZipFile(packet) as archive:
+        assert not {"verdict.json", "evidence/workflow-2.json", "evidence/index.json"}.intersection(
+            archive.namelist()
+        )
+    sibling1, sibling3 = [pair_packet(tmp_path, job, on_ms=100, off_ms=800) for job in (1, 3)]
+    report_path = tmp_path / "report.json"
+    packets = [sibling1, packet, sibling3, bridge_packet(tmp_path)]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_report.py",
+            "--campaign",
+            CAMPAIGN,
+            "--out",
+            str(report_path),
+            *[arg for path in packets for arg in ("--packet", str(path))],
+        ],
+    )
+    assert j9a_report.main() == 0
+    report = j9a_workflow.read(report_path)
+    invalid = report["packets"][1]
+    assert invalid["step_stop"] == step, "J9A_MUT_REPORT_STOP"
+    assert invalid["completed_workflow_arms"][0]["mode"] == "on"
+    assert invalid["checked_residual"]["unpublished"] == 7460
+    assert report["campaign_disposition"]["gain_claim"] == "WITHHELD"
+    assert report["campaign_disposition"]["bridge"] == "valid"
+    assert [row["state"] for row in report["campaign_disposition"]["pairs"]] == [
+        "valid_passing",
+        "invalid",
+        "valid_passing",
+    ]
+    printed = capsys.readouterr().out
+    for text in (
+        "pair job 2 off arm 2 step status invalid_gate_inputs",
+        "5934521000 ns",
+        "allowed 5000000000 ns",
+        "j2_unpublished",
+        "empty bins []",
+        "failed queries 4, failed scrapes 0",
+        "!/evidence/profile/workflow-arm-2/",
+    ):
+        assert text in printed
+
+    monkeypatch.setattr(j9a_packet, "CAP", 16 << 10)
+    bounded = tmp_path / "bounded.zip"
+    with pytest.raises(ValueError, match="compressed evidence cap"):
+        j9a_packet.pack(source, bounded)
+    partial = j9a_report.report_packet(bounded, CAMPAIGN)
+    assert partial["step_stop"] == step and partial["detail"]["status"]["bounded"] is True
+    assert partial["checked_residual"]["unpublished"] == 7460
+    assert partial["completed_workflow_arms"][0]["mode"] == "on"
+
+
+def test_pre_measurement_stop_is_reported_outside_measured_packets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packet = write_zip(
+        tmp_path / "j9a-observer-qualification-123-0.zip",
+        {
+            "evidence/status.json": {
+                "status": "STOPPED",
+                "kind": "observer-qualification",
+                "job": 0,
+            },
+            "evidence/stop.json": {"detail": "budget forecast refused the second observer arm"},
+        },
+    )
+    destination = tmp_path / "report.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "j9a_report.py",
+            "--campaign",
+            CAMPAIGN,
+            "--packet",
+            str(packet),
+            "--out",
+            str(destination),
+        ],
+    )
+    assert j9a_report.main() == 0
+    report = j9a_workflow.read(destination)
+    assert report["packets"] == [] and report["qualification_stops"][0]["job"] == 0
+    claim = report["campaign_disposition"]
+    assert claim["gain_claim"] == "WITHHELD" and claim["bridge"] == "unperformed"
+    assert [row["state"] for row in claim["pairs"]] == ["unperformed"] * 3
+    assert "budget forecast refused" in claim["withheld_reasons"][0]
 
 
 def test_pair_above_the_floor_is_valid_and_passing(tmp_path: Path) -> None:

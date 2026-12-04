@@ -53,6 +53,12 @@ from dur053_k6_registry import read_registry
 
 STOP_TIMEOUT = "10"
 SAMPLE_INTERVAL = 0.25
+# Registered bound for the leader-path readiness wait that precedes the
+# single-shot post-restart verdict read (R433).
+LEADERSHIP_INTERVAL = 0.25
+LEADERSHIP_DEADLINE = 30.0
+LEADERSHIP_JOURNAL = "kafka-leadership-attempts.jsonl"
+LEADERSHIP_CLASSES = ("ok", "retriable", "fatal")
 PG_HEALTH = """SELECT jsonb_build_object('postmaster_start', pg_postmaster_start_time(),
     'backend_pid', pg_backend_pid(), 'read_only', current_setting('transaction_read_only'));"""
 PG_BACKENDS = """
@@ -473,6 +479,146 @@ class F2Smoke(F1aSmoke):
 
     def engine_topics(self) -> dict:
         return {topic: self.kafka(topic) for topic in (EVENTS, TASKS)}
+
+    def kafka_leaders(self, topic: str, attempt: int) -> dict:
+        """One leader-path readiness sample: per partition, a leader dial and one offsets request.
+
+        The offsets are journaled for audit only. They never reach a verdict.
+        """
+        stage = "F2_KAFKA_LEADERS"
+        started = time.time_ns()
+        exit_status: int | None = None
+        stderr = b""
+        failure = None
+        partitions: list[dict] = []
+        outcome = {"class": "fatal", "error_code": -1, "error": ""}
+
+        def capture_status(status: int | None, output: bytes) -> None:
+            nonlocal exit_status, stderr
+            exit_status, stderr = status, output
+
+        try:
+            try:
+                value = json.loads(
+                    self.command(
+                        stage,
+                        str(self.kafka_probe),
+                        "-broker",
+                        self.broker + ":19092",
+                        "-topic",
+                        topic,
+                        "-leaders",
+                        "-timeout",
+                        "2s",
+                        timeout=4,
+                        capture_status=capture_status,
+                    )
+                )
+                partitions = value["partitions"]
+                outcome = {key: value[key] for key in ("class", "error_code", "error")}
+                ready = value["ready"] is True and value["topic"] == topic
+                require(
+                    outcome["class"] in LEADERSHIP_CLASSES
+                    and ready == (outcome["class"] == "ok")
+                    and (not ready or bool(partitions)),
+                    stage + "_OUTPUT_INVALID",
+                )
+            except SmokeFailure as error:
+                failure = self.evidence.safe_reason(error)
+                if not failure.startswith(stage):
+                    raise
+                outcome = {"class": "fatal", "error_code": -1, "error": failure}
+            except (ValueError, KeyError, TypeError):
+                failure = stage + "_OUTPUT_INVALID"
+                outcome = {"class": "fatal", "error_code": -1, "error": failure}
+        finally:
+            self.journal_kafka_attempt(
+                LEADERSHIP_JOURNAL,
+                {
+                    "step": self.evidence.current_step,
+                    "topic": topic,
+                    "attempt": attempt,
+                    "started_ns": started,
+                    "finished_ns": time.time_ns(),
+                    "exit_status": exit_status,
+                    "class": outcome["class"],
+                    "error_code": outcome["error_code"],
+                    "error": outcome["error"],
+                    "partitions": partitions,
+                    "stderr": "",
+                    "failure": failure,
+                },
+                stderr,
+            )
+        return {
+            "topic": topic,
+            "class": outcome["class"],
+            "error_code": outcome["error_code"],
+            "error": outcome["error"],
+            "exit_status": exit_status,
+            "failure": failure,
+        }
+
+    def await_engine_leaders(self) -> dict:
+        """Wait until every engine partition answers on its leader path.
+
+        Only retriable outcomes (Kafka errors 5 and 6, a refused or reset
+        connection) are retried within the registered bound. Any other outcome
+        fails at once. Nothing read here feeds the verdict.
+        """
+        started = time.time_ns()
+        limit = time.monotonic() + LEADERSHIP_DEADLINE
+        rounds: list[dict] = []
+        outcome = "timeout"
+        unexpected: dict = {}
+        try:
+            while True:
+                rows = [self.kafka_leaders(topic, len(rounds) + 1) for topic in (EVENTS, TASKS)]
+                rounds.append({"attempt": len(rounds) + 1, "topics": rows})
+                bad = next((row for row in rows if row["class"] == "fatal"), None)
+                if bad is not None:
+                    outcome, unexpected = "unexpected", bad
+                    break
+                if all(row["class"] == "ok" for row in rows):
+                    outcome = "ready"
+                    break
+                if time.monotonic() >= limit:
+                    break
+                time.sleep(LEADERSHIP_INTERVAL)
+        finally:
+            summary = {
+                "bound": {
+                    "interval_seconds": LEADERSHIP_INTERVAL,
+                    "deadline_seconds": LEADERSHIP_DEADLINE,
+                    "topics": [EVENTS, TASKS],
+                    "journal": LEADERSHIP_JOURNAL,
+                    "predicate": "per partition: leader dial and one offsets request only",
+                    "retriable": ["kafka error 5", "kafka error 6", "connection refused or reset"],
+                },
+                "started_ns": started,
+                "finished_ns": time.time_ns(),
+                "outcome": outcome,
+                "ready": outcome == "ready",
+                "rounds": rounds,
+            }
+            self.retain("restart-leadership", summary)
+        evidence = f"evidence={self.cell_id}-restart-leadership.json"
+        if outcome == "unexpected":
+            raise SmokeFailure(
+                f"F2_KAFKA_LEADERSHIP_UNEXPECTED topic={unexpected['topic']} "
+                f"code={unexpected['error_code']} reason={unexpected['error'][:200]!r} {evidence}"
+            )
+        if outcome != "ready":
+            raise SmokeFailure(f"F2_KAFKA_LEADERSHIP_TIMEOUT attempts={len(rounds)} {evidence}")
+        return summary
+
+    def post_restart_marks(self) -> dict:
+        # The recovery probe proves leadership only for its own topic. Establish
+        # that every engine partition answers on its leader path before the
+        # verdict read. That read stays single-shot and fails exactly as before,
+        # and nothing the wait reads is used by it.
+        self.await_engine_leaders()
+        return self.engine_topics()
 
     def sender(self, stack: ExitStack) -> LineProcess:
         sender = LineProcess(
@@ -918,7 +1064,7 @@ class F2Smoke(F1aSmoke):
                 else:
                     detail.update(
                         broker_process=[old_broker, self.broker_process()],
-                        marks=[old_marks, self.engine_topics()],
+                        marks=[old_marks, self.post_restart_marks()],
                         pending_cut=pending_cut,
                         probe_topic=self.probe_topic,
                     )

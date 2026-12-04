@@ -15,6 +15,7 @@ import (
 	"durable-agent-execution-engine/internal/invariants"
 	j10 "durable-agent-execution-engine/internal/j10promotion"
 	"durable-agent-execution-engine/internal/j7fences"
+	"durable-agent-execution-engine/internal/restoreledger"
 	"durable-agent-execution-engine/internal/state"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +30,7 @@ func (d *promotionCell) KillPrimary(ctx context.Context, n j10.Node) error {
 	if err != nil {
 		return err
 	}
+	d.resourceProbe.promotionPrimaryID.Store(&n.ID)
 	d.resourceProbe.sourceKillRequestedNS.Store(requested)
 	raw, err := d.h.docker(ctx, "container", "kill", "--signal=KILL", n.ID)
 	if err != nil || stringTrim(raw) != n.ID {
@@ -122,7 +124,7 @@ func (d *promotionCell) Promote(ctx context.Context, n j10.Node) (j10.PromotedOb
 	if _, err := d.standby.Exec(ctx, "CHECKPOINT"); err != nil {
 		return p, err
 	}
-	if err := checkEngineMigrations(ctx, d.standby, 23); err != nil {
+	if err := checkEngineMigrations(ctx, d.standby); err != nil {
 		return p, err
 	}
 	var err error
@@ -207,6 +209,7 @@ func (d *promotionCell) SwitchWriter(ctx context.Context, n j10.Node) (j10.Promo
 	if err := d.apps.startRuntime(ctx, true); err != nil {
 		return p, false, err
 	}
+	d.captureMarkerNamespaces(ctx, "target")
 	var err error
 	d.targetStore, err = d.store(ctx, true)
 	if err != nil {
@@ -228,12 +231,12 @@ func (d *promotionCell) VerifyFirstWrite(ctx context.Context, p j10.PromotedObse
 	return j10.ReadNewWrite(ctx, d.targetStore.Pool(), d.apps.markerNamespace, m.WorkflowID, p)
 }
 func (d *promotionCell) VerifyTerminal(ctx context.Context) error {
-	d.stage = "challenge-old-owner"
+	d.stage, d.subStep = "challenge-old-owner", j10.CellExecute
 	if err := d.challengeOwner(ctx); err != nil {
 		return err
 	}
 	if d.isLost() {
-		d.stage = "challenge-old-worker"
+		d.stage, d.subStep = "challenge-old-worker", j10.CellExecute
 		if err := d.challengeWorker(ctx); err != nil {
 			return err
 		}
@@ -241,12 +244,12 @@ func (d *promotionCell) VerifyTerminal(ctx context.Context) error {
 		return err
 	}
 	if d.effects.Trial != nil {
-		d.stage = "check-effect-admission"
+		d.stage, d.subStep = "check-effect-admission", j10.CellExecute
 		if err := d.reconcileEffect(ctx); err != nil {
 			return err
 		}
 	}
-	d.stage = "reconcile-terminal"
+	d.stage, d.subStep = "reconcile-terminal", j10.CellExecute
 	if err := d.advanceProbe(ctx); err != nil {
 		return err
 	}
@@ -270,10 +273,10 @@ func (d *promotionCell) challengeOwner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	old := d.fences.Source.Lease
+	old := restoreledger.LeaseRef(d.baseLease.Ref())
 	d.fences.Reissue = "reissue-owner"
 	if d.isLost() {
-		old = d.fences.Lost.Source.Lease
+		old = restoreledger.LeaseRef(d.lostLease.Ref())
 		a := d.agent
 		if d.cell.Cut == j10.LostDifferent {
 			a, err = startSchedulerAgent(d.runContext)
@@ -294,13 +297,26 @@ func (d *promotionCell) challengeOwner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	d.fences.Stale, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, old, "stale-owner")
+	return d.challengeOwnerWrites(ctx, p, old)
+}
+
+type promotionOwnerChallenger interface {
+	ChallengePromotionOwner(context.Context, j7fences.Scope, j7fences.Database, restoreledger.LeaseRef, string, func(string)) (j7fences.PromotionMutation, error)
+}
+
+func (d *promotionCell) challengeOwnerWrites(ctx context.Context, p promotionOwnerChallenger, old restoreledger.LeaseRef) error {
+	var err error
+	d.fences.Stale, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, old, "stale-owner", func(step string) {
+		d.subStep = j10.CellStep("stale-" + step)
+	})
 	if err != nil {
-		return err
+		return j10.OperationError("held probe owner challenge failed at "+string(d.subStep), err)
 	}
-	live := d.fences.Stale.Before.Lease
-	d.fences.Fresh, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, live, "fresh-owner")
-	return err
+	live := restoreledger.LeaseRef(d.freshLease.Ref())
+	d.fences.Fresh, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, live, "fresh-owner", func(step string) {
+		d.subStep = j10.CellStep("fresh-" + step)
+	})
+	return j10.OperationError("held probe owner challenge failed at "+string(d.subStep), err)
 }
 func (d *promotionCell) challengeWorker(ctx context.Context) error {
 	if err := d.createProbeAttempt(ctx, d.targetStore, d.freshLease); err != nil {
@@ -312,29 +328,62 @@ func (d *promotionCell) challengeWorker(ctx context.Context) error {
 	}
 	l := d.fences.Lost
 	l.Replacement = "replacement-claim"
+	d.subStep = j10.CellClaim
 	c, err := p.ClaimPromotionWorker(ctx, d.scope, d.workerControl(), d.topo.Standby.Name, l.Replacement, 1)
 	if err != nil {
-		return err
+		return promotionWorkerError("claim the replacement L1 attempt", err)
 	}
 	if err = j7fences.RetainPromotionTokens(d.p.secret, d.lostClaim, c); err != nil {
 		return err
 	}
+	d.subStep = j10.CellResultSubmission
 	l.Stale, err = p.ChallengePromotionWorker(ctx, d.scope, d.newDB, d.workerControl(), d.lostClaim, json.RawMessage(`{"result":"old"}`), "stale-worker")
 	if err != nil {
-		return err
+		return promotionWorkerError("observe the lost worker result", err)
 	}
 	l.Fresh, err = p.ChallengePromotionWorker(ctx, d.scope, d.newDB, d.workerControl(), c, json.RawMessage(`{"result":"fresh"}`), "fresh-worker")
-	return err
+	return promotionWorkerError("observe the replacement worker result", err)
+}
+
+func promotionWorkerError(message string, err error) error {
+	var failure *j7fences.PromotionWorkerError
+	if errors.As(err, &failure) {
+		message = failure.Error()
+	}
+	return j10.OperationError(message, err)
 }
 func (d *promotionCell) completeProbe(ctx context.Context) error {
-	if err := d.createProbeAttempt(ctx, d.targetStore, d.freshLease); err != nil {
+	return d.completeProbeUsing(ctx, d.targetStore)
+}
+
+func (d *promotionCell) completeProbeUsing(ctx context.Context, store promotionProbeStore) error {
+	d.stage = stageCompleteProbe
+	if err := d.createProbeAttempt(ctx, store, d.freshLease); err != nil {
 		return err
 	}
-	c, _, err := claimFixture(ctx, d.apps.control, d.scope.Workflow, d.scope.Node, 0, 1)
+	d.subStep = j10.CellClaim
+	c, _, err := claimFixture(ctx, d.apps.control, d.scope.Workflow, d.scope.Node, d.scope.Iteration, 1)
 	if err != nil {
 		return err
 	}
-	return resultFixture(ctx, d.apps.control, d.scope.Workflow, d.scope.Node, 0, c, d.work.submission("l1").Input)
+	d.subStep = j10.CellResultSubmission
+	scope := d.scope
+	status, response, err := submitFixtureResult(ctx, d.apps.control, scope.Workflow, scope.Node, scope.Iteration, c, d.work.submission("l1").Input)
+	if err != nil {
+		return err
+	}
+	var receipt state.ResultReceipt
+	if err = json.Unmarshal(response, &receipt); err != nil {
+		return fixtureWorkerError("result", status, "MALFORMED_SUCCESS", "", err)
+	}
+	if receipt.WorkflowID != scope.Workflow || receipt.NodeID != scope.Node || receipt.Iteration != scope.Iteration ||
+		receipt.AttemptState != state.AttemptSucceeded || receipt.Disposition != state.ResultAccepted {
+		return fixtureWorkerError("result", status, "MALFORMED_SUCCESS", "", nil)
+	}
+	if receipt.AttemptNumber != c.Attempt {
+		return fixtureWorkerError("result", status, "WRONG_ATTEMPT", "", nil)
+	}
+	return nil
 }
 func (d *promotionCell) advanceProbe(ctx context.Context) error {
 	if err := d.targetStore.ReleaseLease(ctx, leaseRef(d.freshLease)); err != nil {
@@ -384,13 +433,21 @@ func (d *promotionCell) verifyTopologyBinding(ctx context.Context) error {
 	}{{d.topo.Primary, sourceRole}, {d.topo.Standby, targetRole}} {
 		docker := localDocker{run: d.h.run}
 		c, err := docker.container(ctx, row.n.ID)
-		if err != nil || c.ID != row.n.ID || c.Image != d.pgImage || c.RestartCount != 0 || !runningSource(c.State) ||
+		if err != nil {
+			return j10.OperationError("inspect the exact "+row.role+" topology container", err)
+		}
+		if c.ID != row.n.ID || c.Image != d.pgImage || c.RestartCount != 0 || !runningSource(c.State) ||
 			!matchesLabels(c.Config.Labels, d.h.dependencyLabels(d.cell.ID, row.role)) {
-			return fmt.Errorf("the exact %s topology identity drifted", row.role)
+			const message = "observed container state, image or ownership differs from the registered topology"
+			return j10.OperationError(message, fmt.Errorf("the exact %s topology identity drifted", row.role))
 		}
 		ids, err := docker.refs(ctx, row.n.Volume)
-		if err != nil || len(ids) != 1 || ids[0] != row.n.ID {
-			return errors.New("database volume has an unregistered holder")
+		if err != nil {
+			return j10.OperationError("list holders of the owned "+row.role+" volume", err)
+		}
+		if len(ids) != 1 || ids[0] != row.n.ID {
+			const message = "database volume has an unregistered holder"
+			return j10.OperationError(message, errors.New(message))
 		}
 	}
 	return nil

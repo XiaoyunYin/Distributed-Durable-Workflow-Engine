@@ -33,3 +33,6 @@ experiments/portfolio/k8s-recovery/k4-v1/**/payload/*.tar.xz binary
 
 # J7 projected evidence is indexed by the original artifact bytes.
 experiments/portfolio/postgres-restore/j7-*/** -text
+
+# J17 hosted TLC record is hashed as raw artifact bytes.
+experiments/portfolio/lease-fencing-model/47268283150/** -text

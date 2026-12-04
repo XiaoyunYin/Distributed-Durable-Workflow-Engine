@@ -19,6 +19,7 @@ from kafka.errors import RequestTimedOutError
 from kafka.protocol.admin import CreateTopicsResponse
 
 from deploy.j4 import campaign, diagnostics
+from deploy.j4 import cells as cells_module
 from deploy.j4 import host as host_module
 from deploy.j4.cells import CELL_SETUP_SECONDS, Cell
 from deploy.j4.diagnostics import (
@@ -1273,6 +1274,175 @@ def test_health_waits_for_a_role_that_binds_its_port_late(monkeypatch, tmp_path,
         later - earlier >= FORWARD_RESTART_INTERVAL_NS
         for earlier, later in zip(start_times[1:], start_times[2:], strict=False)
     )
+
+
+class ReplacementWindow:
+    """A fake kill arm: the worker container is replaced and listens later, on a fake clock."""
+
+    old_session, new_session = "session-old", "session-new"
+
+    def __init__(self, monkeypatch, tmp_path, host, *, running_at, serving_at, stale_until=None):
+        self.clock = 100 * SECOND
+        self.kill_ns = self.clock
+        self.running_at, self.serving_at = running_at * SECOND, round(serving_at * SECOND)
+        self.stale_until = None if stale_until is None else stale_until * SECOND
+        self.processes, self.start_times, self.requests = [], [], []
+        host.deadline_ns = 1000 * SECOND
+        host.cmd = lambda *args, **options: ""
+        fake_time = SimpleNamespace(monotonic_ns=lambda: self.clock, sleep=self.sleep)
+        monkeypatch.setattr(host_module, "time", fake_time)
+        monkeypatch.setattr(cells_module, "time", fake_time)
+        monkeypatch.setattr(cells_module, "boundary_ready", lambda *_: True)
+        monkeypatch.setattr(Topology, "snapshot", lambda topology: {"db": {}})
+        monkeypatch.setattr(Topology, "traces", lambda topology: {"stub": []})
+        monkeypatch.setattr(Topology, "object", self.pod)
+        monkeypatch.setattr(Topology, "verify_worker", lambda topology, health: None)
+        monkeypatch.setattr(subprocess, "Popen", self.popen)
+        monkeypatch.setattr(subprocess, "run", self.run)
+        monkeypatch.setattr(host_module, "request", self.request)
+        self.out = tmp_path / "evidence"
+        self.out.mkdir()
+        overlay = Overlay(
+            NS, NS, "C1", "j4-health", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+        )
+        self.stack = ExitStack()
+        self.topology = Topology(host, overlay, self.out, self.stack)
+        self.topology.forward("worker")
+        self.cell = Cell(self.topology, {"cell": NS, "arm": "C1", "repeat": 1})
+
+    def sleep(self, seconds):
+        self.clock += round(seconds * SECOND)
+
+    def since_kill(self):
+        return self.clock - self.kill_ns
+
+    def popen(self, args, *, stdin, stdout, stderr, **_):
+        process = SimpleNamespace(stdin=stdin, exit_code=None)
+        process.poll = lambda: process.exit_code
+        process.terminate = lambda: setattr(process, "exit_code", 0)
+        process.wait = lambda _: process.exit_code
+        self.processes.append(process)
+        self.start_times.append(self.clock)
+        stdout.write(f"Forwarding from 127.0.0.1:{40000 + len(self.processes)}\n".encode())
+        stdout.flush()
+        stderr.write(f"forward {len(self.processes)} stderr\n".encode())
+        stderr.flush()
+        return process
+
+    def run(self, args, **_):
+        assert args[0] == "sudo"
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def pod(self, kind, name, **_):
+        assert (kind, name) == ("pod", "worker")
+        replaced = self.since_kill() >= self.running_at
+        status = {
+            "containerID": "containerd://new" if replaced else "containerd://old",
+            "state": {"running": {"startedAt": "now"}}
+            if replaced
+            else {"terminated": {"exitCode": 137}},
+            "lastState": {"terminated": {"exitCode": 137, "containerID": "containerd://old"}},
+        }
+        return {"status": {"containerStatuses": [status]}}
+
+    def request(self, port, path, *, timeout, on_status):
+        assert path == "/healthz" and 0 < timeout <= 1
+        self.requests.append((port, self.since_kill()))
+        process = self.processes[port - 40001]
+        if process.exit_code is not None:
+            raise ConnectionRefusedError("local forward port is closed")
+        if self.since_kill() < self.serving_at:
+            # kubectl exits when the pod refuses the connection it was asked to carry.
+            process.exit_code = 1
+            raise ConnectionRefusedError("lost connection to pod")
+        on_status(200)
+        stale = self.stale_until is not None and self.since_kill() < self.stale_until
+        return 200, {"process_session": self.old_session if stale else self.new_session}
+
+    def cut(self):
+        with self.stack:
+            self.cell.cut({"process_session": self.old_session}, ("old", 9813, "start"))
+        return self.cell.run["cut"]
+
+
+def test_replacement_wait_revives_the_forward_the_kill_terminated(monkeypatch, tmp_path, host):
+    """The pod refuses the first poll after SIGKILL, so the worker forward exits (R487)."""
+    window = ReplacementWindow(monkeypatch, tmp_path, host, running_at=1, serving_at=2.78)
+    cut = window.cut()
+    assert cut["new_container"] == "new" and cut["new_session"] == window.new_session
+    assert cut["ready_ns"] - cut["death_ns"] <= 18 * SECOND
+    forward = cut["replacement_forward"]
+    # The caller's forward died on the first refusal and each restart died until 2.78 s.
+    assert forward["live_at_kill"] == 0
+    assert forward["restarts"] == len(window.processes) - 1 >= 2
+    assert forward["started_in_window"] == list(range(1, len(window.processes)))
+    assert window.requests[0][0] == 40001
+    assert window.requests[-1][0] == 40000 + len(window.processes)
+    assert window.topology.ports["worker"] == window.requests[-1][0]
+    retained = json.loads((window.out / "forward-logs.json").read_bytes())
+    starts = retained["forwards"]["worker"]
+    assert [row["start"] for row in starts] == list(range(len(window.processes)))
+    assert starts[1]["stderr"]["text"] == "forward 2 stderr\n"
+    assert starts[0]["stdout"]["text"].endswith(":40001\n")
+    seal(window.out)
+    verify_index(window.out)
+
+
+def test_replacement_wait_never_accepts_the_old_session_through_a_live_forward(
+    monkeypatch, tmp_path, host
+):
+    window = ReplacementWindow(
+        monkeypatch, tmp_path, host, running_at=1, serving_at=0, stale_until=5
+    )
+    cut = window.cut()
+    # The forward never died, and nothing before 5 s may count as ready.
+    assert len(window.processes) == 1 and cut["replacement_forward"]["restarts"] == 0
+    assert cut["new_session"] == window.new_session
+    assert cut["ready_ns"] - cut["death_ns"] >= 5 * SECOND
+    assert any(since < 5 * SECOND for _, since in window.requests)
+
+
+def test_replacement_wait_paces_forward_restarts(monkeypatch, tmp_path, host):
+    window = ReplacementWindow(monkeypatch, tmp_path, host, running_at=1, serving_at=9)
+    cut = window.cut()
+    # An unpaced loop would spend the 25-restart budget within a few seconds.
+    assert 7 <= cut["replacement_forward"]["restarts"] <= 9
+    assert all(
+        later - earlier >= FORWARD_RESTART_INTERVAL_NS
+        for earlier, later in zip(window.start_times[1:], window.start_times[2:], strict=False)
+    )
+
+
+def test_replacement_wait_times_out_without_a_new_session(monkeypatch, tmp_path, host):
+    window = ReplacementWindow(monkeypatch, tmp_path, host, running_at=1, serving_at=1000)
+    with pytest.raises(TimeoutError, match="J4 replacement readiness"):
+        window.cut()
+    assert 18 * SECOND <= window.since_kill() < 18.5 * SECOND
+    assert all(since < 18 * SECOND for _, since in window.requests)
+    cut = window.cell.run["cut"]
+    assert 1 <= cut["replacement_forward"]["restarts"] <= 18 and "ready_ns" not in cut
+    assert (window.out / "forward-logs.json").is_file()
+
+
+def test_forward_logs_are_redacted_and_survive_scratch_cleanup(monkeypatch, tmp_path, host):
+    secret = "forward-private-credential"
+    monkeypatch.setenv("J4_TEST_TOKEN", secret)
+    host.cmd = lambda *args, **options: ""
+    out = tmp_path / "evidence"
+    out.mkdir()
+    overlay = Overlay(
+        NS, NS, "C0", "j4-health", "j4-runtime:sealed", "j4-worker:sealed", RelaySelection()
+    )
+    with ExitStack() as stack:
+        topology = Topology(host, overlay, out, stack)
+        log = tmp_path / "stub-forward-0.log"
+        log.write_bytes(b"Handling connection for 40001\n")
+        log.with_suffix(".stderr.log").write_bytes(f"error {secret}\n".encode())
+        topology.forward_logs.setdefault("stub", []).append(log)
+    stub = json.loads((out / "forward-logs.json").read_bytes())["forwards"]["stub"]
+    assert stub[0]["stdout"]["text"] == "Handling connection for 40001\n"
+    assert stub[0]["stderr"]["text"] == f"error {REDACTED}\n"
+    assert secret not in (out / "forward-logs.json").read_text(encoding="utf-8")
 
 
 def test_journal_posts_use_the_rebound_port_for_both_pods(monkeypatch, tmp_path, host):

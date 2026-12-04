@@ -274,6 +274,7 @@ type Lease struct {
 	PartitionID    int16
 	OwnerID        string
 	Epoch          int64
+	LeaseNonce     string
 	LeaseExpiresAt time.Time
 }
 
@@ -281,6 +282,11 @@ type LeaseRef struct {
 	PartitionID int16
 	OwnerID     string
 	Epoch       int64
+	LeaseNonce  string
+}
+
+func (l Lease) Ref() LeaseRef {
+	return LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch, LeaseNonce: l.LeaseNonce}
 }
 
 type OwnerTransitionInput struct {

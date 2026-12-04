@@ -363,10 +363,7 @@ func capture(ctx context.Context, db database, m k6v1.Manifest, stage, manifestH
 	if err != nil {
 		return nil, nil, err
 	}
-	version := k6v1.SnapshotVersion
-	if db.name == "sink" {
-		version = k6v1.SinkSnapshotVersion
-	}
+	version := m.SnapshotSchema(db.name)
 	snap := k6v1.Snapshot{
 		Schema: version, ManifestSHA256: manifestHash, BarrierID: m.BarrierID, ResetID: open.ResetID,
 		Database: open.Database, Instance: open.Instance, DatabaseOID: open.DatabaseOID, Generation: generation,

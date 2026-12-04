@@ -65,14 +65,15 @@ func TestK6SourceOrderingVerdictParity(t *testing.T) {
 	// The raw audit rows serve as fixture commit order. Wall timestamps all
 	// come from the database and are deliberately not used for ordering.
 	execK6SQL(t, engine, `INSERT INTO engine.k4_audit
-		(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at)
+		(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at,lease_nonce)
 		SELECT (ARRAY[20,30,40,60,80,90,100])[revision::int], 'history',created_at,0,
 		       CASE WHEN scheduler_epoch IS NULL THEN '' ELSE 'owner' END,COALESCE(scheduler_epoch,0),
-		       'session','uid','container',revision::text,transition_id,clock_timestamp()
+		       'session','uid','container',revision::text,transition_id,clock_timestamp(),
+		       CASE WHEN scheduler_epoch IS NOT NULL THEN '57fff958-feda-4c33-83aa-7b5daa7d90cb'::uuid END
 		FROM engine.transition_history;
-		INSERT INTO engine.k4_audit(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,finalized_at)
-		VALUES (10,'acquire',now(),0,'owner',1,'session','uid','container','10',now()),
-		       (110,'acquire',now(),0,'successor',2,'session','uid','container','110',now());
+		INSERT INTO engine.k4_audit(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,finalized_at,lease_nonce)
+		VALUES (10,'acquire',now(),0,'owner',1,'session','uid','container','10',now(),'57fff958-feda-4c33-83aa-7b5daa7d90cb'),
+		       (110,'acquire',now(),0,'successor',2,'session','uid','container','110',now(),'763a177f-5852-4efa-9124-887c77c82f7b');
 		INSERT INTO engine.k4_audit
 		(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,claim_identity,finalized_at)
 		SELECT CASE attempt_number WHEN 1 THEN 50 ELSE 70 END,'claim',now(),0,'',0,

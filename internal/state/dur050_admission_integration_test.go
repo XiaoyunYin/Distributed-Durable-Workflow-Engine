@@ -39,7 +39,7 @@ func TestDUR050AdmissionConcurrentCapsIdempotencyAndNamespaceIsolation(t *testin
 		t.Fatal("could not acquire an unleased partition for the admission-cap fixture")
 	}
 	defer func() {
-		if err := store.ReleaseLease(context.Background(), LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil {
+		if err := store.ReleaseLease(context.Background(), lease.Ref()); err != nil {
 			t.Errorf("release admission-cap fixture lease: %v", err)
 		}
 	}()
@@ -99,7 +99,7 @@ func TestDUR050AdmissionConcurrentCapsIdempotencyAndNamespaceIsolation(t *testin
 	if acceptedWorkflow.PartitionID != lease.PartitionID {
 		t.Fatalf("accepted workflow partition=%d, fixture lease partition=%d", acceptedWorkflow.PartitionID, lease.PartitionID)
 	}
-	if _, err := store.AdvanceGraph(ctx, AdvanceGraphInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if _, err := store.AdvanceGraph(ctx, AdvanceGraphInput{Lease: lease.Ref(),
 		WorkflowID: acceptedWorkflow.WorkflowID, FromNodeID: "root", ExpectedRevision: acceptedWorkflow.Revision,
 		FinalWorkflowState: StateSucceeded, FinalNodeState: StateSucceeded, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("finish accepted workflow to free slot: %v", err)
@@ -148,7 +148,7 @@ func TestDUR050AdmissionPendingOutboxCapIsConcurrentAndScoped(t *testing.T) {
 		t.Fatal("could not acquire an unleased partition for the pending-outbox fixture")
 	}
 	defer func() {
-		if err := store.ReleaseLease(context.Background(), LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil {
+		if err := store.ReleaseLease(context.Background(), lease.Ref()); err != nil {
 			t.Errorf("release pending-outbox fixture lease: %v", err)
 		}
 	}()
@@ -194,12 +194,12 @@ func TestDUR050AdmissionPendingOutboxCapIsConcurrentAndScoped(t *testing.T) {
 		t.Fatalf("idempotent retry at pending-event cap = %+v, err=%v; want original workflow", duplicate, err)
 	}
 	waiting := StateWaitingActivity
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(),
 		WorkflowID: acceptedInputs[0].WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 		NodeID: "root", NodeState: &waiting, ActorID: "dur050-test", Reason: "TEST_PENDING_OUTBOX_CAP"}); err != nil {
 		t.Fatalf("move accepted workflow to activity wait: %v", err)
 	}
-	if _, err := store.CreateAttempt(ctx, AttemptInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if _, err := store.CreateAttempt(ctx, AttemptInput{Lease: lease.Ref(),
 		WorkflowID: acceptedInputs[0].WorkflowID, NodeID: "root", ExpectedRevision: 2, EffectClass: EffectPure,
 		DispatchLease: time.Minute, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("internal transition at the submission admission threshold: %v", err)
@@ -239,7 +239,7 @@ func TestDUR050InternalTransitionsDoNotTakeNamespaceAdmissionLock(t *testing.T) 
 	var leases []Lease
 	t.Cleanup(func() {
 		for _, lease := range leases {
-			_ = store.ReleaseLease(context.Background(), LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+			_ = store.ReleaseLease(context.Background(), lease.Ref())
 		}
 		cleanupDur050Workflows(t, store, workflowIDs, definitionID)
 	})
@@ -264,7 +264,7 @@ func TestDUR050InternalTransitionsDoNotTakeNamespaceAdmissionLock(t *testing.T) 
 			t.Fatalf("create workflow on partition %d: result=%+v err=%v", lease.PartitionID, result, err)
 		}
 		waiting := StateWaitingActivity
-		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(),
 			WorkflowID: inputs[index].WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			NodeID: "root", NodeState: &waiting, ActorID: "dur050-test", Reason: "TEST_OPEN_TRANSITION"}); err != nil {
 			t.Fatalf("prepare workflow %s: %v", inputs[index].WorkflowID, err)
@@ -326,7 +326,7 @@ FOR EACH ROW EXECUTE FUNCTION engine.%s()`, triggerName, functionName)
 		lease := leases[index]
 		go func(input CreateWorkflowInput, lease Lease) {
 			<-start
-			_, err := store.CreateAttempt(ctx, AttemptInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			_, err := store.CreateAttempt(ctx, AttemptInput{Lease: lease.Ref(),
 				WorkflowID: input.WorkflowID, NodeID: "root", ExpectedRevision: 2, EffectClass: EffectPure,
 				DispatchLease: time.Minute, ActorID: "dur050-concurrency-test"})
 			results <- transitionResult{workflowID: input.WorkflowID, err: err}
@@ -386,7 +386,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 		t.Fatalf("acquire test lease = %+v acquired=%t err=%v", lease, acquired, err)
 	}
 	defer func() {
-		_ = store.ReleaseLease(context.Background(), LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(context.Background(), lease.Ref())
 	}()
 	namespace := "dur050-" + NewID()
 	var createdIDs []string
@@ -430,12 +430,12 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 	}
 
 	succeeded := createOnLease("succeeded-result")
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(),
 		WorkflowID: succeeded.WorkflowID, ExpectedRevision: succeeded.Revision, NewState: StateWaitingActivity,
 		NodeID: "root", NodeState: ptrState(StateWaitingActivity), ActorID: "dur050-test", Reason: "TEST_SCHEDULE_ACTIVITY"}); err != nil {
 		t.Fatalf("schedule succeeded activity: %v", err)
 	}
-	attempt, err := store.CreateAttempt(ctx, AttemptInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	attempt, err := store.CreateAttempt(ctx, AttemptInput{Lease: lease.Ref(),
 		WorkflowID: succeeded.WorkflowID, NodeID: "root", ExpectedRevision: succeeded.Revision + 1,
 		EffectClass: EffectPure, DispatchLease: time.Minute, ActorID: "dur050-test"})
 	if err != nil {
@@ -450,7 +450,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 		Payload: []byte(`{"ok":true}`)}); err != nil {
 		t.Fatalf("record succeeded activity result: %v", err)
 	}
-	if _, err := store.ConsumeResult(ctx, ConsumeResultInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+	if _, err := store.ConsumeResult(ctx, ConsumeResultInput{Lease: lease.Ref(),
 		WorkflowID: succeeded.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 		ExpectedRevision: succeeded.Revision + 3, NewWorkflowState: StateSucceeded, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("consume succeeded activity result: %v", err)
@@ -458,7 +458,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 	assertTerminal(succeeded, StateSucceeded)
 
 	graphSucceeded := createOnLease("succeeded-graph")
-	if _, err := store.AdvanceGraph(ctx, AdvanceGraphInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: graphSucceeded.WorkflowID,
+	if _, err := store.AdvanceGraph(ctx, AdvanceGraphInput{Lease: lease.Ref(), WorkflowID: graphSucceeded.WorkflowID,
 		FromNodeID: "root", ExpectedRevision: graphSucceeded.Revision, FinalWorkflowState: StateSucceeded,
 		FinalNodeState: StateSucceeded, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("advance graph to SUCCEEDED: %v", err)
@@ -467,7 +467,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 
 	failed := createOnLease("failed")
 	failedNode := StateFailed
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: failed.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: failed.WorkflowID,
 		ExpectedRevision: failed.Revision, NewState: StateFailed, NodeID: "root", NodeState: &failedNode,
 		ActorID: "dur050-test", Reason: "TEST_FINAL_FAILURE"}); err != nil {
 		t.Fatalf("transition FAILED workflow: %v", err)
@@ -475,7 +475,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 	assertTerminal(failed, StateFailed)
 
 	canceled := createOnLease("canceled")
-	if _, err := store.CancelWorkflow(ctx, CancelWorkflowInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: canceled.WorkflowID,
+	if _, err := store.CancelWorkflow(ctx, CancelWorkflowInput{Lease: lease.Ref(), WorkflowID: canceled.WorkflowID,
 		ExpectedRevision: canceled.Revision, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("cancel workflow: %v", err)
 	}
@@ -483,13 +483,13 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 
 	recon := createOnLease("reconciliation")
 	waiting := StateWaitingActivity
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: recon.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: recon.WorkflowID,
 		ExpectedRevision: 1, NewState: StateWaitingActivity, NodeID: "root", NodeState: &waiting,
 		ActorID: "dur050-test", Reason: "TEST_ACTIVITY_STARTED"}); err != nil {
 		t.Fatal(err)
 	}
 	reconciliation := StateReconciliationRequired
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: recon.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: recon.WorkflowID,
 		ExpectedRevision: 2, NewState: StateReconciliationRequired, NodeID: "root", NodeState: &reconciliation,
 		ActorID: "dur050-test", Reason: "TEST_UNCERTAIN_EFFECT"}); err != nil {
 		t.Fatal(err)
@@ -499,7 +499,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 	if _, err := store.CreateWorkflow(ctx, blocked); !errors.Is(err, ErrAdmissionLimit) {
 		t.Fatalf("submission while RECONCILIATION_REQUIRED holds slot = %v, want ErrAdmissionLimit", err)
 	}
-	if _, err := store.CancelWorkflow(ctx, CancelWorkflowInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: recon.WorkflowID,
+	if _, err := store.CancelWorkflow(ctx, CancelWorkflowInput{Lease: lease.Ref(), WorkflowID: recon.WorkflowID,
 		ExpectedRevision: 3, ActorID: "dur050-test"}); err != nil {
 		t.Fatalf("terminal operator resolution from reconciliation: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 
 	rejected := createOnLease("rejected")
 	intent, err := store.CreateApprovalIntent(ctx, ApprovalIntentInput{
-		Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		Lease:      lease.Ref(),
 		WorkflowID: rejected.WorkflowID, NodeID: "root", ExpectedRevision: rejected.Revision,
 		Target: "sandbox.write", CanonicalArguments: []byte(`{"resource":"dur050-reject"}`),
 		ExpectedResourceRevision: "0", ValidUntil: time.Now().Add(time.Hour), ActorID: "dur050-test",
@@ -522,7 +522,7 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 		t.Fatalf("record rejected approval decision: %v", err)
 	}
 	if _, err := store.ApplyApproval(ctx, ApplyApprovalInput{
-		Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		Lease:      lease.Ref(),
 		WorkflowID: rejected.WorkflowID, NodeID: "root", Iteration: 0,
 		IntentID: intent.IntentID, ExpectedRevision: rejected.Revision + 1, ActorID: "dur050-test",
 	}); err != nil {
@@ -536,24 +536,24 @@ func TestDUR050AdmissionSlotsReleaseOnTerminalPathsAndRemainDuringReconciliation
 	if err != nil {
 		t.Fatalf("request workflow cancellation: %v", err)
 	}
-	if _, err := store.ApplyCancellationRequest(ctx, LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, request.RequestID, "dur050-test"); err != nil {
+	if _, err := store.ApplyCancellationRequest(ctx, lease.Ref(), request.RequestID, "dur050-test"); err != nil {
 		t.Fatalf("apply cancellation request: %v", err)
 	}
 	assertTerminal(cancelRequested, StateCanceled)
 
 	abandoned := createOnLease("abandoned")
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: abandoned.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: abandoned.WorkflowID,
 		ExpectedRevision: abandoned.Revision, NewState: StateWaitingActivity, NodeID: "root", NodeState: &waiting,
 		ActorID: "dur050-test", Reason: "TEST_ABANDONMENT_ACTIVITY"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: abandoned.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: abandoned.WorkflowID,
 		ExpectedRevision: abandoned.Revision + 1, NewState: StateReconciliationRequired, NodeID: "root", NodeState: &reconciliation,
 		ActorID: "dur050-test", Reason: "TEST_ABANDONMENT_UNCERTAIN_EFFECT"}); err != nil {
 		t.Fatal(err)
 	}
 	assertActiveSlots(1)
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: abandoned.WorkflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: abandoned.WorkflowID,
 		ExpectedRevision: abandoned.Revision + 2, NewState: StateAbandoned,
 		ActorID: "dur050-test", Reason: "TEST_OPERATOR_ABANDONMENT"}); err != nil {
 		t.Fatalf("abandon reconciled workflow: %v", err)
@@ -571,7 +571,7 @@ func TestDUR050AdmissionTerminalStateAndSlotReleaseRollbackTogether(t *testing.T
 		t.Fatalf("acquire test lease = %+v acquired=%t err=%v", lease, acquired, err)
 	}
 	defer func() {
-		_ = store.ReleaseLease(context.Background(), LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(context.Background(), lease.Ref())
 	}()
 	namespace := "dur050-" + NewID()
 	workflowInput := dur050CreateInputForPartition(t, namespace, definitionID, "fault-boundary", lease.PartitionID)
@@ -601,7 +601,7 @@ FOR EACH ROW EXECUTE FUNCTION engine.%s()`, functionName, workflowID, triggerNam
 		_, _ = store.Pool().Exec(cleanupCtx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON engine.dur050_admission_slots; DROP FUNCTION IF EXISTS engine.%s()", triggerName, functionName))
 	})
 	failedNode := StateFailed
-	err = store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: workflowID,
+	err = store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: workflowID,
 		ExpectedRevision: 1, NewState: StateFailed, NodeID: "root", NodeState: &failedNode,
 		ActorID: "dur050-test", Reason: "INJECTED_TERMINAL_RELEASE_FAILURE"})
 	if err == nil || !strings.Contains(err.Error(), "DUR050 injected slot-release fault") {
@@ -621,7 +621,7 @@ FOR EACH ROW EXECUTE FUNCTION engine.%s()`, functionName, workflowID, triggerNam
 	if _, err := store.Pool().Exec(ctx, fmt.Sprintf("DROP TRIGGER %s ON engine.dur050_admission_slots; DROP FUNCTION engine.%s()", triggerName, functionName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}, WorkflowID: workflowID,
+	if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{Lease: lease.Ref(), WorkflowID: workflowID,
 		ExpectedRevision: 1, NewState: StateFailed, NodeID: "root", NodeState: &failedNode,
 		ActorID: "dur050-test", Reason: "RETRY_AFTER_INJECTED_FAULT"}); err != nil {
 		t.Fatalf("terminal retry after fault removal: %v", err)

@@ -470,6 +470,250 @@ def test_kafka_restart_verdict_read_is_single_shot_and_retains_failure(tmp_path,
     )
 
 
+class FakeBroker:
+    """Scripted engine-topic readiness and offset reads, recorded in call order."""
+
+    OUTCOMES = {
+        "ready": (0, "ok", ""),
+        "err5": (5, "retriable", "[5] Leader Not Available"),
+        "err6": (6, "retriable", "[6] Not Leader For Partition"),
+        "refused": (-1, "retriable", "dial tcp: connection refused"),
+        "other": (3, "fatal", "[3] Unknown Topic Or Partition"),
+    }
+
+    def __init__(self, leaders=None, reads=None):
+        self.leaders = leaders or {}
+        self.reads = reads or {}
+        self.calls = []
+
+    def run(self, args, **_kwargs):
+        args = list(args)
+        topic = args[args.index("-topic") + 1]
+        if "-leaders" in args:
+            self.calls.append(("leaders", topic, args))
+            script = self.leaders.get(topic, ["ready"])
+            step = script.pop(0) if len(script) > 1 else script[0]
+            if step == "exit1":
+                return subprocess.CompletedProcess([], 1, b"", b"K6F2_KAFKA_LEADERS: refused\n")
+            code, kind, message = self.OUTCOMES[step]
+            led = kind == "ok"
+            rows = [
+                {
+                    "partition": partition,
+                    "ready": led or partition == 1,
+                    "first": 4000 if led else 0,
+                    "next": 9999 if led else 0,
+                    "error_code": 0 if led or partition == 1 else code,
+                    "error": "" if led or partition == 1 else message,
+                    "class": "ok" if led or partition == 1 else kind,
+                }
+                for partition in (0, 1)
+            ]
+            body = {
+                "topic": topic,
+                "ready": led,
+                "class": kind,
+                "error_code": code,
+                "error": message,
+                "partitions": rows,
+            }
+            return subprocess.CompletedProcess([], 0, json.dumps(body).encode(), b"")
+        self.calls.append(("read", topic, args))
+        if self.reads.get(topic) == "error6":
+            stderr = (
+                b"K6E1_KAFKA_READ: [6] Not Leader For Partition: metadata are likely out of date\n"
+            )
+            return subprocess.CompletedProcess([], 1, b"", stderr)
+        ranges = json.dumps(topic_samples(T0)[EVENTS]["value"]).encode()
+        return subprocess.CompletedProcess([], 0, ranges, b"")
+
+    def kinds(self):
+        return [(kind, topic) for kind, topic, _ in self.calls]
+
+
+def leadership_smoke(tmp_path, monkeypatch, broker):
+    smoke = F2Smoke.__new__(F2Smoke)
+    smoke.evidence = F2Evidence(tmp_path)
+    smoke.env = {}
+    smoke.deadline = datetime.now(UTC) + timedelta(seconds=300)
+    smoke.broker = "192.0.2.2"
+    smoke.kafka_probe = tmp_path / "kafka-read"
+    smoke.cell_id = "medium-7"
+    clock = [0.0]
+    monkeypatch.setattr(subprocess, "run", broker.run)
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    smoke.clock = clock
+    return smoke
+
+
+def journal(tmp_path, name):
+    return [json.loads(line) for line in (tmp_path / name).read_bytes().splitlines()]
+
+
+def test_kafka_restart_waits_for_leaders_then_reads_verdict_once(tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={EVENTS: ["err5", "err6", "refused", "ready"]})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with smoke.evidence.step("medium-7"):
+        result = smoke.post_restart_marks()
+
+    assert set(result) == {EVENTS, TASKS}
+    assert broker.kinds() == [("leaders", EVENTS), ("leaders", TASKS)] * 4 + [
+        ("read", EVENTS),
+        ("read", TASKS),
+    ], "F2_KAFKA_VERDICT_READ_BEFORE_LEADERSHIP"
+    for kind, _topic, args in broker.calls:
+        if kind == "leaders":
+            # Readiness never selects a partition, group or probe.
+            assert "-partition" not in args and "-group" not in args and "-probe" not in args
+    reads = journal(tmp_path, "kafka-direct-read-attempts.jsonl")
+    assert [(row["topic"], row["attempt"], row["setup"]) for row in reads] == [
+        (EVENTS, 1, False),
+        (TASKS, 1, False),
+    ]
+
+
+def test_kafka_leadership_attempts_are_retained(tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={EVENTS: ["err5", "err6", "ready"]})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with smoke.evidence.step("medium-7"):
+        smoke.post_restart_marks()
+
+    rows = journal(tmp_path, "kafka-leadership-attempts.jsonl")
+    events = [row for row in rows if row["topic"] == EVENTS]
+    assert [(row["attempt"], row["class"], row["error_code"]) for row in events] == [
+        (1, "retriable", 5),
+        (2, "retriable", 6),
+        (3, "ok", 0),
+    ]
+    assert events[1]["error"] == "[6] Not Leader For Partition"
+    assert events[2]["partitions"][0]["next"] == 9999  # audit data is journaled
+    assert all(row["step"] == "medium-7" for row in rows) and len(rows) == 6
+    summary = json.loads((tmp_path / "medium-7-restart-leadership.json").read_bytes())
+    assert summary["ready"] is True and summary["outcome"] == "ready"
+    assert [r["attempt"] for r in summary["rounds"]] == [1, 2, 3]
+    assert summary["bound"]["interval_seconds"] == 0.25
+    assert summary["bound"]["deadline_seconds"] == 30.0
+    assert summary["finished_ns"] >= summary["started_ns"]
+
+
+def test_kafka_leadership_timeout_never_reads_verdict(tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={TASKS: ["err6"]})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with (
+        pytest.raises(SmokeFailure, match="^F2_KAFKA_LEADERSHIP_TIMEOUT attempts=121 "),
+        smoke.evidence.step("medium-7"),
+    ):
+        smoke.post_restart_marks()
+
+    assert {kind for kind, _topic in broker.kinds()} == {"leaders"}
+    assert not (tmp_path / "kafka-direct-read-attempts.jsonl").exists()
+    summary = json.loads((tmp_path / "medium-7-restart-leadership.json").read_bytes())
+    assert summary["ready"] is False and summary["outcome"] == "timeout"
+    assert len(summary["rounds"]) == 121
+    assert len(journal(tmp_path, "kafka-leadership-attempts.jsonl")) == 242
+
+
+@pytest.mark.parametrize(("script", "rounds"), ((["other"], 1), (["err6", "other"], 2)))
+def test_kafka_unexpected_leadership_outcome_fails_fast(script, rounds, tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={EVENTS: list(script)})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with (
+        pytest.raises(SmokeFailure, match="^F2_KAFKA_LEADERSHIP_UNEXPECTED topic=") as caught,
+        smoke.evidence.step("medium-7"),
+    ):
+        smoke.post_restart_marks()
+
+    # It stops in the round that saw the unexpected outcome, far inside the
+    # 30 s bound, and the verdict read never runs.
+    assert len(journal(tmp_path, "kafka-leadership-attempts.jsonl")) == 2 * rounds
+    assert smoke.clock[0] == 0.25 * (rounds - 1)
+    assert {kind for kind, _topic in broker.kinds()} == {"leaders"}
+    assert not (tmp_path / "kafka-direct-read-attempts.jsonl").exists()
+    summary = json.loads((tmp_path / "medium-7-restart-leadership.json").read_bytes())
+    assert summary["outcome"] == "unexpected" and summary["ready"] is False
+    assert "code=3" in str(caught.value) and "Unknown Topic Or Partition" in str(caught.value)
+    assert "medium-7-restart-leadership.json" in str(caught.value)
+
+
+def test_kafka_leadership_reader_failure_is_retained_and_unexpected(tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={EVENTS: ["exit1"]})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with (
+        pytest.raises(SmokeFailure, match="^F2_KAFKA_LEADERSHIP_UNEXPECTED"),
+        smoke.evidence.step("medium-7"),
+    ):
+        smoke.post_restart_marks()
+
+    (row, *_) = journal(tmp_path, "kafka-leadership-attempts.jsonl")
+    assert row["exit_status"] == 1 and row["failure"] == "F2_KAFKA_LEADERS_EXIT_1"
+    assert row["stderr"].startswith("K6F2_KAFKA_LEADERS: refused")
+    assert row["class"] == "fatal"
+
+
+def test_kafka_readiness_offsets_never_reach_the_verdict(tmp_path, monkeypatch):
+    broker = FakeBroker(leaders={EVENTS: ["err6", "ready"]})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with smoke.evidence.step("medium-7"):
+        verdict = smoke.post_restart_marks()
+        single_shot = smoke.engine_topics()
+
+    # Readiness reported first=4000 and next=9999. The verdict reads are zero.
+    assert "9999" not in json.dumps(verdict) and "4000" not in json.dumps(verdict)
+    for topic in (EVENTS, TASKS):
+        assert verdict[topic]["value"] == single_shot[topic]["value"]
+        assert verdict[topic]["value"] == topic_samples(T0)[EVENTS]["value"]
+    audit = journal(tmp_path, "kafka-leadership-attempts.jsonl")
+    assert any(row["partitions"] and row["partitions"][0]["next"] == 9999 for row in audit)
+
+
+def test_kafka_verdict_read_error_after_readiness_still_fails(tmp_path, monkeypatch):
+    broker = FakeBroker(reads={EVENTS: "error6"})
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+
+    with (
+        pytest.raises(SmokeFailure, match="^E1_KAFKA_DIRECT_READ_EXIT_1$"),
+        smoke.evidence.step("medium-7"),
+    ):
+        smoke.post_restart_marks()
+
+    # One readiness round, then exactly one verdict read: no retry, no resample.
+    assert broker.kinds() == [("leaders", EVENTS), ("leaders", TASKS), ("read", EVENTS)]
+    (row,) = journal(tmp_path, "kafka-direct-read-attempts.jsonl")
+    assert row["exit_status"] == 1 and row["attempt"] == 1 and row["setup"] is False
+    assert "[6] Not Leader For Partition" in row["stderr"]
+
+
+def test_kafka_deadline_is_not_a_leadership_retry(tmp_path, monkeypatch):
+    broker = FakeBroker()
+    smoke = leadership_smoke(tmp_path, monkeypatch, broker)
+    smoke.deadline = datetime.now(UTC) - timedelta(seconds=1)
+
+    with (
+        pytest.raises(SmokeFailure, match="^ENGINEERING_DEADLINE$"),
+        smoke.evidence.step("medium-7"),
+    ):
+        smoke.post_restart_marks()
+
+    assert broker.calls == []
+
+
+def test_kafka_restart_takes_the_verdict_sample_through_the_leadership_wait():
+    import inspect
+
+    source = inspect.getsource(F2Smoke.restart)
+    assert source.count("self.post_restart_marks()") == 1
+    # The pre-restart sample is the only direct engine_topics() call left.
+    assert source.count("self.engine_topics()") == 1
+    assert "old_marks = self.engine_topics() if not pg else {}" in source
+
+
 def test_coverage_derived_from_witnesses():
     from dur053_k6_f2_inputs import coverage
 

@@ -10,16 +10,19 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"durable-agent-execution-engine/internal/partition"
 	"durable-agent-execution-engine/internal/telemetry"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
+	leaseNonceMigration              = 27
 	postgresLockTimeout              = "2s"
 	postgresStatementTimeout         = "8s"
 	postgresIdleInTransactionTimeout = "10s"
@@ -140,6 +143,18 @@ func newFromURLConfig(ctx context.Context, databaseURL string, maxConns int32, r
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("ping PostgreSQL: %w", err)
+	}
+	if !readOnly {
+		var ready bool
+		err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM engine.schema_migrations WHERE version = $1)`,
+			leaseNonceMigration).Scan(&ready)
+		if err != nil || !ready {
+			pool.Close()
+			if err != nil {
+				return nil, fmt.Errorf("check lease nonce migration: %w", err)
+			}
+			return nil, fmt.Errorf("lease nonce migration %d is required", leaseNonceMigration)
+		}
 	}
 	store := NewWithOptions(pool, StoreOptions{RecordLeaseAcquisitions: ledgerSetting == "1",
 		DUR050Admission: admissionConfig, DUR050TransactionTimings: dur050TransactionTimings,
@@ -619,16 +634,12 @@ func (s *Store) acquireLease(ctx context.Context, partitionID int16, ownerID str
 		return Lease{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var currentOwner *string
+	var currentOwner, currentNonce *string
 	var currentExpiry *time.Time
 	var epoch int64
 	var databaseNow time.Time
 	lockStarted := time.Now()
-	if err := tx.QueryRow(ctx, `
-		SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp()
-		FROM engine.partition_leases
-		WHERE partition_id = $1
-		FOR UPDATE`, partitionID).Scan(&currentOwner, &epoch, &currentExpiry, &databaseNow); err != nil {
+	if err := tx.QueryRow(ctx, lockedLeaseSQL, partitionID).Scan(&currentOwner, &epoch, &currentNonce, &currentExpiry, &databaseNow); err != nil {
 		if isLeaseAcquisitionTimeout(err) {
 			return Lease{}, false, fmt.Errorf("%w: partition=%d: %v", ErrLeaseAcquisitionTimeout, partitionID, err)
 		}
@@ -637,33 +648,38 @@ func (s *Store) acquireLease(ctx context.Context, partitionID int16, ownerID str
 	if s.telemetry != nil {
 		s.telemetry.RecordLockWait(time.Since(lockStarted))
 	}
-	if currentOwner != nil && currentExpiry != nil && currentExpiry.After(databaseNow) && *currentOwner != ownerID {
-		lease := Lease{PartitionID: partitionID, OwnerID: *currentOwner, Epoch: epoch, LeaseExpiresAt: *currentExpiry}
+	current := Lease{PartitionID: partitionID, Epoch: epoch}
+	if currentOwner != nil && currentExpiry != nil {
+		current.OwnerID, current.LeaseExpiresAt = *currentOwner, *currentExpiry
+	}
+	if currentNonce != nil {
+		current.LeaseNonce = *currentNonce
+	}
+	lease, acquired, err := issueLease(current, ownerID, databaseNow, ttl)
+	if err != nil {
+		return Lease{}, false, err
+	}
+	if !acquired {
 		if err := tx.Commit(ctx); err != nil {
 			return Lease{}, false, err
 		}
 		return lease, false, nil
 	}
-	nextEpoch := epoch + 1
-	if currentOwner != nil && *currentOwner == ownerID && currentExpiry != nil && currentExpiry.After(databaseNow) {
-		nextEpoch = epoch
-	}
-	lease := Lease{PartitionID: partitionID, OwnerID: ownerID, Epoch: nextEpoch, LeaseExpiresAt: databaseNow.Add(ttl)}
 	if _, err := tx.Exec(ctx, `
 		UPDATE engine.partition_leases
-		SET owner_id = $2, epoch = $3, lease_expires_at = $4, updated_at = clock_timestamp()
-		WHERE partition_id = $1`, partitionID, lease.OwnerID, lease.Epoch, lease.LeaseExpiresAt); err != nil {
+		SET owner_id = $2, epoch = $3, lease_expires_at = $4, lease_nonce = $5, updated_at = clock_timestamp()
+		WHERE partition_id = $1`, partitionID, lease.OwnerID, lease.Epoch, lease.LeaseExpiresAt, lease.LeaseNonce); err != nil {
 		return Lease{}, false, fmt.Errorf("acquire partition lease: %w", err)
 	}
-	if err := s.recordK4Lease(ctx, tx, "acquire", LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil {
+	if err := s.recordK4Lease(ctx, tx, "acquire", lease.Ref()); err != nil {
 		return Lease{}, false, err
 	}
 	if s.recordLeaseAcquisitions {
 		if _, err := tx.Exec(ctx, `
 		INSERT INTO engine.lease_acquisitions
-			(acquisition_id, partition_id, owner_id, epoch, lease_expires_at, acquired_at)
-		VALUES ($1, $2, $3, $4, $5, clock_timestamp())`,
-			NewID(), lease.PartitionID, lease.OwnerID, lease.Epoch, lease.LeaseExpiresAt); err != nil {
+			(acquisition_id, partition_id, owner_id, epoch, lease_expires_at, acquired_at, lease_nonce)
+		VALUES ($1, $2, $3, $4, $5, clock_timestamp(), $6)`,
+			NewID(), lease.PartitionID, lease.OwnerID, lease.Epoch, lease.LeaseExpiresAt, lease.LeaseNonce); err != nil {
 			return Lease{}, false, fmt.Errorf("record lease acquisition: %w", err)
 		}
 	}
@@ -676,6 +692,25 @@ func (s *Store) acquireLease(ctx context.Context, partitionID int16, ownerID str
 		return Lease{}, false, err
 	}
 	return lease, true, nil
+}
+
+// issueLease is called with the currently locked row and database clock.
+func issueLease(current Lease, ownerID string, now time.Time, ttl time.Duration) (Lease, bool, error) {
+	if current.OwnerID != "" && current.LeaseExpiresAt.After(now) {
+		if current.OwnerID != ownerID {
+			current.LeaseNonce = ""
+			return current, false, nil
+		}
+		if !ValidLeaseNonce(current.LeaseNonce) {
+			return Lease{}, false, errors.New("live partition lease has no valid nonce")
+		}
+	} else {
+		current.Epoch++
+		current.LeaseNonce = NewID()
+	}
+	current.OwnerID = ownerID
+	current.LeaseExpiresAt = now.Add(ttl)
+	return current, true, nil
 }
 
 func isLeaseAcquisitionTimeout(err error) bool {
@@ -697,7 +732,7 @@ func (s *Store) ReleaseLease(ctx context.Context, ref LeaseRef) error {
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE engine.partition_leases
-		SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+		SET owner_id = NULL, lease_expires_at = NULL, lease_nonce = NULL, updated_at = clock_timestamp()
 		WHERE partition_id = $1`, ref.PartitionID); err != nil {
 		return fmt.Errorf("release partition lease: %w", err)
 	}
@@ -707,7 +742,7 @@ func (s *Store) ReleaseLease(ctx context.Context, ref LeaseRef) error {
 	return tx.Commit(ctx)
 }
 
-// RenewLease extends an unexpired lease without changing its epoch. Renewal
+// RenewLease extends an unexpired lease without changing its lifetime reference. Renewal
 // is separate from AcquireLease so an expired owner cannot revive a lease.
 func (s *Store) RenewLease(ctx context.Context, ref LeaseRef, ttl time.Duration) (Lease, error) {
 	started := time.Now()
@@ -734,8 +769,12 @@ func (s *Store) RenewLease(ctx context.Context, ref LeaseRef, ttl time.Duration)
 		UPDATE engine.partition_leases
 		SET lease_expires_at = clock_timestamp() + ($2::double precision * interval '1 second'),
 			updated_at = clock_timestamp()
-		WHERE partition_id = $1 AND owner_id::text = $3 AND epoch = $4
-		RETURNING lease_expires_at`, ref.PartitionID, durationSeconds(ttl), ref.OwnerID, ref.Epoch).Scan(&renewedExpiry); err != nil {
+		WHERE partition_id = $1 AND owner_id::text = $3 AND epoch = $4 AND lease_nonce = $5::uuid
+			AND lease_expires_at > clock_timestamp()
+		RETURNING lease_expires_at`, ref.PartitionID, durationSeconds(ttl), ref.OwnerID, ref.Epoch, ref.LeaseNonce).Scan(&renewedExpiry); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Lease{}, ErrLeaseNotOwned
+		}
 		return Lease{}, fmt.Errorf("renew partition lease: %w", err)
 	}
 	current.LeaseExpiresAt = renewedExpiry
@@ -745,16 +784,32 @@ func (s *Store) RenewLease(ctx context.Context, ref LeaseRef, ttl time.Duration)
 	return current, nil
 }
 
+// Observe the clock after acquiring the row lock, including when an
+// unchanged row was held by a contending transaction.
+const lockedLeaseSQL = `
+	WITH locked AS MATERIALIZED (
+		SELECT owner_id, epoch, lease_nonce, lease_expires_at
+		FROM engine.partition_leases WHERE partition_id = $1 FOR UPDATE
+	)
+	SELECT owner_id::text, epoch, lease_nonce::text, lease_expires_at, clock_timestamp() FROM locked`
+
+func ValidLeaseNonce(nonce string) bool {
+	_, err := uuid.Parse(nonce)
+	return len(nonce) == 36 && err == nil
+}
+
+func leaseAuthorizes(ref LeaseRef, owner *string, epoch int64, nonce *string, expiry *time.Time, now time.Time) bool {
+	return owner != nil && *owner == ref.OwnerID && epoch == ref.Epoch &&
+		nonce != nil && ValidLeaseNonce(ref.LeaseNonce) && strings.EqualFold(*nonce, ref.LeaseNonce) &&
+		expiry != nil && expiry.After(now)
+}
+
 func lockLease(ctx context.Context, tx pgx.Tx, ref LeaseRef) (Lease, error) {
-	var owner *string
+	var owner, nonce *string
 	var expiry *time.Time
 	var epoch int64
 	var databaseNow time.Time
-	if err := tx.QueryRow(ctx, `
-		SELECT owner_id::text, epoch, lease_expires_at, clock_timestamp()
-		FROM engine.partition_leases
-		WHERE partition_id = $1
-		FOR UPDATE`, ref.PartitionID).Scan(&owner, &epoch, &expiry, &databaseNow); err != nil {
+	if err := tx.QueryRow(ctx, lockedLeaseSQL, ref.PartitionID).Scan(&owner, &epoch, &nonce, &expiry, &databaseNow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Lease{}, ErrLeaseNotOwned
 		}
@@ -763,13 +818,13 @@ func lockLease(ctx context.Context, tx pgx.Tx, ref LeaseRef) (Lease, error) {
 		}
 		return Lease{}, fmt.Errorf("lock partition lease: %w", err)
 	}
-	if owner == nil || expiry == nil || *owner != ref.OwnerID || epoch != ref.Epoch || !expiry.After(databaseNow) {
+	if !leaseAuthorizes(ref, owner, epoch, nonce, expiry, databaseNow) {
 		return Lease{}, ErrLeaseNotOwned
 	}
 	if err := recordK4Authorization(ctx, tx, ref); err != nil {
 		return Lease{}, err
 	}
-	return Lease{PartitionID: ref.PartitionID, OwnerID: *owner, Epoch: epoch, LeaseExpiresAt: *expiry}, nil
+	return Lease{PartitionID: ref.PartitionID, OwnerID: *owner, Epoch: epoch, LeaseNonce: *nonce, LeaseExpiresAt: *expiry}, nil
 }
 
 func (s *Store) ApplyOwnerTransition(ctx context.Context, input OwnerTransitionInput) error {

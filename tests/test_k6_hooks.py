@@ -826,3 +826,130 @@ def test_e1_chaos_scope_requires_exact_container_ack():
     }
     assert exact_chaos_ack(status, target, NS)
     assert not exact_chaos_ack(status, {**target, "pod": "other"}, NS)
+
+
+TARGET_ID = "containerd://eda4b7f9" + "0" * 56
+
+
+def pod_status(last_state: dict) -> bytes:
+    return json.dumps(
+        {
+            "status": {
+                "containerStatuses": [
+                    {
+                        "name": "worker",
+                        "restartCount": 2,
+                        "containerID": "containerd://5216cdd7" + "0" * 56,
+                        "state": {"running": {}},
+                        "lastState": last_state,
+                    }
+                ]
+            }
+        }
+    ).encode()
+
+
+def terminated(container_id: str) -> dict:
+    return {"terminated": {"exitCode": 137, "containerID": container_id}}
+
+
+class PreviousLogHarness:
+    """Fake kubectl plus a fake clock so the publication wait runs instantly."""
+
+    def __init__(self, tmp_path, monkeypatch, statuses, logs):
+        import dur053_k6_b_smoke as base
+
+        self.calls: list[tuple] = []
+        self.now = 0.0
+        self.statuses, self.logs = list(statuses), list(logs)
+        monkeypatch.setattr(base, "_monotonic", lambda: self.now)
+        monkeypatch.setattr(base, "_sleep", self.sleep)
+        self.matrix = Matrix.__new__(Matrix)
+        self.matrix.evidence = E1Evidence(tmp_path)
+        self.matrix.namespace = NS
+        self.matrix.k = self.k  # type: ignore[method-assign]
+        self.root = tmp_path
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def k(self, stage, *args, capture_status=None, **_kwargs):
+        self.calls.append((stage, args))
+        if "get" in args:
+            return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        outcome = self.logs.pop(0)
+        if isinstance(outcome, bytes):
+            return outcome
+        capture_status(outcome, b"previous terminated container not found")
+        raise SmokeFailure(f"{stage}_EXIT_{outcome}")
+
+    def read(self):
+        return self.matrix.previous_container_log("E1", "E1_ROLE_LOG", "pod-1", "worker", TARGET_ID)
+
+    def log_calls(self):
+        return [call for call in self.calls if "logs" in call[1]]
+
+
+def test_e1_previous_log_waits_for_the_kubelet_to_publish_the_killed_container(
+    tmp_path, monkeypatch
+):
+    harness = PreviousLogHarness(
+        tmp_path,
+        monkeypatch,
+        [pod_status({}), pod_status({}), pod_status(terminated(TARGET_ID))],
+        [b"old worker log\n"],
+    )
+
+    assert harness.read() == b"old worker log\n"
+    assert len(harness.calls) == 4
+    assert [bool("logs" in args) for _stage, args in harness.calls] == [False] * 3 + [True]
+    assert harness.log_calls()[0][1][-1] == "--previous"
+    assert not list(tmp_path.glob("previous-*"))
+
+
+def test_e1_previous_log_fails_closed_when_status_is_never_published(tmp_path, monkeypatch):
+    other = "containerd://" + "f" * 64
+    harness = PreviousLogHarness(
+        tmp_path, monkeypatch, [pod_status({}), pod_status(terminated(other))], [b"unused"]
+    )
+
+    with pytest.raises(SmokeFailure, match="^E1_PREVIOUS_STATUS_NOT_PUBLISHED$"):
+        harness.read()
+
+    assert not harness.log_calls()
+    assert harness.now >= 30
+    (snapshot,) = tmp_path.glob("previous-status-*.json")
+    document = json.loads(snapshot.read_bytes())
+    assert document["expected_container_id"] == TARGET_ID.removeprefix("containerd://")
+    assert document["container_statuses"][0]["lastState"] == terminated(other)
+
+
+def test_e1_previous_log_retries_a_transient_failure_and_retains_the_attempt(tmp_path, monkeypatch):
+    harness = PreviousLogHarness(
+        tmp_path, monkeypatch, [pod_status(terminated(TARGET_ID))], [1, b"old worker log\n"]
+    )
+
+    assert harness.read() == b"old worker log\n"
+    assert len(harness.log_calls()) == 2
+    (retained,) = tmp_path.glob("previous-log-attempts-*.json")
+    assert json.loads(retained.read_bytes()) == [
+        {
+            "attempt": 1,
+            "reason": "E1_ROLE_LOG_EXIT_1",
+            "exit_status": 1,
+            "stderr": "previous terminated container not found",
+        }
+    ]
+
+
+def test_e1_previous_log_fails_closed_after_every_attempt_fails(tmp_path, monkeypatch):
+    harness = PreviousLogHarness(
+        tmp_path, monkeypatch, [pod_status(terminated(TARGET_ID))], [1, 1, 1, b"never read"]
+    )
+
+    with pytest.raises(SmokeFailure, match="^E1_ROLE_LOG_EXIT_1$"):
+        harness.read()
+
+    assert len(harness.log_calls()) == 3
+    (retained,) = tmp_path.glob("previous-log-attempts-*.json")
+    assert [row["attempt"] for row in json.loads(retained.read_bytes())] == [1, 2, 3]

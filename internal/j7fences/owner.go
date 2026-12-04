@@ -26,7 +26,7 @@ type OwnerEvidence struct {
 }
 
 func stateRef(l restoreledger.LeaseRef) state.LeaseRef {
-	return state.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
+	return state.LeaseRef(l)
 }
 
 func payload(v any) []byte {
@@ -86,7 +86,7 @@ func (p *Probe) RunOwner(ctx context.Context, source SourceOwner, target Target)
 	if err != nil {
 		return out, errors.Join(err, op.outcome(restoreledger.Outcome{Disposition: restoreledger.Ambiguous, Code: "LEASE_ACQUIRE_UNCERTAIN"}, nil))
 	}
-	fresh := restoreledger.LeaseRef{PartitionID: acquired.PartitionID, OwnerID: acquired.OwnerID, Epoch: acquired.Epoch}
+	fresh := restoreledger.LeaseRef(acquired.Ref())
 	if !ok {
 		err := op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Rejected, Code: "LEASE_HELD"}, acquired)
 		return out, errors.Join(errors.New("another owner acquired the restored L1 partition"), err)
@@ -168,7 +168,7 @@ func (p *Probe) RunOwner(ctx context.Context, source SourceOwner, target Target)
 	}
 	lease, err := check.lease()
 	revision, _ := check.workflow()
-	if err != nil || lease.Owner != "" || lease.Epoch != fresh.Epoch ||
+	if err != nil || lease.Owner != "" || lease.LeaseNonce != "" || lease.Epoch != fresh.Epoch ||
 		revision.State != state.StateRunnable || revision.Revision != out.FreshRevision {
 		return out, errors.New("L1 was not left runnable with the successor lease released")
 	}

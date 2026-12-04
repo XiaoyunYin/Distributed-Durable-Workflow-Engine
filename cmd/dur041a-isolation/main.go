@@ -25,6 +25,8 @@ type fixture struct {
 	PartitionID      int16     `json:"partition_id"`
 	HoldWorkflowIDs  []string  `json:"hold_workflow_ids,omitempty"`
 	OldOwnerID       string    `json:"old_owner_id,omitempty"`
+	OldLeaseNonce    string    `json:"old_lease_nonce,omitempty"`
+	NewLeaseNonce    string    `json:"new_lease_nonce,omitempty"`
 	OldEpoch         int64     `json:"old_epoch,omitempty"`
 	NewOwnerID       string    `json:"new_owner_id,omitempty"`
 	NewEpoch         int64     `json:"new_epoch,omitempty"`
@@ -149,8 +151,8 @@ func prepare(ctx context.Context, store *state.Store) fixture {
 }
 
 func capture(ctx context.Context, store *state.Store, item *fixture) {
-	if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text, epoch FROM engine.partition_leases
-		WHERE partition_id = $1 AND owner_id IS NOT NULL`, item.PartitionID).Scan(&item.OldOwnerID, &item.OldEpoch); err != nil {
+	if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text, epoch, lease_nonce::text FROM engine.partition_leases
+		WHERE partition_id = $1 AND owner_id IS NOT NULL`, item.PartitionID).Scan(&item.OldOwnerID, &item.OldEpoch, &item.OldLeaseNonce); err != nil {
 		fatal(fmt.Sprintf("capture original scheduler lease: %v", err))
 	}
 	item.ObservedAtUTC = time.Now().UTC()
@@ -162,14 +164,14 @@ func waitTakeover(ctx context.Context, store *state.Store, item *fixture, timeou
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var owner *string
+		var owner, nonce *string
 		var epoch int64
-		if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text, epoch FROM engine.partition_leases
-			WHERE partition_id = $1`, item.PartitionID).Scan(&owner, &epoch); err != nil {
+		if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text, epoch, lease_nonce::text FROM engine.partition_leases
+			WHERE partition_id = $1`, item.PartitionID).Scan(&owner, &epoch, &nonce); err != nil {
 			fatal(fmt.Sprintf("observe takeover: %v", err))
 		}
-		if owner != nil && epoch > item.OldEpoch && *owner != item.OldOwnerID {
-			item.NewOwnerID, item.NewEpoch = *owner, epoch
+		if owner != nil && nonce != nil && epoch > item.OldEpoch && *owner != item.OldOwnerID {
+			item.NewOwnerID, item.NewEpoch, item.NewLeaseNonce = *owner, epoch, *nonce
 			item.TakeoverAtUTC = time.Now().UTC()
 			return
 		}
@@ -190,7 +192,7 @@ func staleAttempt(ctx context.Context, store *state.Store, item *fixture) {
 	}
 	item.BeforeRevision = workflow.Revision
 	err = store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{
-		Lease:      state.LeaseRef{PartitionID: item.PartitionID, OwnerID: item.OldOwnerID, Epoch: item.OldEpoch},
+		Lease:      state.LeaseRef{PartitionID: item.PartitionID, OwnerID: item.OldOwnerID, Epoch: item.OldEpoch, LeaseNonce: item.OldLeaseNonce},
 		WorkflowID: workflow.WorkflowID, ExpectedRevision: workflow.Revision,
 		NewState: state.StateCanceled, ActorID: "dur041a-stale-probe", Reason: "STALE_EPOCH_PROBE",
 	})

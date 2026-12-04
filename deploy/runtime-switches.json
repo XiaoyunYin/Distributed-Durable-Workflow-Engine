@@ -152,7 +152,7 @@
     "runtime_base": {
       "database": "engine",
       "source": "migrations/*.up.sql",
-      "versions": "000001-000023 inclusive"
+      "versions": "000001-000023 and 000027"
     },
     "K5": {"base": "runtime_base", "additional": []},
     "J5a": {"base": "K5", "additional": []},

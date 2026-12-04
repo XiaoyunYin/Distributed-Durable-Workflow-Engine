@@ -1,0 +1,7462 @@
+{
+ "cells": [
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "API SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.691002368927002,
+   "fault_window_seconds_min": 3.7303316593170166,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 04:44:27",
+   "intervention_utc_last": "2026-11-17 05:03:42",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "API rollback",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 8.318636417388916,
+   "fault_window_seconds_min": 6.967856168746948,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 06:12:36",
+   "intervention_utc_last": "2026-11-17 06:32:13",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "API rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.217600345611572,
+   "fault_window_seconds_min": 6.458338737487793,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 09:16:31",
+   "intervention_utc_last": "2026-11-16 15:34:39",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "API rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.489895820617676,
+   "fault_window_seconds_min": 6.016335964202881,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 09:28:15",
+   "intervention_utc_last": "2026-11-16 15:46:00",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "API rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.3498358726501465,
+   "fault_window_seconds_min": 6.426218271255493,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-15 06:53:33",
+   "intervention_utc_last": "2026-11-15 08:04:30",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "API rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.457742691040039,
+   "fault_window_seconds_min": 7.337125778198242,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-15 06:44:49",
+   "intervention_utc_last": "2026-11-15 07:55:43",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 12,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "node drain/PDB eviction",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 15.969421148300171,
+   "fault_window_seconds_min": 11.976122617721558,
+   "first_useful": {
+    "episode_p50_max": 63.757633686065674,
+    "episode_p50_min": 57.64680504798889,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 69.88245415687561
+   },
+   "intervention_utc_first": "2026-11-16 23:47:51",
+   "intervention_utc_last": "2026-11-17 01:15:13",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 67.91436791419983,
+    "episode_p50_min": 57.70385408401489,
+    "missing": 1,
+    "n": 11,
+    "worst_max": 102.94100999832153
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 112.95335698127747,
+    "episode_p50_min": 102.7393000125885,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 147.97194409370422
+   }
+  },
+  {
+   "affected_workflows": 14,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "node drain/PDB eviction",
+   "failed_episodes": [
+    "long-core-6-pair-2-treatment"
+   ],
+   "fault_window_seconds_max": 38.07938003540039,
+   "fault_window_seconds_min": 16.020859718322754,
+   "first_useful": {
+    "episode_p50_max": 91.10319089889526,
+    "episode_p50_min": 8.819664478302002,
+    "missing": 0,
+    "n": 14,
+    "worst_max": 97.10001587867737
+   },
+   "intervention_utc_first": "2026-11-16 23:36:45",
+   "intervention_utc_last": "2026-11-17 01:04:13",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 140.71840953826904,
+    "episode_p50_min": 90.27131152153015,
+    "missing": 9,
+    "n": 5,
+    "worst_max": 149.86288189888
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 149.77988600730896,
+    "episode_p50_min": 8.8515465259552,
+    "missing": 0,
+    "n": 14,
+    "worst_max": 194.940260887146
+   }
+  },
+  {
+   "affected_workflows": 19,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "node drain/PDB eviction",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 17.649658918380737,
+   "fault_window_seconds_min": 13.247205257415771,
+   "first_useful": {
+    "episode_p50_max": 58.68244552612305,
+    "episode_p50_min": 3.287640333175659,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 59.776588439941406
+   },
+   "intervention_utc_first": "2026-11-15 14:42:28",
+   "intervention_utc_last": "2026-11-15 15:52:48",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 58.93412899971008,
+    "episode_p50_min": 58.439040660858154,
+    "missing": 9,
+    "n": 10,
+    "worst_max": 59.80404853820801
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 58.841193437576294,
+    "episode_p50_min": 3.446052312850952,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 60.02472639083862
+   }
+  },
+  {
+   "affected_workflows": 19,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "node drain/PDB eviction",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 13.563998699188232,
+   "fault_window_seconds_min": 12.736546277999878,
+   "first_useful": {
+    "episode_p50_max": 4.278867483139038,
+    "episode_p50_min": 3.6807873249053955,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 4.280067443847656
+   },
+   "intervention_utc_first": "2026-11-15 14:51:10",
+   "intervention_utc_last": "2026-11-15 16:01:31",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 19,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 4.634408473968506,
+    "episode_p50_min": 3.825449228286743,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 4.8940794467926025
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "relay SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.8401031494140625,
+   "fault_window_seconds_min": 3.7390658855438232,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 04:16:31",
+   "intervention_utc_last": "2026-11-17 04:35:05",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "relay rollback",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 5.8996641635894775,
+   "fault_window_seconds_min": 4.67928671836853,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 06:41:58",
+   "intervention_utc_last": "2026-11-17 07:01:07",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "relay rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.884907484054565,
+   "fault_window_seconds_min": 4.020459413528442,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 01:25:57",
+   "intervention_utc_last": "2026-11-17 04:07:12",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.069647550582886,
+   "fault_window_seconds_min": 2.895726442337036,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 19:50:39",
+   "intervention_utc_last": "2026-11-16 21:17:37",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 3.9406352043151855,
+   "fault_window_seconds_min": 2.914905309677124,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 20:01:20",
+   "intervention_utc_last": "2026-11-16 21:28:13",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.330429792404175,
+   "fault_window_seconds_min": 3.25205397605896,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-15 13:22:01",
+   "intervention_utc_last": "2026-11-15 14:33:25",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 3.2997255325317383,
+   "fault_window_seconds_min": 3.1877784729003906,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-15 13:13:05",
+   "intervention_utc_last": "2026-11-15 14:24:25",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler rollback",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 8.453169822692871,
+   "fault_window_seconds_min": 7.1866960525512695,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-17 05:42:02",
+   "intervention_utc_last": "2026-11-17 06:02:25",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.482011556625366,
+   "fault_window_seconds_min": 6.404270887374878,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 07:37:25",
+   "intervention_utc_last": "2026-11-16 09:05:21",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.506086826324463,
+   "fault_window_seconds_min": 6.363389730453491,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-16 07:26:12",
+   "intervention_utc_last": "2026-11-16 08:54:39",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.3478498458862305,
+   "fault_window_seconds_min": 7.2240400314331055,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-14 22:12:41",
+   "intervention_utc_last": "2026-11-15 06:27:01",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 0,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 0,
+   "event": "scheduler rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.505331516265869,
+   "fault_window_seconds_min": 6.348366737365723,
+   "first_useful": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "intervention_utc_first": "2026-11-14 22:21:31",
+   "intervention_utc_last": "2026-11-15 06:35:53",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 0,
+    "n": 0,
+    "worst_max": null
+   }
+  },
+  {
+   "affected_workflows": 11,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "worker SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 3.9853403568267822,
+   "fault_window_seconds_min": 2.906843662261963,
+   "first_useful": {
+    "episode_p50_max": 57.66017508506775,
+    "episode_p50_min": 26.70378565788269,
+    "missing": 0,
+    "n": 11,
+    "worst_max": 60.07689118385315
+   },
+   "intervention_utc_first": "2026-11-16 16:07:48",
+   "intervention_utc_last": "2026-11-16 19:39:53",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 59.00617599487305,
+    "episode_p50_min": 56.1089301109314,
+    "missing": 4,
+    "n": 7,
+    "worst_max": 91.77489113807678
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 102.71422815322876,
+    "episode_p50_min": 26.731115579605103,
+    "missing": 0,
+    "n": 11,
+    "worst_max": 136.80585503578186
+   }
+  },
+  {
+   "affected_workflows": 12,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "worker SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.014177560806274,
+   "fault_window_seconds_min": 2.963865280151367,
+   "first_useful": {
+    "episode_p50_max": 59.66172218322754,
+    "episode_p50_min": 32.91431212425232,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 60.1621356010437
+   },
+   "intervention_utc_first": "2026-11-16 15:56:47",
+   "intervention_utc_last": "2026-11-16 19:28:43",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 78.0656590461731,
+    "episode_p50_min": 55.911919593811035,
+    "missing": 4,
+    "n": 8,
+    "worst_max": 104.73060727119446
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 107.80448126792908,
+    "episode_p50_min": 32.93866300582886,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 149.77360439300537
+   }
+  },
+  {
+   "affected_workflows": 20,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.491908311843872,
+   "fault_window_seconds_min": 3.52785587310791,
+   "first_useful": {
+    "episode_p50_max": 2.302016258239746,
+    "episode_p50_min": 1.961836338043213,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 59.12233591079712
+   },
+   "intervention_utc_first": "2026-11-15 08:13:29",
+   "intervention_utc_last": "2026-11-15 12:55:44",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 58.89163136482239,
+    "episode_p50_min": 58.565972089767456,
+    "missing": 10,
+    "n": 10,
+    "worst_max": 59.206878900527954
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 2.340639352798462,
+    "episode_p50_min": 1.9972984790802002,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 59.36397099494934
+   }
+  },
+  {
+   "affected_workflows": 16,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker SIGKILL",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 4.501746416091919,
+   "fault_window_seconds_min": 3.362367630004883,
+   "first_useful": {
+    "episode_p50_max": 58.74787926673889,
+    "episode_p50_min": 2.1093549728393555,
+    "missing": 0,
+    "n": 16,
+    "worst_max": 59.66412544250488
+   },
+   "intervention_utc_first": "2026-11-15 08:22:10",
+   "intervention_utc_last": "2026-11-15 13:04:23",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 58.772061347961426,
+    "episode_p50_min": 58.344390869140625,
+    "missing": 6,
+    "n": 10,
+    "worst_max": 59.71951937675476
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 58.89101243019104,
+    "episode_p50_min": 2.197809934616089,
+    "missing": 0,
+    "n": 16,
+    "worst_max": 59.74289155006409
+   }
+  },
+  {
+   "affected_workflows": 12,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 3,
+   "event": "worker rollback",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 12.56562066078186,
+   "fault_window_seconds_min": 11.586183547973633,
+   "first_useful": {
+    "episode_p50_max": 7.741351366043091,
+    "episode_p50_min": 6.739411115646362,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 7.753439426422119
+   },
+   "intervention_utc_first": "2026-11-17 05:13:29",
+   "intervention_utc_last": "2026-11-17 05:32:33",
+   "kind": "coverage",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 3,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 12,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 3,
+   "terminal": {
+    "episode_p50_max": 7.910577297210693,
+    "episode_p50_min": 7.372204065322876,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 7.992611408233643
+   }
+  },
+  {
+   "affected_workflows": 12,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "worker rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.253183364868164,
+   "fault_window_seconds_min": 7.178839206695557,
+   "first_useful": {
+    "episode_p50_max": 63.98337912559509,
+    "episode_p50_min": 58.99126076698303,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 64.80153632164001
+   },
+   "intervention_utc_first": "2026-11-16 00:07:48",
+   "intervention_utc_last": "2026-11-16 01:34:11",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 64.82834935188293,
+    "episode_p50_min": 59.016634702682495,
+    "missing": 1,
+    "n": 11,
+    "worst_max": 107.165363073349
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 109.86516833305359,
+    "episode_p50_min": 104.0465087890625,
+    "missing": 0,
+    "n": 12,
+    "worst_max": 152.18688297271729
+   }
+  },
+  {
+   "affected_workflows": 10,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "worker rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 7.237037658691406,
+   "fault_window_seconds_min": 7.205246448516846,
+   "first_useful": {
+    "episode_p50_max": 32.61103892326355,
+    "episode_p50_min": 23.6831533908844,
+    "missing": 0,
+    "n": 10,
+    "worst_max": 32.82162261009216
+   },
+   "intervention_utc_first": "2026-11-15 23:56:43",
+   "intervention_utc_last": "2026-11-16 01:23:31",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 10,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 32.64097571372986,
+    "episode_p50_min": 23.694218397140503,
+    "missing": 0,
+    "n": 10,
+    "worst_max": 32.8465735912323
+   }
+  },
+  {
+   "affected_workflows": 20,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 9.54194688796997,
+   "fault_window_seconds_min": 7.48029351234436,
+   "first_useful": {
+    "episode_p50_max": 6.3643553256988525,
+    "episode_p50_min": 4.125610113143921,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 64.05869841575623
+   },
+   "intervention_utc_first": "2026-11-14 00:53:51",
+   "intervention_utc_last": "2026-11-14 01:59:34",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 62.982609272003174,
+    "episode_p50_min": 58.923420906066895,
+    "missing": 10,
+    "n": 10,
+    "worst_max": 64.21790838241577
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 6.459965229034424,
+    "episode_p50_min": 4.28060507774353,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 64.3484902381897
+   }
+  },
+  {
+   "affected_workflows": 20,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker rollout",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 9.56516981124878,
+   "fault_window_seconds_min": 7.554096698760986,
+   "first_useful": {
+    "episode_p50_max": 4.364779710769653,
+    "episode_p50_min": 4.161208629608154,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 4.3907246589660645
+   },
+   "intervention_utc_first": "2026-11-14 01:02:02",
+   "intervention_utc_last": "2026-11-14 02:07:49",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 20,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 4.467811584472656,
+    "episode_p50_min": 4.205748796463013,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 4.5203306674957275
+   }
+  },
+  {
+   "affected_workflows": 5,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 3,
+   "event": "worker scale-down 4 to 2",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 5.392558336257935,
+   "fault_window_seconds_min": 2.2477333545684814,
+   "first_useful": {
+    "episode_p50_max": 56.723626136779785,
+    "episode_p50_min": 55.70426297187805,
+    "missing": 0,
+    "n": 5,
+    "worst_max": 59.70830202102661
+   },
+   "intervention_utc_first": "2026-11-16 01:44:56",
+   "intervention_utc_last": "2026-11-16 07:04:27",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 56.75027918815613,
+    "episode_p50_min": 55.73380899429321,
+    "missing": 0,
+    "n": 5,
+    "worst_max": 87.91204452514648
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 101.77989101409912,
+    "episode_p50_min": 100.77852296829224,
+    "missing": 0,
+    "n": 5,
+    "worst_max": 132.9413046836853
+   }
+  },
+  {
+   "affected_workflows": 6,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "long",
+   "episodes_with_affected_work": 5,
+   "event": "worker scale-down 4 to 2",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 32.49482846260071,
+   "fault_window_seconds_min": 16.04970932006836,
+   "first_useful": {
+    "episode_p50_max": 88.01485323905945,
+    "episode_p50_min": 14.501451969146729,
+    "missing": 0,
+    "n": 6,
+    "worst_max": 88.01485323905945
+   },
+   "intervention_utc_first": "2026-11-16 01:56:01",
+   "intervention_utc_last": "2026-11-16 07:15:25",
+   "kind": "core",
+   "offered_per_second": 0.055552993915328246,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 148.3222804069519,
+    "episode_p50_min": 87.75153279304504,
+    "missing": 3,
+    "n": 3,
+    "worst_max": 148.3222804069519
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 193.354234457016,
+    "episode_p50_min": 14.535368919372559,
+    "missing": 0,
+    "n": 6,
+    "worst_max": 193.354234457016
+   }
+  },
+  {
+   "affected_workflows": 19,
+   "arm": "baseline",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker scale-down 4 to 2",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 3.318068265914917,
+   "fault_window_seconds_min": 2.0100793838500977,
+   "first_useful": {
+    "episode_p50_max": 58.26717758178711,
+    "episode_p50_min": 57.76820611953735,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 59.49627900123596
+   },
+   "intervention_utc_first": "2026-11-14 02:24:12",
+   "intervention_utc_last": "2026-11-14 03:30:13",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": 58.30171060562134,
+    "episode_p50_min": 57.78913426399231,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 59.519699811935425
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 58.43390154838562,
+    "episode_p50_min": 57.91794013977051,
+    "missing": 0,
+    "n": 19,
+    "worst_max": 59.64799499511719
+   }
+  },
+  {
+   "affected_workflows": 20,
+   "arm": "treatment",
+   "censored_affected": 0,
+   "duration": "short",
+   "episodes_with_affected_work": 5,
+   "event": "worker scale-down 4 to 2",
+   "failed_episodes": [],
+   "fault_window_seconds_max": 3.3097026348114014,
+   "fault_window_seconds_min": 3.1665260791778564,
+   "first_useful": {
+    "episode_p50_max": 0.963829755783081,
+    "episode_p50_min": 0.8371145725250244,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 1.0089576244354248
+   },
+   "intervention_utc_first": "2026-11-14 02:16:01",
+   "intervention_utc_last": "2026-11-14 03:21:50",
+   "kind": "core",
+   "offered_per_second": 7.136100570066256,
+   "registered_episodes": 5,
+   "replacement": {
+    "episode_p50_max": null,
+    "episode_p50_min": null,
+    "missing": 20,
+    "n": 0,
+    "worst_max": null
+   },
+   "retained_episodes": 5,
+   "terminal": {
+    "episode_p50_max": 0.9872477054595947,
+    "episode_p50_min": 0.8816914558410645,
+    "missing": 0,
+    "n": 20,
+    "worst_max": 1.1278927326202393
+   }
+  }
+ ],
+ "episode_rows": [
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-0-baseline",
+   "fault_window_end_epoch": 1794617639.4015448,
+   "fault_window_seconds": 7.640384912490845,
+   "first_useful": {
+    "max": 63.26917910575867,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.275497198104858,
+    "p90": 63.26917910575867
+   },
+   "intervention_epoch": 1794617631.76116,
+   "intervention_utc": "2026-11-14 00:53:51",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 63.399747133255005,
+    "missing": 2,
+    "n": 2,
+    "p50": 62.62706398963928,
+    "p90": 63.399747133255005
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 63.5252890586853,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.325168132781982,
+    "p90": 63.5252890586853
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-0-treatment",
+   "fault_window_end_epoch": 1794618129.6007123,
+   "fault_window_seconds": 7.585510015487671,
+   "first_useful": {
+    "max": 4.204443693161011,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.19111180305481,
+    "p90": 4.204443693161011
+   },
+   "intervention_epoch": 1794618122.0152023,
+   "intervention_utc": "2026-11-14 01:02:02",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.2872138023376465,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.261998653411865,
+    "p90": 4.2872138023376465
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-1-treatment",
+   "fault_window_end_epoch": 1794618621.1139553,
+   "fault_window_seconds": 8.844666957855225,
+   "first_useful": {
+    "max": 4.3907246589660645,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.364779710769653,
+    "p90": 4.3907246589660645
+   },
+   "intervention_epoch": 1794618612.2692883,
+   "intervention_utc": "2026-11-14 01:10:12",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.5203306674957275,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.467811584472656,
+    "p90": 4.5203306674957275
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-1-baseline",
+   "fault_window_end_epoch": 1794619109.9012012,
+   "fault_window_seconds": 7.48029351234436,
+   "first_useful": {
+    "max": 63.36717128753662,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.188964366912842,
+    "p90": 63.36717128753662
+   },
+   "intervention_epoch": 1794619102.4209077,
+   "intervention_utc": "2026-11-14 01:18:22",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 63.388591289520264,
+    "missing": 2,
+    "n": 2,
+    "p50": 62.93194532394409,
+    "p90": 63.388591289520264
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 63.51389217376709,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.325348377227783,
+    "p90": 63.51389217376709
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-2-baseline",
+   "fault_window_end_epoch": 1794619604.5205173,
+   "fault_window_seconds": 8.657620668411255,
+   "first_useful": {
+    "max": 64.05869841575623,
+    "missing": 0,
+    "n": 4,
+    "p50": 6.3643553256988525,
+    "p90": 64.05869841575623
+   },
+   "intervention_epoch": 1794619595.8628967,
+   "intervention_utc": "2026-11-14 01:26:35",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 64.21790838241577,
+    "missing": 2,
+    "n": 2,
+    "p50": 62.982609272003174,
+    "p90": 64.21790838241577
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 64.3484902381897,
+    "missing": 0,
+    "n": 4,
+    "p50": 6.459965229034424,
+    "p90": 64.3484902381897
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-2-treatment",
+   "fault_window_end_epoch": 1794620101.5242493,
+   "fault_window_seconds": 7.554096698760986,
+   "first_useful": {
+    "max": 4.259228467941284,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.2567973136901855,
+    "p90": 4.259228467941284
+   },
+   "intervention_epoch": 1794620093.9701526,
+   "intervention_utc": "2026-11-14 01:34:53",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.349130392074585,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.299940347671509,
+    "p90": 4.349130392074585
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-3-treatment",
+   "fault_window_end_epoch": 1794620591.928016,
+   "fault_window_seconds": 7.580220937728882,
+   "first_useful": {
+    "max": 4.267091989517212,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.258979082107544,
+    "p90": 4.267091989517212
+   },
+   "intervention_epoch": 1794620584.347795,
+   "intervention_utc": "2026-11-14 01:43:04",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.365134000778198,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.3531129360198975,
+    "p90": 4.365134000778198
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-3-baseline",
+   "fault_window_end_epoch": 1794621084.0800974,
+   "fault_window_seconds": 7.561694383621216,
+   "first_useful": {
+    "max": 62.87596297264099,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.21631383895874,
+    "p90": 62.87596297264099
+   },
+   "intervention_epoch": 1794621076.518403,
+   "intervention_utc": "2026-11-14 01:51:16",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 62.97080183029175,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.923420906066895,
+    "p90": 62.97080183029175
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 63.10078692436218,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.371361970901489,
+    "p90": 63.10078692436218
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-4-baseline",
+   "fault_window_end_epoch": 1794621584.4416387,
+   "fault_window_seconds": 9.54194688796997,
+   "first_useful": {
+    "max": 63.432072162628174,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.125610113143921,
+    "p90": 63.432072162628174
+   },
+   "intervention_epoch": 1794621574.8996918,
+   "intervention_utc": "2026-11-14 01:59:34",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 63.4633002281189,
+    "missing": 2,
+    "n": 2,
+    "p50": 62.69129228591919,
+    "p90": 63.4633002281189
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 63.591737270355225,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.28060507774353,
+    "p90": 63.591737270355225
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-0-pair-4-treatment",
+   "fault_window_end_epoch": 1794622078.7794,
+   "fault_window_seconds": 9.56516981124878,
+   "first_useful": {
+    "max": 4.188393592834473,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.161208629608154,
+    "p90": 4.188393592834473
+   },
+   "intervention_epoch": 1794622069.2142303,
+   "intervention_utc": "2026-11-14 02:07:49",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.234240770339966,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.205748796463013,
+    "p90": 4.234240770339966
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-0-treatment",
+   "fault_window_end_epoch": 1794622564.9519842,
+   "fault_window_seconds": 3.3097026348114014,
+   "first_useful": {
+    "max": 0.9005484580993652,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.8980324268341064,
+    "p90": 0.9005484580993652
+   },
+   "intervention_epoch": 1794622561.6422815,
+   "intervention_utc": "2026-11-14 02:16:01",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 0.9821314811706543,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.9570803642272949,
+    "p90": 0.9821314811706543
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-0-baseline",
+   "fault_window_end_epoch": 1794623055.350938,
+   "fault_window_seconds": 3.318068265914917,
+   "first_useful": {
+    "max": 58.15233111381531,
+    "missing": 0,
+    "n": 4,
+    "p50": 57.8613600730896,
+    "p90": 58.15233111381531
+   },
+   "intervention_epoch": 1794623052.0328698,
+   "intervention_utc": "2026-11-14 02:24:12",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.218356132507324,
+    "missing": 0,
+    "n": 4,
+    "p50": 57.88582921028137,
+    "p90": 58.218356132507324
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 58.35128307342529,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.02206325531006,
+    "p90": 58.35128307342529
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-1-baseline",
+   "fault_window_end_epoch": 1794623545.1765192,
+   "fault_window_seconds": 2.0100793838500977,
+   "first_useful": {
+    "max": 58.93485617637634,
+    "missing": 0,
+    "n": 4,
+    "p50": 57.9322612285614,
+    "p90": 58.93485617637634
+   },
+   "intervention_epoch": 1794623543.1664398,
+   "intervention_utc": "2026-11-14 02:32:23",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.04496932029724,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.13744020462036,
+    "p90": 59.04496932029724
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.16296911239624,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.255725145339966,
+    "p90": 59.16296911239624
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-1-treatment",
+   "fault_window_end_epoch": 1794624046.9389026,
+   "fault_window_seconds": 3.1665260791778564,
+   "first_useful": {
+    "max": 0.8705234527587891,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.8371145725250244,
+    "p90": 0.8705234527587891
+   },
+   "intervention_epoch": 1794624043.7723765,
+   "intervention_utc": "2026-11-14 02:40:43",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 0.9524843692779541,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.8816914558410645,
+    "p90": 0.9524843692779541
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-2-treatment",
+   "fault_window_end_epoch": 1794624540.0760944,
+   "fault_window_seconds": 3.277074098587036,
+   "first_useful": {
+    "max": 1.0089576244354248,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.963829755783081,
+    "p90": 1.0089576244354248
+   },
+   "intervention_epoch": 1794624536.7990203,
+   "intervention_utc": "2026-11-14 02:48:56",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 1.1278927326202393,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.9872477054595947,
+    "p90": 1.1278927326202393
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-2-baseline",
+   "fault_window_end_epoch": 1794625024.5364006,
+   "fault_window_seconds": 3.1623477935791016,
+   "first_useful": {
+    "max": 57.924347162246704,
+    "missing": 0,
+    "n": 3,
+    "p50": 57.76820611953735,
+    "p90": 57.924347162246704
+   },
+   "intervention_epoch": 1794625021.3740528,
+   "intervention_utc": "2026-11-14 02:57:01",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.005826234817505,
+    "missing": 0,
+    "n": 3,
+    "p50": 57.78913426399231,
+    "p90": 58.005826234817505
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 58.13575029373169,
+    "missing": 0,
+    "n": 3,
+    "p50": 57.91794013977051,
+    "p90": 58.13575029373169
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-3-baseline",
+   "fault_window_end_epoch": 1794625521.9205348,
+   "fault_window_seconds": 3.152348756790161,
+   "first_useful": {
+    "max": 59.49627900123596,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.06482195854187,
+    "p90": 59.49627900123596
+   },
+   "intervention_epoch": 1794625518.768186,
+   "intervention_utc": "2026-11-14 03:05:18",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.519699811935425,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.105180978775024,
+    "p90": 59.519699811935425
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.64799499511719,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.23215985298157,
+    "p90": 59.64799499511719
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-3-treatment",
+   "fault_window_end_epoch": 1794626018.5226064,
+   "fault_window_seconds": 3.1931376457214355,
+   "first_useful": {
+    "max": 0.8575193881988525,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.8465361595153809,
+    "p90": 0.8575193881988525
+   },
+   "intervention_epoch": 1794626015.3294687,
+   "intervention_utc": "2026-11-14 03:13:35",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 0.9751772880554199,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.9291093349456787,
+    "p90": 0.9751772880554199
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-4-treatment",
+   "fault_window_end_epoch": 1794626514.1621702,
+   "fault_window_seconds": 3.1982297897338867,
+   "first_useful": {
+    "max": 0.9036605358123779,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.879746675491333,
+    "p90": 0.9036605358123779
+   },
+   "intervention_epoch": 1794626510.9639404,
+   "intervention_utc": "2026-11-14 03:21:50",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 0.9321537017822266,
+    "missing": 0,
+    "n": 4,
+    "p50": 0.9028575420379639,
+    "p90": 0.9321537017822266
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-1-pair-4-baseline",
+   "fault_window_end_epoch": 1794627015.1801126,
+   "fault_window_seconds": 2.171922206878662,
+   "first_useful": {
+    "max": 59.197426557540894,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.26717758178711,
+    "p90": 59.197426557540894
+   },
+   "intervention_epoch": 1794627013.0081904,
+   "intervention_utc": "2026-11-14 03:30:13",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.21928358078003,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.30171060562134,
+    "p90": 59.21928358078003
+   },
+   "run_id": "43536422415",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.350778579711914,
+    "missing": 0,
+    "n": 4,
+    "p50": 58.43390154838562,
+    "p90": 59.350778579711914
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-0-baseline-replacement-1",
+   "fault_window_end_epoch": 1794694368.9920292,
+   "fault_window_seconds": 7.3478498458862305,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794694361.6441793,
+   "intervention_utc": "2026-11-14 22:12:41",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43646226152",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-0-treatment-replacement-1",
+   "fault_window_end_epoch": 1794694897.740328,
+   "fault_window_seconds": 6.348366737365723,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794694891.3919613,
+   "intervention_utc": "2026-11-14 22:21:31",
+   "issues": [],
+   "job": "k4-1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43646226152",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-1-treatment",
+   "fault_window_end_epoch": 1794720790.2248483,
+   "fault_window_seconds": 6.364906072616577,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794720783.8599422,
+   "intervention_utc": "2026-11-15 05:33:03",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-1-baseline",
+   "fault_window_end_epoch": 1794721325.623277,
+   "fault_window_seconds": 7.236284017562866,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794721318.386993,
+   "intervention_utc": "2026-11-15 05:41:58",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-2-baseline",
+   "fault_window_end_epoch": 1794721863.1735327,
+   "fault_window_seconds": 7.346936225891113,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794721855.8265965,
+   "intervention_utc": "2026-11-15 05:50:55",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-2-treatment",
+   "fault_window_end_epoch": 1794722404.9488175,
+   "fault_window_seconds": 7.505331516265869,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794722397.443486,
+   "intervention_utc": "2026-11-15 05:59:57",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-3-treatment",
+   "fault_window_end_epoch": 1794722947.3291311,
+   "fault_window_seconds": 7.370260953903198,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794722939.9588702,
+   "intervention_utc": "2026-11-15 06:08:59",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-3-baseline",
+   "fault_window_end_epoch": 1794723490.740153,
+   "fault_window_seconds": 7.2240400314331055,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794723483.516113,
+   "intervention_utc": "2026-11-15 06:18:03",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-4-baseline",
+   "fault_window_end_epoch": 1794724028.3333626,
+   "fault_window_seconds": 7.255276441574097,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794724021.0780861,
+   "intervention_utc": "2026-11-15 06:27:01",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-2-pair-4-treatment",
+   "fault_window_end_epoch": 1794724561.032355,
+   "fault_window_seconds": 7.394002199172974,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794724553.6383529,
+   "intervention_utc": "2026-11-15 06:35:53",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-0-treatment",
+   "fault_window_end_epoch": 1794725096.4770725,
+   "fault_window_seconds": 7.387670040130615,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794725089.0894024,
+   "intervention_utc": "2026-11-15 06:44:49",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-0-baseline",
+   "fault_window_end_epoch": 1794725619.9054537,
+   "fault_window_seconds": 6.426218271255493,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794725613.4792354,
+   "intervention_utc": "2026-11-15 06:53:33",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-1-baseline",
+   "fault_window_end_epoch": 1794726158.3029695,
+   "fault_window_seconds": 7.3498358726501465,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794726150.9531336,
+   "intervention_utc": "2026-11-15 07:02:30",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-1-treatment",
+   "fault_window_end_epoch": 1794726683.1688926,
+   "fault_window_seconds": 7.457742691040039,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794726675.71115,
+   "intervention_utc": "2026-11-15 07:11:15",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-2-treatment",
+   "fault_window_end_epoch": 1794727217.3663821,
+   "fault_window_seconds": 7.337125778198242,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794727210.0292563,
+   "intervention_utc": "2026-11-15 07:20:10",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-2-baseline",
+   "fault_window_end_epoch": 1794727751.922522,
+   "fault_window_seconds": 6.460680961608887,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794727745.461841,
+   "intervention_utc": "2026-11-15 07:29:05",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-3-baseline",
+   "fault_window_end_epoch": 1794728287.2736664,
+   "fault_window_seconds": 7.249563217163086,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794728280.0241032,
+   "intervention_utc": "2026-11-15 07:38:00",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-3-treatment",
+   "fault_window_end_epoch": 1794728819.8129776,
+   "fault_window_seconds": 7.346152305603027,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794728812.4668252,
+   "intervention_utc": "2026-11-15 07:46:52",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-4-treatment",
+   "fault_window_end_epoch": 1794729350.545786,
+   "fault_window_seconds": 7.420451402664185,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794729343.1253345,
+   "intervention_utc": "2026-11-15 07:55:43",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-3-pair-4-baseline",
+   "fault_window_end_epoch": 1794729877.6679773,
+   "fault_window_seconds": 7.2594313621521,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794729870.408546,
+   "intervention_utc": "2026-11-15 08:04:30",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-0-baseline",
+   "fault_window_end_epoch": 1794730413.8065462,
+   "fault_window_seconds": 4.214573621749878,
+   "first_useful": {
+    "max": 58.990604400634766,
+    "missing": 0,
+    "n": 4,
+    "p50": 1.961836338043213,
+    "p90": 58.990604400634766
+   },
+   "intervention_epoch": 1794730409.5919726,
+   "intervention_utc": "2026-11-15 08:13:29",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.04171848297119,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.89163136482239,
+    "p90": 59.04171848297119
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.16096830368042,
+    "missing": 0,
+    "n": 4,
+    "p50": 1.9972984790802002,
+    "p90": 59.16096830368042
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-0-treatment",
+   "fault_window_end_epoch": 1794730935.2135217,
+   "fault_window_seconds": 4.2344560623168945,
+   "first_useful": {
+    "max": 58.807170391082764,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.74787926673889,
+    "p90": 58.807170391082764
+   },
+   "intervention_epoch": 1794730930.9790657,
+   "intervention_utc": "2026-11-15 08:22:10",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.98107624053955,
+    "missing": 1,
+    "n": 2,
+    "p50": 58.772061347961426,
+    "p90": 58.98107624053955
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.1017062664032,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.89101243019104,
+    "p90": 59.1017062664032
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-1-treatment",
+   "fault_window_end_epoch": 1794731457.8284469,
+   "fault_window_seconds": 4.141273260116577,
+   "first_useful": {
+    "max": 58.94167447090149,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.59165644645691,
+    "p90": 58.94167447090149
+   },
+   "intervention_epoch": 1794731453.6871736,
+   "intervention_utc": "2026-11-15 08:30:53",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.971219301223755,
+    "missing": 1,
+    "n": 2,
+    "p50": 58.648600339889526,
+    "p90": 58.971219301223755
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.10305428504944,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.771623373031616,
+    "p90": 59.10305428504944
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-1-baseline",
+   "fault_window_end_epoch": 1794731978.9745116,
+   "fault_window_seconds": 4.220171689987183,
+   "first_useful": {
+    "max": 58.816816091537476,
+    "missing": 0,
+    "n": 4,
+    "p50": 1.9767091274261475,
+    "p90": 58.816816091537476
+   },
+   "intervention_epoch": 1794731974.75434,
+   "intervention_utc": "2026-11-15 08:39:34",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.84086894989014,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.565972089767456,
+    "p90": 58.84086894989014
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 58.970009088516235,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.005221128463745,
+    "p90": 58.970009088516235
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-2-baseline",
+   "fault_window_end_epoch": 1794732510.3807435,
+   "fault_window_seconds": 4.228912353515625,
+   "first_useful": {
+    "max": 59.12233591079712,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.0234289169311523,
+    "p90": 59.12233591079712
+   },
+   "intervention_epoch": 1794732506.1518312,
+   "intervention_utc": "2026-11-15 08:48:26",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.14562678337097,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.743844747543335,
+    "p90": 59.14562678337097
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.27594184875488,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.075281858444214,
+    "p90": 59.27594184875488
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-2-treatment",
+   "fault_window_end_epoch": 1794733044.0253978,
+   "fault_window_seconds": 4.2105512619018555,
+   "first_useful": {
+    "max": 59.66412544250488,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.519949436187744,
+    "p90": 59.66412544250488
+   },
+   "intervention_epoch": 1794733039.8148465,
+   "intervention_utc": "2026-11-15 08:57:19",
+   "issues": [],
+   "job": "k4-1-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.71951937675476,
+    "missing": 1,
+    "n": 2,
+    "p50": 58.56239438056946,
+    "p90": 59.71951937675476
+   },
+   "run_id": "43681029839",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.74289155006409,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.69165539741516,
+    "p90": 59.74289155006409
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-3-treatment",
+   "fault_window_end_epoch": 1794746310.4502838,
+   "fault_window_seconds": 3.362367630004883,
+   "first_useful": {
+    "max": 59.331286907196045,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.1093549728393555,
+    "p90": 59.331286907196045
+   },
+   "intervention_epoch": 1794746307.0879161,
+   "intervention_utc": "2026-11-15 12:38:27",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.36062788963318,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.344390869140625,
+    "p90": 59.36062788963318
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.417892932891846,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.197809934616089,
+    "p90": 59.417892932891846
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-3-baseline",
+   "fault_window_end_epoch": 1794746830.1172726,
+   "fault_window_seconds": 3.52785587310791,
+   "first_useful": {
+    "max": 58.939011335372925,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.302016258239746,
+    "p90": 58.939011335372925
+   },
+   "intervention_epoch": 1794746826.5894167,
+   "intervention_utc": "2026-11-15 12:47:06",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.059062242507935,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.80958318710327,
+    "p90": 59.059062242507935
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.20531129837036,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.340639352798462,
+    "p90": 59.20531129837036
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-4-baseline",
+   "fault_window_end_epoch": 1794747349.4478924,
+   "fault_window_seconds": 4.491908311843872,
+   "first_useful": {
+    "max": 59.11777997016907,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.159390926361084,
+    "p90": 59.11777997016907
+   },
+   "intervention_epoch": 1794747344.955984,
+   "intervention_utc": "2026-11-15 12:55:44",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.206878900527954,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.83138084411621,
+    "p90": 59.206878900527954
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.36397099494934,
+    "missing": 0,
+    "n": 4,
+    "p50": 2.283787965774536,
+    "p90": 59.36397099494934
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-4-pair-4-treatment",
+   "fault_window_end_epoch": 1794747868.1250455,
+   "fault_window_seconds": 4.501746416091919,
+   "first_useful": {
+    "max": 59.24153184890747,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.61435890197754,
+    "p90": 59.24153184890747
+   },
+   "intervention_epoch": 1794747863.6232991,
+   "intervention_utc": "2026-11-15 13:04:23",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.27723288536072,
+    "missing": 1,
+    "n": 2,
+    "p50": 58.657057762145996,
+    "p90": 59.27723288536072
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.41025376319885,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.8023738861084,
+    "p90": 59.41025376319885
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-0-treatment",
+   "fault_window_end_epoch": 1794748388.948496,
+   "fault_window_seconds": 3.2809152603149414,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794748385.6675808,
+   "intervention_utc": "2026-11-15 13:13:05",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-0-baseline",
+   "fault_window_end_epoch": 1794748924.366004,
+   "fault_window_seconds": 3.32596492767334,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794748921.040039,
+   "intervention_utc": "2026-11-15 13:22:01",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-1-baseline",
+   "fault_window_end_epoch": 1794749454.8400228,
+   "fault_window_seconds": 3.26096248626709,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794749451.5790603,
+   "intervention_utc": "2026-11-15 13:30:51",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-1-treatment",
+   "fault_window_end_epoch": 1794749988.0226192,
+   "fault_window_seconds": 3.278527021408081,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794749984.7440922,
+   "intervention_utc": "2026-11-15 13:39:44",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-2-treatment",
+   "fault_window_end_epoch": 1794750521.1157167,
+   "fault_window_seconds": 3.1877784729003906,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794750517.9279382,
+   "intervention_utc": "2026-11-15 13:48:37",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-2-baseline",
+   "fault_window_end_epoch": 1794751057.7985263,
+   "fault_window_seconds": 3.25205397605896,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794751054.5464723,
+   "intervention_utc": "2026-11-15 13:57:34",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-3-baseline",
+   "fault_window_end_epoch": 1794751594.5128117,
+   "fault_window_seconds": 4.330429792404175,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794751590.1823819,
+   "intervention_utc": "2026-11-15 14:06:30",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-3-treatment",
+   "fault_window_end_epoch": 1794752127.1028535,
+   "fault_window_seconds": 3.2997255325317383,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794752123.803128,
+   "intervention_utc": "2026-11-15 14:15:23",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-4-treatment",
+   "fault_window_end_epoch": 1794752669.2263858,
+   "fault_window_seconds": 3.2954061031341553,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794752665.9309797,
+   "intervention_utc": "2026-11-15 14:24:25",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-core-5-pair-4-baseline",
+   "fault_window_end_epoch": 1794753209.625118,
+   "fault_window_seconds": 4.322289705276489,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794753205.3028283,
+   "intervention_utc": "2026-11-15 14:33:25",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-0-baseline",
+   "fault_window_end_epoch": 1794753761.9875996,
+   "fault_window_seconds": 13.65372610092163,
+   "first_useful": {
+    "max": 58.851181507110596,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.68244552612305,
+    "p90": 58.851181507110596
+   },
+   "intervention_epoch": 1794753748.3338735,
+   "intervention_utc": "2026-11-15 14:42:28",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.91475057601929,
+    "missing": 1,
+    "n": 2,
+    "p50": 58.7119824886322,
+    "p90": 58.91475057601929
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.0434844493866,
+    "missing": 0,
+    "n": 3,
+    "p50": 58.841193437576294,
+    "p90": 59.0434844493866
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-0-treatment",
+   "fault_window_end_epoch": 1794754283.222861,
+   "fault_window_seconds": 13.218960285186768,
+   "first_useful": {
+    "max": 3.7429542541503906,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.7025811672210693,
+    "p90": 3.7429542541503906
+   },
+   "intervention_epoch": 1794754270.0039008,
+   "intervention_utc": "2026-11-15 14:51:10",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.137234210968018,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.960660219192505,
+    "p90": 4.137234210968018
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-1-treatment",
+   "fault_window_end_epoch": 1794754809.8726346,
+   "fault_window_seconds": 12.848663806915283,
+   "first_useful": {
+    "max": 3.8024351596832275,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.767674207687378,
+    "p90": 3.8024351596832275
+   },
+   "intervention_epoch": 1794754797.0239708,
+   "intervention_utc": "2026-11-15 14:59:57",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.285510063171387,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.825449228286743,
+    "p90": 4.285510063171387
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-1-baseline",
+   "fault_window_end_epoch": 1794755344.9800663,
+   "fault_window_seconds": 17.649658918380737,
+   "first_useful": {
+    "max": 58.804686546325684,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.1450135707855225,
+    "p90": 58.804686546325684
+   },
+   "intervention_epoch": 1794755327.3304074,
+   "intervention_utc": "2026-11-15 15:08:47",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 58.836092710494995,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.439040660858154,
+    "p90": 58.836092710494995
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 58.97336459159851,
+    "missing": 0,
+    "n": 4,
+    "p50": 4.231613636016846,
+    "p90": 58.97336459159851
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-2-baseline",
+   "fault_window_end_epoch": 1794755869.9043717,
+   "fault_window_seconds": 15.45004916191101,
+   "first_useful": {
+    "max": 59.776588439941406,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.287640333175659,
+    "p90": 59.776588439941406
+   },
+   "intervention_epoch": 1794755854.4543226,
+   "intervention_utc": "2026-11-15 15:17:34",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.80404853820801,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.8048894405365,
+    "p90": 59.80404853820801
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 60.02472639083862,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.446052312850952,
+    "p90": 60.02472639083862
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-2-treatment",
+   "fault_window_end_epoch": 1794756385.326122,
+   "fault_window_seconds": 12.736546277999878,
+   "first_useful": {
+    "max": 3.8424441814422607,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.815657138824463,
+    "p90": 3.8424441814422607
+   },
+   "intervention_epoch": 1794756372.5895758,
+   "intervention_utc": "2026-11-15 15:26:12",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.114635229110718,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.9940202236175537,
+    "p90": 4.114635229110718
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-3-treatment",
+   "fault_window_end_epoch": 1794756915.6381776,
+   "fault_window_seconds": 13.405503988265991,
+   "first_useful": {
+    "max": 3.743293285369873,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.6807873249053955,
+    "p90": 3.743293285369873
+   },
+   "intervention_epoch": 1794756902.2326736,
+   "intervention_utc": "2026-11-15 15:35:02",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.717020273208618,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.9386372566223145,
+    "p90": 4.717020273208618
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-3-baseline",
+   "fault_window_end_epoch": 1794757446.736734,
+   "fault_window_seconds": 13.247205257415771,
+   "first_useful": {
+    "max": 59.357290267944336,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.693052291870117,
+    "p90": 59.357290267944336
+   },
+   "intervention_epoch": 1794757433.4895287,
+   "intervention_utc": "2026-11-15 15:43:53",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.41387939453125,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.88008642196655,
+    "p90": 59.41387939453125
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.85385036468506,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.8024232387542725,
+    "p90": 59.85385036468506
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-4-baseline",
+   "fault_window_end_epoch": 1794757981.78844,
+   "fault_window_seconds": 13.40338397026062,
+   "first_useful": {
+    "max": 59.3919620513916,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.6640710830688477,
+    "p90": 59.3919620513916
+   },
+   "intervention_epoch": 1794757968.385056,
+   "intervention_utc": "2026-11-15 15:52:48",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": 59.42515802383423,
+    "missing": 2,
+    "n": 2,
+    "p50": 58.93412899971008,
+    "p90": 59.42515802383423
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 59.55662393569946,
+    "missing": 0,
+    "n": 4,
+    "p50": 3.731390953063965,
+    "p90": 59.55662393569946
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "short-core-6-pair-4-treatment",
+   "fault_window_end_epoch": 1794758505.0112963,
+   "fault_window_seconds": 13.563998699188232,
+   "first_useful": {
+    "max": 4.280067443847656,
+    "missing": 0,
+    "n": 3,
+    "p50": 4.278867483139038,
+    "p90": 4.280067443847656
+   },
+   "intervention_epoch": 1794758491.4472976,
+   "intervention_utc": "2026-11-15 16:01:31",
+   "issues": [],
+   "job": "k4-2",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 3,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43714142099",
+   "status": "PASS",
+   "terminal": {
+    "max": 4.8940794467926025,
+    "missing": 0,
+    "n": 3,
+    "p50": 4.634408473968506,
+    "p90": 4.8940794467926025
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-0-treatment",
+   "fault_window_end_epoch": 1794787011.1204088,
+   "fault_window_seconds": 7.237037658691406,
+   "first_useful": {
+    "max": 32.729471921920776,
+    "missing": 0,
+    "n": 2,
+    "p50": 32.61103892326355,
+    "p90": 32.729471921920776
+   },
+   "intervention_epoch": 1794787003.883371,
+   "intervention_utc": "2026-11-15 23:56:43",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 2,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 32.7526969909668,
+    "missing": 0,
+    "n": 2,
+    "p50": 32.638147830963135,
+    "p90": 32.7526969909668
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-0-baseline",
+   "fault_window_end_epoch": 1794787675.7496982,
+   "fault_window_seconds": 7.244905233383179,
+   "first_useful": {
+    "max": 63.912177085876465,
+    "missing": 0,
+    "n": 4,
+    "p50": 61.685893058776855,
+    "p90": 63.912177085876465
+   },
+   "intervention_epoch": 1794787668.504793,
+   "intervention_utc": "2026-11-16 00:07:48",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 107.165363073349,
+    "missing": 1,
+    "n": 3,
+    "p50": 63.93771815299988,
+    "p90": 107.165363073349
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 152.18688297271729,
+    "missing": 0,
+    "n": 4,
+    "p50": 107.74689197540283,
+    "p90": 152.18688297271729
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-1-baseline",
+   "fault_window_end_epoch": 1794788342.656555,
+   "fault_window_seconds": 7.178839206695557,
+   "first_useful": {
+    "max": 62.67243528366089,
+    "missing": 0,
+    "n": 2,
+    "p50": 61.669989347457886,
+    "p90": 62.67243528366089
+   },
+   "intervention_epoch": 1794788335.4777157,
+   "intervention_utc": "2026-11-16 00:18:55",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 104.6151511669159,
+    "missing": 0,
+    "n": 2,
+    "p50": 62.71631336212158,
+    "p90": 104.6151511669159
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 149.65699124336243,
+    "missing": 0,
+    "n": 2,
+    "p50": 107.75330519676208,
+    "p90": 149.65699124336243
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-1-treatment",
+   "fault_window_end_epoch": 1794789002.3763933,
+   "fault_window_seconds": 7.228961944580078,
+   "first_useful": {
+    "max": 32.82162261009216,
+    "missing": 0,
+    "n": 3,
+    "p50": 32.610100507736206,
+    "p90": 32.82162261009216
+   },
+   "intervention_epoch": 1794788995.1474314,
+   "intervention_utc": "2026-11-16 00:29:55",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 3,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 32.8465735912323,
+    "missing": 0,
+    "n": 3,
+    "p50": 32.64097571372986,
+    "p90": 32.8465735912323
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-2-treatment",
+   "fault_window_end_epoch": 1794789651.5824957,
+   "fault_window_seconds": 7.206587553024292,
+   "first_useful": {
+    "max": 32.612257957458496,
+    "missing": 0,
+    "n": 2,
+    "p50": 23.729752779006958,
+    "p90": 32.612257957458496
+   },
+   "intervention_epoch": 1794789644.3759081,
+   "intervention_utc": "2026-11-16 00:40:44",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 2,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 32.637502908706665,
+    "missing": 0,
+    "n": 2,
+    "p50": 23.75090193748474,
+    "p90": 32.637502908706665
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-2-baseline",
+   "fault_window_end_epoch": 1794790305.2260203,
+   "fault_window_seconds": 7.235958576202393,
+   "first_useful": {
+    "max": 64.80153632164001,
+    "missing": 0,
+    "n": 2,
+    "p50": 63.98337912559509,
+    "p90": 64.80153632164001
+   },
+   "intervention_epoch": 1794790297.9900618,
+   "intervention_utc": "2026-11-16 00:51:37",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 94.32265329360962,
+    "missing": 0,
+    "n": 2,
+    "p50": 64.82834935188293,
+    "p90": 94.32265329360962
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 139.35293126106262,
+    "missing": 0,
+    "n": 2,
+    "p50": 109.86516833305359,
+    "p90": 139.35293126106262
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-3-baseline",
+   "fault_window_end_epoch": 1794790939.646307,
+   "fault_window_seconds": 7.216939449310303,
+   "first_useful": {
+    "max": 63.77246046066284,
+    "missing": 0,
+    "n": 2,
+    "p50": 59.66141438484192,
+    "p90": 63.77246046066284
+   },
+   "intervention_epoch": 1794790932.4293675,
+   "intervention_utc": "2026-11-16 01:02:12",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 65.0437114238739,
+    "missing": 0,
+    "n": 2,
+    "p50": 59.687437534332275,
+    "p90": 65.0437114238739
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 110.08300757408142,
+    "missing": 0,
+    "n": 2,
+    "p50": 104.71061038970947,
+    "p90": 110.08300757408142
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-3-treatment",
+   "fault_window_end_epoch": 1794791575.3820643,
+   "fault_window_seconds": 7.22422981262207,
+   "first_useful": {
+    "max": 23.6831533908844,
+    "missing": 0,
+    "n": 1,
+    "p50": 23.6831533908844,
+    "p90": 23.6831533908844
+   },
+   "intervention_epoch": 1794791568.1578345,
+   "intervention_utc": "2026-11-16 01:12:48",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 1,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 23.694218397140503,
+    "missing": 0,
+    "n": 1,
+    "p50": 23.694218397140503,
+    "p90": 23.694218397140503
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-4-treatment",
+   "fault_window_end_epoch": 1794792218.8634622,
+   "fault_window_seconds": 7.205246448516846,
+   "first_useful": {
+    "max": 32.62078928947449,
+    "missing": 0,
+    "n": 2,
+    "p50": 23.74121618270874,
+    "p90": 32.62078928947449
+   },
+   "intervention_epoch": 1794792211.6582158,
+   "intervention_utc": "2026-11-16 01:23:31",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 2,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 32.644681215286255,
+    "missing": 0,
+    "n": 2,
+    "p50": 23.763289213180542,
+    "p90": 32.644681215286255
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-0-pair-4-baseline",
+   "fault_window_end_epoch": 1794792858.3906066,
+   "fault_window_seconds": 7.253183364868164,
+   "first_useful": {
+    "max": 62.72491383552551,
+    "missing": 0,
+    "n": 2,
+    "p50": 58.99126076698303,
+    "p90": 62.72491383552551
+   },
+   "intervention_epoch": 1794792851.1374233,
+   "intervention_utc": "2026-11-16 01:34:11",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 106.94402265548706,
+    "missing": 0,
+    "n": 2,
+    "p50": 59.016634702682495,
+    "p90": 106.94402265548706
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 151.97447562217712,
+    "missing": 0,
+    "n": 2,
+    "p50": 104.0465087890625,
+    "p90": 151.97447562217712
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-0-baseline",
+   "fault_window_end_epoch": 1794793500.2030356,
+   "fault_window_seconds": 4.096818685531616,
+   "first_useful": {
+    "max": 56.723626136779785,
+    "missing": 0,
+    "n": 1,
+    "p50": 56.723626136779785,
+    "p90": 56.723626136779785
+   },
+   "intervention_epoch": 1794793496.106217,
+   "intervention_utc": "2026-11-16 01:44:56",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 56.75027918815613,
+    "missing": 0,
+    "n": 1,
+    "p50": 56.75027918815613,
+    "p90": 56.75027918815613
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 101.77989101409912,
+    "missing": 0,
+    "n": 1,
+    "p50": 101.77989101409912,
+    "p90": 101.77989101409912
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-0-treatment",
+   "fault_window_end_epoch": 1794794178.1494482,
+   "fault_window_seconds": 16.70616579055786,
+   "first_useful": {
+    "max": 14.607962608337402,
+    "missing": 0,
+    "n": 1,
+    "p50": 14.607962608337402,
+    "p90": 14.607962608337402
+   },
+   "intervention_epoch": 1794794161.4432824,
+   "intervention_utc": "2026-11-16 01:56:01",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 1,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 14.631342649459839,
+    "missing": 0,
+    "n": 1,
+    "p50": 14.631342649459839,
+    "p90": 14.631342649459839
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-1-treatment",
+   "fault_window_end_epoch": 1794794851.820499,
+   "fault_window_seconds": 32.49482846260071,
+   "first_useful": {
+    "max": 87.79874444007874,
+    "missing": 0,
+    "n": 1,
+    "p50": 87.79874444007874,
+    "p90": 87.79874444007874
+   },
+   "intervention_epoch": 1794794819.3256705,
+   "intervention_utc": "2026-11-16 02:06:59",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 148.3222804069519,
+    "missing": 0,
+    "n": 1,
+    "p50": 148.3222804069519,
+    "p90": 148.3222804069519
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 193.354234457016,
+    "missing": 0,
+    "n": 1,
+    "p50": 193.354234457016,
+    "p90": 193.354234457016
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-1-baseline",
+   "fault_window_end_epoch": 1794795458.7414749,
+   "fault_window_seconds": 3.9929544925689697,
+   "first_useful": {
+    "max": 57.72662854194641,
+    "missing": 0,
+    "n": 2,
+    "p50": 55.724459648132324,
+    "p90": 57.72662854194641
+   },
+   "intervention_epoch": 1794795454.7485204,
+   "intervention_utc": "2026-11-16 02:17:34",
+   "issues": [],
+   "job": "k4-2-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 87.91204452514648,
+    "missing": 0,
+    "n": 2,
+    "p50": 55.74889159202576,
+    "p90": 87.91204452514648
+   },
+   "run_id": "43776853010",
+   "status": "PASS",
+   "terminal": {
+    "max": 132.9413046836853,
+    "missing": 0,
+    "n": 2,
+    "p50": 100.77932667732239,
+    "p90": 132.9413046836853
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-2-baseline",
+   "fault_window_end_epoch": 1794810044.927356,
+   "fault_window_seconds": 3.308912754058838,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794810041.6184433,
+   "intervention_utc": "2026-11-16 06:20:41",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-2-treatment",
+   "fault_window_end_epoch": 1794810709.6333432,
+   "fault_window_seconds": 16.04970932006836,
+   "first_useful": {
+    "max": 14.664602041244507,
+    "missing": 0,
+    "n": 1,
+    "p50": 14.664602041244507,
+    "p90": 14.664602041244507
+   },
+   "intervention_epoch": 1794810693.583634,
+   "intervention_utc": "2026-11-16 06:31:33",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 1,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": 14.695066213607788,
+    "missing": 0,
+    "n": 1,
+    "p50": 14.695066213607788,
+    "p90": 14.695066213607788
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-3-treatment",
+   "fault_window_end_epoch": 1794811392.3672276,
+   "fault_window_seconds": 32.0124614238739,
+   "first_useful": {
+    "max": 87.7217128276825,
+    "missing": 0,
+    "n": 2,
+    "p50": 14.501451969146729,
+    "p90": 87.7217128276825
+   },
+   "intervention_epoch": 1794811360.3547661,
+   "intervention_utc": "2026-11-16 06:42:40",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 87.75153279304504,
+    "missing": 1,
+    "n": 1,
+    "p50": 87.75153279304504,
+    "p90": 87.75153279304504
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": 132.7936189174652,
+    "missing": 0,
+    "n": 2,
+    "p50": 14.535368919372559,
+    "p90": 132.7936189174652
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-3-baseline",
+   "fault_window_end_epoch": 1794812031.8171773,
+   "fault_window_seconds": 5.392558336257935,
+   "first_useful": {
+    "max": 59.70830202102661,
+    "missing": 0,
+    "n": 2,
+    "p50": 55.70426297187805,
+    "p90": 59.70830202102661
+   },
+   "intervention_epoch": 1794812026.424619,
+   "intervention_utc": "2026-11-16 06:53:46",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 59.74392604827881,
+    "missing": 0,
+    "n": 2,
+    "p50": 55.73380899429321,
+    "p90": 59.74392604827881
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": 104.78412914276123,
+    "missing": 0,
+    "n": 2,
+    "p50": 100.77852296829224,
+    "p90": 104.78412914276123
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-4-baseline",
+   "fault_window_end_epoch": 1794812669.4272945,
+   "fault_window_seconds": 2.2477333545684814,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794812667.1795611,
+   "intervention_utc": "2026-11-16 07:04:27",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-1-pair-4-treatment",
+   "fault_window_end_epoch": 1794813357.2004967,
+   "fault_window_seconds": 31.920156002044678,
+   "first_useful": {
+    "max": 88.01485323905945,
+    "missing": 0,
+    "n": 1,
+    "p50": 88.01485323905945,
+    "p90": 88.01485323905945
+   },
+   "intervention_epoch": 1794813325.2803407,
+   "intervention_utc": "2026-11-16 07:15:25",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 88.04579043388367,
+    "missing": 0,
+    "n": 1,
+    "p50": 88.04579043388367,
+    "p90": 88.04579043388367
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": 133.0826072692871,
+    "missing": 0,
+    "n": 1,
+    "p50": 133.0826072692871,
+    "p90": 133.0826072692871
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-0-treatment",
+   "fault_window_end_epoch": 1794813979.834091,
+   "fault_window_seconds": 7.38505744934082,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794813972.4490335,
+   "intervention_utc": "2026-11-16 07:26:12",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-0-baseline",
+   "fault_window_end_epoch": 1794814651.5869207,
+   "fault_window_seconds": 6.4917075634002686,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794814645.0952132,
+   "intervention_utc": "2026-11-16 07:37:25",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-1-baseline",
+   "fault_window_end_epoch": 1794815310.4806316,
+   "fault_window_seconds": 6.443355083465576,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794815304.0372765,
+   "intervention_utc": "2026-11-16 07:48:24",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-1-treatment",
+   "fault_window_end_epoch": 1794815954.5009983,
+   "fault_window_seconds": 6.413245439529419,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794815948.0877528,
+   "intervention_utc": "2026-11-16 07:59:08",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-2-treatment",
+   "fault_window_end_epoch": 1794816617.1243627,
+   "fault_window_seconds": 6.385477781295776,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794816610.738885,
+   "intervention_utc": "2026-11-16 08:10:10",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-2-baseline",
+   "fault_window_end_epoch": 1794817278.0863206,
+   "fault_window_seconds": 6.404270887374878,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794817271.6820498,
+   "intervention_utc": "2026-11-16 08:21:11",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-3-baseline",
+   "fault_window_end_epoch": 1794817945.7957153,
+   "fault_window_seconds": 7.482011556625366,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794817938.3137038,
+   "intervention_utc": "2026-11-16 08:32:18",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-3-treatment",
+   "fault_window_end_epoch": 1794818610.213971,
+   "fault_window_seconds": 6.363389730453491,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794818603.8505812,
+   "intervention_utc": "2026-11-16 08:43:23",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-4-treatment",
+   "fault_window_end_epoch": 1794819286.5315359,
+   "fault_window_seconds": 7.506086826324463,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794819279.025449,
+   "intervention_utc": "2026-11-16 08:54:39",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-2-pair-4-baseline",
+   "fault_window_end_epoch": 1794819927.9939706,
+   "fault_window_seconds": 6.448114395141602,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794819921.5458562,
+   "intervention_utc": "2026-11-16 09:05:21",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-0-baseline",
+   "fault_window_end_epoch": 1794820598.0607502,
+   "fault_window_seconds": 6.458338737487793,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794820591.6024115,
+   "intervention_utc": "2026-11-16 09:16:31",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-0-treatment",
+   "fault_window_end_epoch": 1794821303.2863219,
+   "fault_window_seconds": 7.489895820617676,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794821295.796426,
+   "intervention_utc": "2026-11-16 09:28:15",
+   "issues": [],
+   "job": "k4-3",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43815170801",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-1-treatment",
+   "fault_window_end_epoch": 1794839282.4964638,
+   "fault_window_seconds": 7.098422288894653,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794839275.3980415,
+   "intervention_utc": "2026-11-16 14:27:55",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-1-baseline",
+   "fault_window_end_epoch": 1794839954.1500752,
+   "fault_window_seconds": 7.204198598861694,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794839946.9458766,
+   "intervention_utc": "2026-11-16 14:39:06",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-2-baseline",
+   "fault_window_end_epoch": 1794840617.662476,
+   "fault_window_seconds": 7.136756658554077,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794840610.5257194,
+   "intervention_utc": "2026-11-16 14:50:10",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-2-treatment",
+   "fault_window_end_epoch": 1794841288.1626265,
+   "fault_window_seconds": 6.016335964202881,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794841282.1462905,
+   "intervention_utc": "2026-11-16 15:01:22",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-3-treatment",
+   "fault_window_end_epoch": 1794841942.3436975,
+   "fault_window_seconds": 7.108235597610474,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794841935.235462,
+   "intervention_utc": "2026-11-16 15:12:15",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-3-baseline",
+   "fault_window_end_epoch": 1794842623.9701624,
+   "fault_window_seconds": 7.121734619140625,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794842616.8484278,
+   "intervention_utc": "2026-11-16 15:23:36",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-4-baseline",
+   "fault_window_end_epoch": 1794843286.4240825,
+   "fault_window_seconds": 7.217600345611572,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794843279.2064822,
+   "intervention_utc": "2026-11-16 15:34:39",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-3-pair-4-treatment",
+   "fault_window_end_epoch": 1794843967.7776203,
+   "fault_window_seconds": 7.12075662612915,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794843960.6568637,
+   "intervention_utc": "2026-11-16 15:46:00",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-0-treatment",
+   "fault_window_end_epoch": 1794844610.6753933,
+   "fault_window_seconds": 3.0036768913269043,
+   "first_useful": {
+    "max": 59.67397451400757,
+    "missing": 0,
+    "n": 3,
+    "p50": 55.88738250732422,
+    "p90": 59.67397451400757
+   },
+   "intervention_epoch": 1794844607.6717165,
+   "intervention_utc": "2026-11-16 15:56:47",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 101.00717449188232,
+    "missing": 1,
+    "n": 2,
+    "p50": 55.911919593811035,
+    "p90": 101.00717449188232
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": 146.03612446784973,
+    "missing": 0,
+    "n": 3,
+    "p50": 100.94107747077942,
+    "p90": 146.03612446784973
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-0-baseline",
+   "fault_window_end_epoch": 1794845272.8761804,
+   "fault_window_seconds": 3.932157516479492,
+   "first_useful": {
+    "max": 58.91556119918823,
+    "missing": 0,
+    "n": 3,
+    "p50": 57.66017508506775,
+    "p90": 58.91556119918823
+   },
+   "intervention_epoch": 1794845268.944023,
+   "intervention_utc": "2026-11-16 16:07:48",
+   "issues": [],
+   "job": "k4-3-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 91.77489113807678,
+    "missing": 1,
+    "n": 2,
+    "p50": 57.683858156204224,
+    "p90": 91.77489113807678
+   },
+   "run_id": "43884577546",
+   "status": "PASS",
+   "terminal": {
+    "max": 136.80585503578186,
+    "missing": 0,
+    "n": 3,
+    "p50": 102.71422815322876,
+    "p90": 136.80585503578186
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-1-baseline",
+   "fault_window_end_epoch": 1794853415.8817542,
+   "fault_window_seconds": 3.9853403568267822,
+   "first_useful": {
+    "max": 60.07689118385315,
+    "missing": 0,
+    "n": 2,
+    "p50": 56.07632827758789,
+    "p90": 60.07689118385315
+   },
+   "intervention_epoch": 1794853411.8964138,
+   "intervention_utc": "2026-11-16 18:23:31",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 60.10364818572998,
+    "missing": 0,
+    "n": 2,
+    "p50": 56.1089301109314,
+    "p90": 60.10364818572998
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 105.13531708717346,
+    "missing": 0,
+    "n": 2,
+    "p50": 101.14464521408081,
+    "p90": 105.13531708717346
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-1-treatment",
+   "fault_window_end_epoch": 1794854075.0362175,
+   "fault_window_seconds": 2.963865280151367,
+   "first_useful": {
+    "max": 59.942004919052124,
+    "missing": 0,
+    "n": 2,
+    "p50": 56.94116187095642,
+    "p90": 59.942004919052124
+   },
+   "intervention_epoch": 1794854072.0723522,
+   "intervention_utc": "2026-11-16 18:34:32",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 90.14185285568237,
+    "missing": 0,
+    "n": 2,
+    "p50": 56.972890853881836,
+    "p90": 90.14185285568237
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 135.1750168800354,
+    "missing": 0,
+    "n": 2,
+    "p50": 102.00449991226196,
+    "p90": 135.1750168800354
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-2-treatment",
+   "fault_window_end_epoch": 1794854719.459733,
+   "fault_window_seconds": 4.007204532623291,
+   "first_useful": {
+    "max": 60.1621356010437,
+    "missing": 0,
+    "n": 3,
+    "p50": 46.73844861984253,
+    "p90": 60.1621356010437
+   },
+   "intervention_epoch": 1794854715.4525285,
+   "intervention_utc": "2026-11-16 18:45:15",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 60.188870429992676,
+    "missing": 2,
+    "n": 1,
+    "p50": 60.188870429992676,
+    "p90": 60.188870429992676
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 105.22303056716919,
+    "missing": 0,
+    "n": 3,
+    "p50": 46.76433563232422,
+    "p90": 105.22303056716919
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 1,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-2-baseline",
+   "fault_window_end_epoch": 1794855383.7624416,
+   "fault_window_seconds": 3.9834976196289062,
+   "first_useful": {
+    "max": 56.921114921569824,
+    "missing": 0,
+    "n": 1,
+    "p50": 56.921114921569824,
+    "p90": 56.921114921569824
+   },
+   "intervention_epoch": 1794855379.778944,
+   "intervention_utc": "2026-11-16 18:56:19",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 56.94870591163635,
+    "missing": 0,
+    "n": 1,
+    "p50": 56.94870591163635,
+    "p90": 56.94870591163635
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 101.98173689842224,
+    "missing": 0,
+    "n": 1,
+    "p50": 101.98173689842224,
+    "p90": 101.98173689842224
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-3-baseline",
+   "fault_window_end_epoch": 1794856012.998239,
+   "fault_window_seconds": 2.9150631427764893,
+   "first_useful": {
+    "max": 58.981651067733765,
+    "missing": 0,
+    "n": 2,
+    "p50": 41.69497013092041,
+    "p90": 58.981651067733765
+   },
+   "intervention_epoch": 1794856010.083176,
+   "intervention_utc": "2026-11-16 19:06:50",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 59.00617599487305,
+    "missing": 1,
+    "n": 1,
+    "p50": 59.00617599487305,
+    "p90": 59.00617599487305
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 104.04391717910767,
+    "missing": 0,
+    "n": 2,
+    "p50": 41.72813010215759,
+    "p90": 104.04391717910767
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-3-treatment",
+   "fault_window_end_epoch": 1794856660.8032866,
+   "fault_window_seconds": 4.014177560806274,
+   "first_useful": {
+    "max": 57.15984296798706,
+    "missing": 0,
+    "n": 2,
+    "p50": 32.91431212425232,
+    "p90": 57.15984296798706
+   },
+   "intervention_epoch": 1794856656.789109,
+   "intervention_utc": "2026-11-16 19:17:36",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 78.0656590461731,
+    "missing": 1,
+    "n": 1,
+    "p50": 78.0656590461731,
+    "p90": 78.0656590461731
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 123.10131907463074,
+    "missing": 0,
+    "n": 2,
+    "p50": 32.93866300582886,
+    "p90": 123.10131907463074
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-4-treatment",
+   "fault_window_end_epoch": 1794857327.0464487,
+   "fault_window_seconds": 4.010035991668701,
+   "first_useful": {
+    "max": 60.15345621109009,
+    "missing": 0,
+    "n": 2,
+    "p50": 59.66172218322754,
+    "p90": 60.15345621109009
+   },
+   "intervention_epoch": 1794857323.0364127,
+   "intervention_utc": "2026-11-16 19:28:43",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 104.73060727119446,
+    "missing": 0,
+    "n": 2,
+    "p50": 62.76387429237366,
+    "p90": 104.73060727119446
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 149.77360439300537,
+    "missing": 0,
+    "n": 2,
+    "p50": 107.80448126792908,
+    "p90": 149.77360439300537
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-4-pair-4-baseline",
+   "fault_window_end_epoch": 1794857996.328974,
+   "fault_window_seconds": 2.906843662261963,
+   "first_useful": {
+    "max": 58.035895586013794,
+    "missing": 0,
+    "n": 3,
+    "p50": 26.70378565788269,
+    "p90": 58.035895586013794
+   },
+   "intervention_epoch": 1794857993.4221303,
+   "intervention_utc": "2026-11-16 19:39:53",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 58.063806772232056,
+    "missing": 2,
+    "n": 1,
+    "p50": 58.063806772232056,
+    "p90": 58.063806772232056
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": 103.10261368751526,
+    "missing": 0,
+    "n": 3,
+    "p50": 26.731115579605103,
+    "p90": 103.10261368751526
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-0-baseline",
+   "fault_window_end_epoch": 1794858643.7574542,
+   "fault_window_seconds": 4.069647550582886,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794858639.6878066,
+   "intervention_utc": "2026-11-16 19:50:39",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-0-treatment",
+   "fault_window_end_epoch": 1794859283.1677473,
+   "fault_window_seconds": 2.968191623687744,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794859280.1995556,
+   "intervention_utc": "2026-11-16 20:01:20",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-1-treatment",
+   "fault_window_end_epoch": 1794859950.7247436,
+   "fault_window_seconds": 3.9406352043151855,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794859946.7841084,
+   "intervention_utc": "2026-11-16 20:12:26",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-1-baseline",
+   "fault_window_end_epoch": 1794860595.2509158,
+   "fault_window_seconds": 2.9639546871185303,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794860592.286961,
+   "intervention_utc": "2026-11-16 20:23:12",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-2-baseline",
+   "fault_window_end_epoch": 1794861261.008524,
+   "fault_window_seconds": 2.895726442337036,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794861258.1127975,
+   "intervention_utc": "2026-11-16 20:34:18",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-2-treatment",
+   "fault_window_end_epoch": 1794861899.485492,
+   "fault_window_seconds": 2.914905309677124,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794861896.5705867,
+   "intervention_utc": "2026-11-16 20:44:56",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-3-treatment",
+   "fault_window_end_epoch": 1794862564.1050382,
+   "fault_window_seconds": 2.939812660217285,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794862561.1652255,
+   "intervention_utc": "2026-11-16 20:56:01",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-3-baseline",
+   "fault_window_end_epoch": 1794863211.9401217,
+   "fault_window_seconds": 2.9728128910064697,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794863208.9673088,
+   "intervention_utc": "2026-11-16 21:06:48",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-4-baseline",
+   "fault_window_end_epoch": 1794863860.1889684,
+   "fault_window_seconds": 2.9572911262512207,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794863857.2316773,
+   "intervention_utc": "2026-11-16 21:17:37",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "long-core-5-pair-4-treatment",
+   "fault_window_end_epoch": 1794864496.6467478,
+   "fault_window_seconds": 2.969541549682617,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794864493.6772063,
+   "intervention_utc": "2026-11-16 21:28:13",
+   "issues": [],
+   "job": "k4-4",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43926971212",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-0-treatment",
+   "fault_window_end_epoch": 1794872242.794601,
+   "fault_window_seconds": 37.37930250167847,
+   "first_useful": {
+    "max": 90.05331254005432,
+    "missing": 0,
+    "n": 2,
+    "p50": 8.819664478302002,
+    "p90": 90.05331254005432
+   },
+   "intervention_epoch": 1794872205.4152985,
+   "intervention_utc": "2026-11-16 23:36:45",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 140.71840953826904,
+    "missing": 1,
+    "n": 1,
+    "p50": 140.71840953826904,
+    "p90": 140.71840953826904
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 185.75076961517334,
+    "missing": 0,
+    "n": 2,
+    "p50": 8.8515465259552,
+    "p90": 185.75076961517334
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-0-baseline",
+   "fault_window_end_epoch": 1794872883.201129,
+   "fault_window_seconds": 11.976122617721558,
+   "first_useful": {
+    "max": 64.75779175758362,
+    "missing": 0,
+    "n": 3,
+    "p50": 63.757633686065674,
+    "p90": 64.75779175758362
+   },
+   "intervention_epoch": 1794872871.2250063,
+   "intervention_utc": "2026-11-16 23:47:51",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 94.78946471214294,
+    "missing": 0,
+    "n": 3,
+    "p50": 64.74971771240234,
+    "p90": 94.78946471214294
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 139.82206273078918,
+    "missing": 0,
+    "n": 3,
+    "p50": 109.76668357849121,
+    "p90": 139.82206273078918
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-1-baseline",
+   "fault_window_end_epoch": 1794873549.8845737,
+   "fault_window_seconds": 15.928894758224487,
+   "first_useful": {
+    "max": 69.88245415687561,
+    "missing": 0,
+    "n": 2,
+    "p50": 57.88531994819641,
+    "p90": 69.88245415687561
+   },
+   "intervention_epoch": 1794873533.955679,
+   "intervention_utc": "2026-11-16 23:58:53",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 102.94100999832153,
+    "missing": 0,
+    "n": 2,
+    "p50": 57.91433000564575,
+    "p90": 102.94100999832153
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 147.97194409370422,
+    "missing": 0,
+    "n": 2,
+    "p50": 102.9520959854126,
+    "p90": 147.97194409370422
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-1-treatment",
+   "fault_window_end_epoch": 1794874208.618942,
+   "fault_window_seconds": 38.050137996673584,
+   "first_useful": {
+    "max": 97.10001587867737,
+    "missing": 0,
+    "n": 3,
+    "p50": 91.10319089889526,
+    "p90": 97.10001587867737
+   },
+   "intervention_epoch": 1794874170.568804,
+   "intervention_utc": "2026-11-17 00:09:30",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 149.86288189888,
+    "missing": 1,
+    "n": 2,
+    "p50": 104.74256896972656,
+    "p90": 149.86288189888
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 194.940260887146,
+    "missing": 0,
+    "n": 3,
+    "p50": 149.77988600730896,
+    "p90": 194.940260887146
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-2-treatment",
+   "fault_window_end_epoch": 1794874849.372891,
+   "fault_window_seconds": 38.07938003540039,
+   "first_useful": {
+    "max": 91.94640016555786,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.803091049194336,
+    "p90": 91.94640016555786
+   },
+   "intervention_epoch": 1794874811.293511,
+   "intervention_utc": "2026-11-17 00:20:11",
+   "issues": [
+    "k4-assignment-disposition-censored"
+   ],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 104.69303798675537,
+    "missing": 2,
+    "n": 1,
+    "p50": 104.69303798675537,
+    "p90": 104.69303798675537
+   },
+   "run_id": "43979634795",
+   "status": "FAIL",
+   "terminal": {
+    "max": 149.7252881526947,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.830505132675171,
+    "p90": 149.7252881526947
+   },
+   "valid": false
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-2-baseline",
+   "fault_window_end_epoch": 1794875492.0070772,
+   "fault_window_seconds": 15.969421148300171,
+   "first_useful": {
+    "max": 69.83212804794312,
+    "missing": 0,
+    "n": 3,
+    "p50": 57.64680504798889,
+    "p90": 69.83212804794312
+   },
+   "intervention_epoch": 1794875476.037656,
+   "intervention_utc": "2026-11-17 00:31:16",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 69.8557288646698,
+    "missing": 1,
+    "n": 2,
+    "p50": 67.91436791419983,
+    "p90": 69.8557288646698
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 114.88957381248474,
+    "missing": 0,
+    "n": 3,
+    "p50": 112.95335698127747,
+    "p90": 114.88957381248474
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-3-baseline",
+   "fault_window_end_epoch": 1794876154.9953969,
+   "fault_window_seconds": 12.013844966888428,
+   "first_useful": {
+    "max": 59.68751120567322,
+    "missing": 0,
+    "n": 2,
+    "p50": 57.65626406669617,
+    "p90": 59.68751120567322
+   },
+   "intervention_epoch": 1794876142.981552,
+   "intervention_utc": "2026-11-17 00:42:22",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 59.71671414375305,
+    "missing": 0,
+    "n": 2,
+    "p50": 57.70385408401489,
+    "p90": 59.71671414375305
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 104.75313210487366,
+    "missing": 0,
+    "n": 2,
+    "p50": 102.7393000125885,
+    "p90": 104.75313210487366
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-3-treatment",
+   "fault_window_end_epoch": 1794876828.9287837,
+   "fault_window_seconds": 31.958516120910645,
+   "first_useful": {
+    "max": 90.24533748626709,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.802038431167603,
+    "p90": 90.24533748626709
+   },
+   "intervention_epoch": 1794876796.9702675,
+   "intervention_utc": "2026-11-17 00:53:16",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 90.27131152153015,
+    "missing": 2,
+    "n": 1,
+    "p50": 90.27131152153015,
+    "p90": 90.27131152153015
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 135.29156351089478,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.82682752609253,
+    "p90": 135.29156351089478
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 3,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-4-treatment",
+   "fault_window_end_epoch": 1794877469.5703545,
+   "fault_window_seconds": 16.020859718322754,
+   "first_useful": {
+    "max": 14.877451181411743,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.601778268814087,
+    "p90": 14.877451181411743
+   },
+   "intervention_epoch": 1794877453.5494947,
+   "intervention_utc": "2026-11-17 01:04:13",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": null,
+    "missing": 3,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 14.891877174377441,
+    "missing": 0,
+    "n": 3,
+    "p50": 14.636974334716797,
+    "p90": 14.891877174377441
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 2,
+   "censored_affected": 0,
+   "episode": "long-core-6-pair-4-baseline",
+   "fault_window_end_epoch": 1794878125.3389187,
+   "fault_window_seconds": 12.12271761894226,
+   "first_useful": {
+    "max": 64.86403703689575,
+    "missing": 0,
+    "n": 2,
+    "p50": 58.86337089538574,
+    "p90": 64.86403703689575
+   },
+   "intervention_epoch": 1794878113.216201,
+   "intervention_utc": "2026-11-17 01:15:13",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 216.31,
+   "measured_window_seconds": 360.01660019409996,
+   "offered_per_second": 0.055552993915328246,
+   "replacement": {
+    "max": 64.88859581947327,
+    "missing": 0,
+    "n": 2,
+    "p50": 58.88852286338806,
+    "p90": 64.88859581947327
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": 109.91835594177246,
+    "missing": 0,
+    "n": 2,
+    "p50": 103.91959881782532,
+    "p90": 109.91835594177246
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-0-0-treatment",
+   "fault_window_end_epoch": 1794878761.5331829,
+   "fault_window_seconds": 4.020459413528442,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794878757.5127234,
+   "intervention_utc": "2026-11-17 01:25:57",
+   "issues": [],
+   "job": "k4-4-c1",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "43979634795",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-0-1-treatment",
+   "fault_window_end_epoch": 1794887883.6943202,
+   "fault_window_seconds": 4.884907484054565,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794887878.8094127,
+   "intervention_utc": "2026-11-17 03:57:58",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-0-2-treatment",
+   "fault_window_end_epoch": 1794888437.1085284,
+   "fault_window_seconds": 4.773846626281738,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794888432.3346817,
+   "intervention_utc": "2026-11-17 04:07:12",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-1-0-treatment",
+   "fault_window_end_epoch": 1794888994.9600928,
+   "fault_window_seconds": 3.811997413635254,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794888991.1480954,
+   "intervention_utc": "2026-11-17 04:16:31",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-1-1-treatment",
+   "fault_window_end_epoch": 1794889549.5412312,
+   "fault_window_seconds": 4.8401031494140625,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794889544.701128,
+   "intervention_utc": "2026-11-17 04:25:44",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-1-2-treatment",
+   "fault_window_end_epoch": 1794890109.529196,
+   "fault_window_seconds": 3.7390658855438232,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794890105.7901301,
+   "intervention_utc": "2026-11-17 04:35:05",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-2-0-treatment",
+   "fault_window_end_epoch": 1794890671.207485,
+   "fault_window_seconds": 3.7303316593170166,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794890667.4771533,
+   "intervention_utc": "2026-11-17 04:44:27",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-2-1-treatment",
+   "fault_window_end_epoch": 1794891245.6275094,
+   "fault_window_seconds": 4.691002368927002,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794891240.936507,
+   "intervention_utc": "2026-11-17 04:54:00",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-2-2-treatment",
+   "fault_window_end_epoch": 1794891826.5636873,
+   "fault_window_seconds": 3.7563600540161133,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794891822.8073273,
+   "intervention_utc": "2026-11-17 05:03:42",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-coverage-3-0-treatment",
+   "fault_window_end_epoch": 1794892422.4791753,
+   "fault_window_seconds": 12.56562066078186,
+   "first_useful": {
+    "max": 7.753439426422119,
+    "missing": 0,
+    "n": 4,
+    "p50": 7.741351366043091,
+    "p90": 7.753439426422119
+   },
+   "intervention_epoch": 1794892409.9135547,
+   "intervention_utc": "2026-11-17 05:13:29",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": 7.992611408233643,
+    "missing": 0,
+    "n": 4,
+    "p50": 7.910577297210693,
+    "p90": 7.992611408233643
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-coverage-3-1-treatment",
+   "fault_window_end_epoch": 1794892995.0909872,
+   "fault_window_seconds": 11.586183547973633,
+   "first_useful": {
+    "max": 7.658344268798828,
+    "missing": 0,
+    "n": 4,
+    "p50": 7.653944253921509,
+    "p90": 7.658344268798828
+   },
+   "intervention_epoch": 1794892983.5048037,
+   "intervention_utc": "2026-11-17 05:23:03",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": 7.86572527885437,
+    "missing": 0,
+    "n": 4,
+    "p50": 7.761192321777344,
+    "p90": 7.86572527885437
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 4,
+   "censored_affected": 0,
+   "episode": "short-coverage-3-2-treatment",
+   "fault_window_end_epoch": 1794893565.0752234,
+   "fault_window_seconds": 11.774824619293213,
+   "first_useful": {
+    "max": 6.81150221824646,
+    "missing": 0,
+    "n": 4,
+    "p50": 6.739411115646362,
+    "p90": 6.81150221824646
+   },
+   "intervention_epoch": 1794893553.3003988,
+   "intervention_utc": "2026-11-17 05:32:33",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 4,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": 7.442428112030029,
+    "missing": 0,
+    "n": 4,
+    "p50": 7.372204065322876,
+    "p90": 7.442428112030029
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-4-0-treatment",
+   "fault_window_end_epoch": 1794894129.9549148,
+   "fault_window_seconds": 7.286791563034058,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794894122.6681232,
+   "intervention_utc": "2026-11-17 05:42:02",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-4-1-treatment",
+   "fault_window_end_epoch": 1794894743.3757267,
+   "fault_window_seconds": 8.453169822692871,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794894734.9225569,
+   "intervention_utc": "2026-11-17 05:52:14",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-4-2-treatment",
+   "fault_window_end_epoch": 1794895352.2254894,
+   "fault_window_seconds": 7.1866960525512695,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794895345.0387933,
+   "intervention_utc": "2026-11-17 06:02:25",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-5-0-treatment",
+   "fault_window_end_epoch": 1794895963.4997869,
+   "fault_window_seconds": 6.967856168746948,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794895956.5319307,
+   "intervention_utc": "2026-11-17 06:12:36",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-5-1-treatment",
+   "fault_window_end_epoch": 1794896551.6582415,
+   "fault_window_seconds": 7.1684160232543945,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794896544.4898255,
+   "intervention_utc": "2026-11-17 06:22:24",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-5-2-treatment",
+   "fault_window_end_epoch": 1794897141.7333877,
+   "fault_window_seconds": 8.318636417388916,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794897133.4147513,
+   "intervention_utc": "2026-11-17 06:32:13",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-6-0-treatment",
+   "fault_window_end_epoch": 1794897724.1648293,
+   "fault_window_seconds": 5.880935907363892,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794897718.2838933,
+   "intervention_utc": "2026-11-17 06:41:58",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-6-1-treatment",
+   "fault_window_end_epoch": 1794898300.4416416,
+   "fault_window_seconds": 5.8996641635894775,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794898294.5419774,
+   "intervention_utc": "2026-11-17 06:51:34",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  },
+  {
+   "affected_workflows": 0,
+   "censored_affected": 0,
+   "episode": "short-coverage-6-2-treatment",
+   "fault_window_end_epoch": 1794898871.987779,
+   "fault_window_seconds": 4.67928671836853,
+   "first_useful": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "intervention_epoch": 1794898867.3084922,
+   "intervention_utc": "2026-11-17 07:01:07",
+   "issues": [],
+   "job": "k4-5",
+   "lower_bound_activity_seconds_L": 2.854,
+   "measured_window_seconds": 180.0,
+   "offered_per_second": 7.136100570066256,
+   "replacement": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "run_id": "44012912592",
+   "status": "PASS",
+   "terminal": {
+    "max": null,
+    "missing": 0,
+    "n": 0,
+    "p50": null,
+    "p90": null
+   },
+   "valid": true
+  }
+ ],
+ "episodes": 161,
+ "schema": "k4-recovery-clocks.v1",
+ "source": "k4-v1/acceptance/k4-summary.json",
+ "source_sha256": "1064542377797b02d72b5a6f59d009e80f0c78149bea35282db20b154d6eef9a"
+}

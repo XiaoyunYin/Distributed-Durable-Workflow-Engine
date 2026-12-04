@@ -42,9 +42,7 @@ func TestRuntimeDispatchRecoveryAndDeliveryFence(t *testing.T) {
 	defer func() {
 		cleanup, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
-		if releaseErr := store.ReleaseLease(cleanup, state.LeaseRef{
-			PartitionID: reservedLease.PartitionID, OwnerID: reservedLease.OwnerID, Epoch: reservedLease.Epoch,
-		}); releaseErr != nil && !errors.Is(releaseErr, state.ErrLeaseNotOwned) {
+		if releaseErr := store.ReleaseLease(cleanup, reservedLease.Ref()); releaseErr != nil && !errors.Is(releaseErr, state.ErrLeaseNotOwned) {
 			t.Errorf("release reserved runtime-test partition: %v", releaseErr)
 		}
 	}()

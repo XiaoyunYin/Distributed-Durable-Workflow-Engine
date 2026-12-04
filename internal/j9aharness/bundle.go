@@ -39,6 +39,8 @@ type JobMeta struct {
 	Kind     string        `json:"kind"`
 	Job      int           `json:"job"`
 	Attempt  int           `json:"attempt"`
+	RunID    string        `json:"run_id,omitempty"`
+	Workflow string        `json:"workflow,omitempty"`
 	Arms     []ArmIdentity `json:"arms"`
 	Cleaned  bool          `json:"cleanup_verified"`
 	Used     int           `json:"elapsed_seconds"`
@@ -216,11 +218,42 @@ func verifyEqualities(root string, files map[string]string) error {
 	return nil
 }
 
+// candidateCampaignVersions lists the two registered candidate-observer campaigns: q7, which closed
+// WITHHELD and stays replayable, and q8. It is deliberately not a pattern over any qN.
+var candidateCampaignVersions = [...]string{"q7", "q8"}
+
+// candidateCampaign reports whether a campaign ID belongs to a registered candidate-observer campaign.
+func candidateCampaign(campaign string) bool {
+	for _, version := range candidateCampaignVersions {
+		if strings.HasPrefix(campaign, "j9a-"+version+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// campaignMatchesHead reports whether the campaign is exactly a registered version bound to the head.
+func campaignMatchesHead(campaign, head string) bool {
+	if len(head) < 8 {
+		return false
+	}
+	for _, version := range candidateCampaignVersions {
+		if campaign == "j9a-"+version+"-"+head[:8] {
+			return true
+		}
+	}
+	return false
+}
+
 func verifyMeta(m JobMeta) error {
 	_, capMinutes, err := Plan(m.Kind)
 	if err != nil || m.Campaign == "" || !gitDigest.MatchString(m.Head) || m.Attempt != 1 ||
 		!m.Cleaned || m.Used <= 0 || m.Used > capMinutes*60 {
 		return errors.New("invalid J9a job identity, cleanup, or actual budget")
+	}
+	if candidateCampaign(m.Campaign) && (!campaignMatchesHead(m.Campaign, m.Head) ||
+		m.Workflow != ".github/workflows/j9a.yml" || !regexp.MustCompile(`^[1-9][0-9]*$`).MatchString(m.RunID)) {
+		return errors.New("candidate-campaign bundle differs from its reviewed workflow, run or head")
 	}
 	if m.Kind == "bridge" {
 		if m.Job != 0 || len(m.Arms) != 1 || m.Arms[0].Runtime != BridgeRuntime ||
@@ -229,7 +262,7 @@ func verifyMeta(m JobMeta) error {
 		}
 	} else {
 		order := Orders[0]
-		if m.Kind != "qualification" {
+		if m.Kind != "qualification" && m.Kind != ObserverQualification {
 			if m.Job < 1 || m.Job > 3 {
 				return errors.New("pair job is outside the three registered jobs")
 			}
@@ -280,11 +313,37 @@ func replayJob(root string, result BundleResult, files map[string]string, manife
 		if err := verifyRawWorkflow(root, work); err != nil {
 			return result, err
 		}
+		if m.Kind == ObserverQualification || (m.Kind != "bridge" && candidateCampaign(m.Campaign)) {
+			for _, member := range []string{"exporter-attempts.jsonl", "exporter-attempt-capture.json",
+				"step-coverage.json", "prometheus-samples.json", "cell-scrape-evidence.json",
+				"pre-traffic-telemetry.json"} {
+				if files[work.RawDir+"/"+member] == "" {
+					return result, fmt.Errorf("missing candidate observer member %s", member)
+				}
+			}
+		}
 		result.Drain = append(result.Drain, work)
 	}
 	if n == 2 && (result.Drain[0].PlanSHA != result.Drain[1].PlanSHA ||
 		result.Drain[0].RunID == result.Drain[1].RunID || result.Drain[0].OriginNS == result.Drain[1].OriginNS) {
 		return result, errors.New("paired sender plans or episode identity differ")
+	}
+	if m.Kind == ObserverQualification {
+		if !campaignMatchesHead(m.Campaign, m.Head) {
+			return result, errors.New("observer campaign differs from the reviewed head")
+		}
+		var seeds map[string]int64
+		if err := getMember(root, "registered-seeds.json", &seeds); err != nil {
+			return result, err
+		}
+		seed, ok := seeds["1"]
+		for i, episode := range result.Drain {
+			if !ok || episode.Seed != seed || episode.RawDir != fmt.Sprintf("profile/workflow-arm-%d", i+1) ||
+				episode.RunID != fmt.Sprintf("j9a-%s-1-%s-observer-qualification", m.Campaign, episode.Mode) {
+				return result, errors.New("observer qualification episode identity differs")
+			}
+		}
+		return result, nil
 	}
 	if m.Kind == "bridge" {
 		return result, nil

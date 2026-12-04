@@ -36,6 +36,25 @@ LOG = logging.getLogger(__name__)
 TASK_TOPIC = "durable-agent.tasks.v1"
 GROUP = "runtime-workers-v1"
 
+# kafka-python 2.3.2 rejects any network frame above receive_message_max_bytes
+# (default 1,000,000; 2.2.x accepted 100 MB), while its fetch budgets default to
+# 1 MiB per partition and 50 MiB per response. Bound all three explicitly so a
+# fetch response always fits the frame cap.
+#
+# Dispatch values are tiny JSON ids (hundreds of bytes). The largest record the
+# deployment can carry is one Kafka batch of at most 1,048,588 bytes: that is
+# the stock broker/topic max.message.bytes (neither Compose nor kind overrides
+# it) and the Go writer's BatchBytes default is 1,048,576. Kafka returns the
+# first record batch of a fetch even when it exceeds the fetch budgets, so a
+# response can reach one maximum batch plus protocol overhead (a few hundred
+# bytes per partition). 2 MiB leaves about 1 MiB of margin above that. If the
+# topic max.message.bytes is ever raised, raise receive_message_max_bytes with it.
+FETCH_LIMITS: dict[str, int] = {
+    "max_partition_fetch_bytes": 262_144,
+    "fetch_max_bytes": 524_288,
+    "receive_message_max_bytes": 2_097_152,
+}
+
 
 def worker_group() -> str:
     generation = os.getenv("RUNTIME_KAFKA_GENERATION", "")
@@ -354,6 +373,7 @@ def legacy_consume_slot(
                 enable_auto_commit=False,
                 auto_offset_reset="earliest",
                 max_poll_records=1,
+                **FETCH_LIMITS,
             )
             if campaign_enabled():
                 callbacks = CallbackTrace(worker_id)
@@ -481,7 +501,7 @@ class CallbackTrace(ConsumerRebalanceListener):  # type: ignore[misc]
             member = str(getattr(coordinator._generation, "member_id", ""))
             partitions = set(self.partitions)
             result = reset(*args, **kwargs)
-            # kafka-python 2.2.16 has no lost-listener dispatch. Observe the
+            # The pinned kafka-python (2.3.2) still has no lost-listener dispatch. Observe the
             # original membership reset, after it runs, without a poll/rejoin.
             if generation >= 0 and partitions:
                 self.emit("lost", partitions, generation, member)
@@ -557,6 +577,7 @@ def consume_slot(
                 session_timeout_ms=10000,
                 heartbeat_interval_ms=3000,
                 api_version_auto_timeout_ms=3000,
+                **FETCH_LIMITS,
             )
             if campaign_enabled() or k6_evidence.ledger() is not None:
                 assignment.trace = CallbackTrace(worker_id)

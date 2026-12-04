@@ -21,6 +21,7 @@ import (
 
 type fixtureHost struct {
 	root, private, cluster, kubeconfig string
+	meminfo                            string
 	runID                              string
 	campaign                           string
 	plan                               controllerPlan
@@ -29,17 +30,19 @@ type fixtureHost struct {
 }
 
 type hostTeardown struct {
-	Verified  bool     `json:"verified"`
-	Residuals []string `json:"residuals"`
+	Verified  bool             `json:"verified"`
+	Residuals []string         `json:"residuals"`
+	Causes    []cleanupFailure `json:"causes,omitempty"`
 }
 
-type runnerCapacity struct {
-	CPUs         int              `json:"logical_cpu_count"`
-	InstalledKiB int64            `json:"installed_memory_kib"`
-	AvailableKiB int64            `json:"available_memory_kib"`
-	SwapKiB      int64            `json:"swap_used_kib"`
-	Filesystems  map[string]int64 `json:"free_kib_by_filesystem"`
+type cleanupFailure struct {
+	Operation string `json:"operation"`
+	Cause     string `json:"cause"`
 }
+
+type runnerCapacity = j10.CapacitySample
+
+const hostMeminfo = "/proc/meminfo"
 
 type bootstrapWitness struct {
 	Schema       string            `json:"schema"`
@@ -183,7 +186,7 @@ func newFixtureHost(root, private string, env hostedRunnerIdentity) (fixtureHost
 	}
 	return fixtureHost{
 		root: root, private: private, cluster: "j7-" + run + "-1", kubeconfig: filepath.Join(private, "kubeconfig"),
-		runID: run, campaign: campaign, plan: p, run: execTool,
+		meminfo: hostMeminfo, runID: run, campaign: campaign, plan: p, run: execTool,
 	}, nil
 }
 
@@ -232,26 +235,33 @@ func readHostMemory(input io.Reader) (map[string]int64, error) {
 
 func (h fixtureHost) hostCapacity(ctx context.Context, bootstrapping bool) (runnerCapacity, error) {
 	var sample runnerCapacity
-	raw, err := os.Open("/proc/meminfo")
+	fail := func(message string, cause error) (runnerCapacity, error) {
+		var observed *runnerCapacity
+		if sample.Filesystems != nil {
+			observed = &sample
+		}
+		return sample, (j10.BootstrapFailure{Stage: j10.BootstrapCapacity, Message: message, Capacity: observed}).Wrap(cause)
+	}
+	raw, err := os.Open(h.meminfo)
 	if err != nil {
-		return sample, err
+		return fail("open runner memory observation", err)
 	}
 	defer raw.Close()
 	mem, err := readHostMemory(raw)
 	if err != nil {
-		return sample, err
+		return fail("read runner memory observation", err)
+	}
+	sample = runnerCapacity{
+		InstalledKiB: mem["MemTotal:"], AvailableKiB: mem["MemAvailable:"],
+		SwapKiB: mem["SwapTotal:"] - mem["SwapFree:"], Filesystems: map[string]int64{},
 	}
 	output, err := h.run(ctx, "nproc")
 	if err != nil {
-		return sample, err
+		return fail("count runner logical CPUs", err)
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(output)))
-	if err != nil || n < 4 || mem["MemTotal:"] < 12<<20 || mem["MemAvailable:"] < 2<<20 {
-		return sample, errors.New("J7_CAPACITY: runner CPU or memory floor")
-	}
-	sample = runnerCapacity{
-		CPUs: n, InstalledKiB: mem["MemTotal:"], AvailableKiB: mem["MemAvailable:"],
-		SwapKiB: mem["SwapTotal:"] - mem["SwapFree:"], Filesystems: map[string]int64{},
+	sample.CPUs, err = strconv.Atoi(strings.TrimSpace(string(output)))
+	if err != nil {
+		return fail("invalid runner CPU observation", err)
 	}
 	freeFloor := int64(8 << 20)
 	if bootstrapping {
@@ -263,43 +273,69 @@ func (h fixtureHost) hostCapacity(ctx context.Context, bootstrapping bool) (runn
 			freeFloor = 6 << 20
 		}
 	}
-	for role, p := range map[string]string{"workspace": h.private, "docker": "/var/lib/docker"} {
-		out, err := h.run(ctx, "df", "-Pk", "--", p)
+	filesystems := []struct{ role, path string }{
+		{"workspace", h.private}, {"docker", "/var/lib/docker"},
+	}
+	for _, fs := range filesystems {
+		out, err := h.run(ctx, "df", "-Pk", "--", fs.path)
 		if err != nil {
-			return sample, err
+			return fail("sample runner "+fs.role+" free space", err)
 		}
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		f := strings.Fields(lines[len(lines)-1])
 		if len(lines) != 2 || len(f) < 6 {
-			return sample, errors.New("invalid runner filesystem observation")
+			return fail("invalid runner "+fs.role+" filesystem observation", nil)
 		}
 		n, err := strconv.ParseInt(f[3], 10, 64)
-		if err != nil || n < freeFloor {
-			return sample, errors.New("J7_CAPACITY: runner filesystem floor")
+		if err != nil {
+			return fail("invalid runner "+fs.role+" free space", err)
 		}
-		sample.Filesystems[role] = n
+		sample.Filesystems[fs.role] = n
+	}
+	switch {
+	case sample.CPUs < 4:
+		return fail("J7_CAPACITY: runner logical CPU floor", nil)
+	case sample.InstalledKiB < 12<<20:
+		return fail("J7_CAPACITY: runner installed memory floor", nil)
+	case sample.AvailableKiB < 2<<20:
+		return fail("J7_CAPACITY: runner available memory floor", nil)
+	}
+	for _, fs := range filesystems {
+		if sample.Filesystems[fs.role] < freeFloor {
+			return fail(fmt.Sprintf("J7_CAPACITY: runner %s filesystem floor (%d KiB required)", fs.role, freeFloor), nil)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(h.private, "resource-stop")); !errors.Is(err, os.ErrNotExist) {
-		return sample, errors.New("J7_CAPACITY: resource stop or unavailable stop witness")
+		return fail("J7_CAPACITY: resource stop or unavailable stop witness", err)
 	}
 	return sample, nil
 }
 
+func bootstrapProblem(stage j10.BootstrapStage, message string, cause error) error {
+	return (j10.BootstrapFailure{Stage: stage, Message: message}).Wrap(cause)
+}
+
 func (h fixtureHost) fetch(ctx context.Context, d controllerTool, path string, executable bool) error {
+	name := filepath.Base(path)
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("pinned J7 tooling destination must be new")
+		return bootstrapProblem(j10.BootstrapTools, "pinned tooling destination must be new for "+name, err)
 	}
 	_, err := h.run(ctx, "curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
 		"--proto-redir", "=https", "--max-time", "120", "--output", path, d.URL)
 	if err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapTools, "download pinned "+name+" with curl", err)
 	}
-	raw, err := evidenceFile(filepath.Dir(path), filepath.Base(path))
-	if err != nil || restoreledger.SHA256(raw) != d.Digest {
-		return fmt.Errorf("J7 pinned tooling digest mismatch for %s", filepath.Base(path))
+	raw, err := evidenceFile(filepath.Dir(path), name)
+	if err != nil {
+		return bootstrapProblem(j10.BootstrapTools, "read downloaded "+name, err)
+	}
+	if restoreledger.SHA256(raw) != d.Digest {
+		return bootstrapProblem(j10.BootstrapTools, "pinned tooling digest mismatch for "+name, nil)
 	}
 	if executable {
-		return os.Chmod(path, 0o700)
+		if err := os.Chmod(path, 0o700); err != nil {
+			return bootstrapProblem(j10.BootstrapTools, "mark pinned "+name+" executable", err)
+		}
 	}
 	return nil
 }
@@ -311,13 +347,13 @@ func (h fixtureHost) bootstrap(ctx context.Context, clock restoreledger.Clock, b
 	}
 	start, err := clock()
 	if err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapWitness, "read bootstrap start clock", err)
 	}
 	w := bootstrapWitness{Schema: "j7.bootstrap.v1", Boot: boot, CandidateSHA: candidate,
 		Revision: revision, StartNS: start, NodeImage: h.plan.Lock.Node, Images: map[string]string{}, Before: before}
 	bin := filepath.Join(h.private, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapTools, "create private bootstrap bin directory", err)
 	}
 	for _, name := range []string{"kind", "kubectl"} {
 		if err := h.fetch(ctx, h.plan.Lock.Tools[name], filepath.Join(bin, name), true); err != nil {
@@ -328,28 +364,30 @@ func (h fixtureHost) bootstrap(ctx context.Context, clock restoreledger.Clock, b
 	if err := h.fetch(ctx, h.plan.Lock.Addons["calico"], calico, false); err != nil {
 		return err
 	}
-	for _, image := range []string{h.plan.Lock.Node, h.plan.Lock.Postgres, h.plan.Lock.Kafka} {
-		if _, err := h.docker(ctx, "image", "pull", image); err != nil {
-			return err
+	for _, image := range []struct{ role, reference string }{
+		{"kind node", h.plan.Lock.Node}, {"PostgreSQL", h.plan.Lock.Postgres}, {"Kafka", h.plan.Lock.Kafka},
+	} {
+		if _, err := h.docker(ctx, "image", "pull", image.reference); err != nil {
+			return bootstrapProblem(j10.BootstrapImages, "pull pinned "+image.role+" image", err)
 		}
-		r, err := h.docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+		r, err := h.docker(ctx, "image", "inspect", "--format", "{{.Id}}", image.reference)
 		id, ok := strings.CutPrefix(strings.TrimSpace(string(r)), "sha256:")
 		if err != nil || !ok || !restoreledger.IsSHA256(id) {
-			return errors.Join(errors.New("pinned dependency image identity could not be resolved"), err)
+			return bootstrapProblem(j10.BootstrapImages, "verify pinned "+image.role+" image identity", err)
 		}
-		w.Images[image] = strings.TrimSpace(string(r))
+		w.Images[image.reference] = strings.TrimSpace(string(r))
 	}
 	pinned := filepath.Join(h.private, "calico-pinned.yaml")
 	raw, err := evidenceFile(h.private, "calico.yaml")
 	if err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "read pinned Calico manifest", err)
 	}
 	manifest, err := pinCalicoImages(string(raw), h.plan.Lock.Images)
 	if err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "verify the three pinned Calico images", err)
 	}
 	if err := os.WriteFile(pinned, []byte(manifest), 0o600); err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "write pinned Calico manifest", err)
 	}
 	if err := h.createCluster(ctx, pinned, &w); err != nil {
 		return err
@@ -362,14 +400,15 @@ func (h fixtureHost) bootstrap(ctx context.Context, clock restoreledger.Clock, b
 		return errors.Join(err, h.cleanupAfterFailure())
 	}
 	if w.After.SwapKiB > w.Before.SwapKiB {
-		return errors.Join(errors.New("J7_CAPACITY: swap grew during kind bootstrap"), h.cleanupAfterFailure())
+		failure := j10.BootstrapFailure{Stage: j10.BootstrapCapacity, Message: "J7_CAPACITY: swap grew during kind bootstrap", Capacity: &w.After}
+		return errors.Join(failure.Wrap(nil), h.cleanupAfterFailure())
 	}
 	w.EndNS, err = clock()
 	if err != nil {
-		return errors.Join(err, h.cleanupAfterFailure())
+		return errors.Join(bootstrapProblem(j10.BootstrapWitness, "read bootstrap completion clock", err), h.cleanupAfterFailure())
 	}
 	if err := writeControllerJSON(filepath.Join(h.private, "bootstrap.json"), w); err != nil {
-		return errors.Join(err, h.cleanupAfterFailure())
+		return errors.Join(bootstrapProblem(j10.BootstrapWitness, "write private bootstrap witness", err), h.cleanupAfterFailure())
 	}
 	return nil
 }
@@ -387,18 +426,18 @@ func (h fixtureHost) createCluster(ctx context.Context, calico string, w *bootst
 		}
 	}()
 	if _, err := h.kind(ctx, "create", "cluster", "--image", h.plan.Lock.Node, "--config", config, "--kubeconfig", h.kubeconfig); err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "create the sealed one-node kind cluster", err)
 	}
 	if _, err := h.kubectl(ctx, "apply", "--filename", calico); err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "apply pinned Calico to the kind cluster", err)
 	}
 	if _, err := h.kubectl(ctx, "wait", "--for=condition=Ready", "node/"+h.cluster+"-control-plane", "--timeout=5m"); err != nil {
-		return err
+		return bootstrapProblem(j10.BootstrapCluster, "wait for the kind control plane to be ready", err)
 	}
 	nodes, err := h.kubectl(ctx, "get", "nodes", "-o", "name")
 	w.ControlPlane = "node/" + h.cluster + "-control-plane"
 	if err != nil || !slices.Equal(strings.Fields(string(nodes)), []string{w.ControlPlane}) {
-		return errors.New("J7 fixture does not have the sealed one-node inventory")
+		return bootstrapProblem(j10.BootstrapCluster, "verify the sealed one-node control plane inventory", err)
 	}
 	return nil
 }
@@ -416,8 +455,11 @@ func writeControllerJSON[T any](name string, value T) error {
 
 func (h fixtureHost) checkClusterAbsent(ctx context.Context) error {
 	nodes, err := h.docker(ctx, "container", "ls", "-aq", "--filter", "label=io.x-k8s.kind.cluster="+h.cluster)
-	if err != nil || len(strings.Fields(string(nodes))) != 0 {
-		return errors.New("one-node kind name must be vacant before bootstrap")
+	if err != nil {
+		return bootstrapProblem(j10.BootstrapCluster, "query Docker for the owned kind inventory", err)
+	}
+	if len(strings.Fields(string(nodes))) != 0 {
+		return bootstrapProblem(j10.BootstrapCluster, "one-node kind name must be vacant before bootstrap", nil)
 	}
 	return nil
 }

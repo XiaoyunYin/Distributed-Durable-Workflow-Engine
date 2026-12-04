@@ -98,11 +98,29 @@ func seal(t *testing.T, root string) string {
 }
 
 func syntheticJob(t *testing.T, root, kind string, job int) {
+	t.Helper()
+	syntheticCampaignJob(t, root, kind, job, "")
+}
+
+// syntheticCampaignJob binds the job to j9a-<version>-<head8>. An empty version keeps the historical
+// defaults: the q7 identity for observer qualifications and a non-registered ID for everything else.
+func syntheticCampaignJob(t *testing.T, root, kind string, job int, version string) {
 	rows := fixtureRows()
 	modes := []string{"off"}
+	head, campaign := strings.Repeat("b", 40), "j9a-synthetic"
+	if version != "" {
+		campaign = "j9a-" + version + "-" + head[:8]
+	}
 	if kind == "pair" {
 		modes = Orders[job-1][:]
 		put(t, root, "manifest.json", rows)
+	}
+	if kind == ObserverQualification {
+		modes = []string{"off", "on"}
+		if version == "" {
+			campaign = "j9a-q7-" + head[:8]
+		}
+		put(t, root, "registered-seeds.json", map[string]int{"1": 25})
 	}
 	put(t, root, "profile/cleanup.json", map[string]string{"status": "PASS"})
 	digest := strings.Repeat("a", 64)
@@ -114,7 +132,7 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 			"namespace-" + suffix, "database-" + suffix, "topic-" + suffix}
 		if kind == "bridge" {
 			arm.Runtime, arm.Worker, arm.Timings = BridgeRuntime, BridgeWorker, false
-		} else {
+		} else if kind != ObserverQualification {
 			duration := 360 * time.Second
 			if mode == "on" {
 				duration = 100 * time.Second
@@ -131,6 +149,16 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 			Checked: true, Replay: true, Drain: "pass", DrainNS: int64(60 * time.Second),
 			QuietNS: int64(30 * time.Second), Step: "pass", RawDir: path}
 		w.StopNS = w.OriginNS + int64(2220*time.Second)
+		if kind == ObserverQualification {
+			path = "profile/" + path
+			w.RawDir = path
+			w.RunID = fmt.Sprintf("j9a-%s-1-%s-observer-qualification", campaign, mode)
+			for _, name := range []string{"exporter-attempts.jsonl", "exporter-attempt-capture.json",
+				"step-coverage.json", "prometheus-samples.json", "cell-scrape-evidence.json",
+				"pre-traffic-telemetry.json"} {
+				put(t, root, path+"/"+name, map[string]any{})
+			}
+		}
 		put(t, root, "workflow-"+suffix+".json", w)
 		put(t, root, path+"/schedule.json", rawSchedule{
 			RunID: w.RunID, Seed: w.Seed, OriginNS: w.OriginNS, WarmupNS: w.OriginNS + int64(120*time.Second),
@@ -165,8 +193,177 @@ func syntheticJob(t *testing.T, root, kind string, job int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, "job.json", JobMeta{"j9a-synthetic", strings.Repeat("b", 40), kind,
-		job, 1, arms, true, used})
+	put(t, root, "job.json", JobMeta{Campaign: campaign, Head: head, Kind: kind, Job: job,
+		Attempt: 1, RunID: "123", Workflow: ".github/workflows/j9a.yml", Arms: arms, Cleaned: true, Used: used})
+}
+
+func TestObserverQualificationJobAndReplay(t *testing.T) {
+	for _, version := range []string{"q7", "q8"} {
+		t.Run(version, func(t *testing.T) { observerQualificationJobAndReplay(t, version) })
+	}
+}
+
+func observerQualificationJobAndReplay(t *testing.T, version string) {
+	root := t.TempDir()
+	syntheticCampaignJob(t, root, ObserverQualification, 0, version)
+	index := seal(t, root)
+	result, err := ReplayBundle(root, index)
+	if err != nil || len(result.Drain) != 2 || len(result.Rates) != 0 || result.Gain || result.Ratio != nil {
+		t.Fatalf("observer replay must check two workflow-only arms: %+v (%v)", result, err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*JobMeta)
+	}{
+		{"nonzero job", func(m *JobMeta) { m.Job = 1 }},
+		{"second attempt", func(m *JobMeta) { m.Attempt = 2 }},
+		{"wrong workflow", func(m *JobMeta) { m.Workflow = ".github/workflows/other.yml" }},
+		{"wrong head", func(m *JobMeta) { m.Head = strings.Repeat("c", 40) }},
+		{"missing run", func(m *JobMeta) { m.RunID = "" }},
+		{"reverse order", func(m *JobMeta) { m.Arms[0], m.Arms[1] = m.Arms[1], m.Arms[0] }},
+		{"other runner", func(m *JobMeta) { m.Arms[1].Runner = "other" }},
+		{"same database", func(m *JobMeta) { m.Arms[1].Database = m.Arms[0].Database }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var meta JobMeta
+			if err := getMember(root, "job.json", &meta); err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(&meta)
+			if err := verifyMeta(meta); err == nil {
+				t.Fatal("J9A_MUT_OBSERVER_JOB: accepted wrong observer job identity")
+			}
+		})
+	}
+	var original JobMeta
+	if err := getMember(root, "job.json", &original); err != nil {
+		t.Fatal(err)
+	}
+	swapped := original
+	swapped.Campaign = otherVersion(original.Campaign)
+	put(t, root, "job.json", swapped)
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "observer qualification episode identity differs") {
+		t.Fatalf("J9A_MUT_CAMPAIGN_VERSION: relabelled %s as %s: %v", original.Campaign, swapped.Campaign, err)
+	}
+	put(t, root, "job.json", original)
+	put(t, root, "registered-seeds.json", map[string]int{"1": 26})
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "observer qualification episode identity differs") {
+		t.Fatalf("accepted substituted observer seed: %v", err)
+	}
+	put(t, root, "registered-seeds.json", map[string]int{"1": 25})
+	if err := os.Remove(filepath.Join(root, "profile/workflow-arm-2/exporter-attempts.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+		!strings.Contains(err.Error(), "missing candidate observer member exporter-attempts.jsonl") {
+		t.Fatalf("J9A_MUT_OBSERVER_MEMBER: accepted partial observer evidence: %v", err)
+	}
+}
+
+func otherVersion(campaign string) string {
+	if strings.HasPrefix(campaign, "j9a-q8-") {
+		return "j9a-q7-" + strings.TrimPrefix(campaign, "j9a-q8-")
+	}
+	return "j9a-q8-" + strings.TrimPrefix(campaign, "j9a-q7-")
+}
+
+func TestCandidateCampaignIsExactlyQ7AndQ8(t *testing.T) {
+	head := strings.Repeat("b", 40)
+	for campaign, want := range map[string]bool{
+		"j9a-q7-" + head[:8]: true, "j9a-q8-" + head[:8]: true,
+		"j9a-q6-" + head[:8]: false, "j9a-q9-" + head[:8]: false, "j9a-q10-" + head[:8]: false,
+		"j9a-synthetic": false, "q8-" + head[:8]: false, "": false,
+	} {
+		if got := candidateCampaign(campaign); got != want {
+			t.Errorf("candidateCampaign(%q) = %v, want %v", campaign, got, want)
+		}
+		if got := campaignMatchesHead(campaign, head); got != want {
+			t.Errorf("campaignMatchesHead(%q) = %v, want %v", campaign, got, want)
+		}
+	}
+	if campaignMatchesHead("j9a-q8-"+head[:8], strings.Repeat("c", 40)) || campaignMatchesHead("j9a-q8-bbbbbbbb", "bbb") {
+		t.Fatal("campaign bound to a different or short head")
+	}
+}
+
+func TestCandidateCampaignReplayRequiresObserverMembers(t *testing.T) {
+	manifest, err := json.Marshal(fixtureRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []string{"exporter-attempts.jsonl", "exporter-attempt-capture.json",
+		"step-coverage.json", "prometheus-samples.json", "cell-scrape-evidence.json", "pre-traffic-telemetry.json"}
+	for _, version := range []string{"q7", "q8"} {
+		t.Run(version, func(t *testing.T) {
+			root := t.TempDir()
+			syntheticCampaignJob(t, root, "pair", 1, version)
+			_, err := replayBundle(root, seal(t, root), rowDigest(manifest))
+			if err == nil || !strings.Contains(err.Error(), "missing candidate observer member") {
+				t.Fatalf("J9A_MUT_CAMPAIGN_VERSION: %s pair replayed without its candidate members: %v", version, err)
+			}
+			for _, arm := range []string{"workflow-arm-1", "workflow-arm-2"} {
+				for _, name := range members {
+					put(t, root, arm+"/"+name, map[string]any{})
+				}
+			}
+			result, err := replayBundle(root, seal(t, root), rowDigest(manifest))
+			if err != nil || !result.Gain {
+				t.Fatalf("%s pair with its candidate members = %+v (%v)", version, result, err)
+			}
+			bridge := t.TempDir()
+			syntheticCampaignJob(t, bridge, "bridge", 0, version)
+			if _, err := replayBundle(bridge, seal(t, bridge), rowDigest(manifest)); err != nil {
+				t.Fatalf("%s bridge keeps J2's observer and needs no candidate members: %v", version, err)
+			}
+		})
+	}
+	t.Run("historical q6 is not a candidate campaign", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, "pair", 1, "q6")
+		if _, err := replayBundle(root, seal(t, root), rowDigest(manifest)); err != nil {
+			t.Fatalf("q6 replay changed: %v", err)
+		}
+	})
+	t.Run("unregistered version observer is rejected", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, ObserverQualification, 0, "q9")
+		if _, err := ReplayBundle(root, seal(t, root)); err == nil ||
+			!strings.Contains(err.Error(), "observer campaign differs from the reviewed head") {
+			t.Fatalf("q9 observer qualification accepted: %v", err)
+		}
+	})
+	t.Run("candidate campaign bound to another head", func(t *testing.T) {
+		root := t.TempDir()
+		syntheticCampaignJob(t, root, "pair", 1, "q8")
+		var meta JobMeta
+		if err := getMember(root, "job.json", &meta); err != nil {
+			t.Fatal(err)
+		}
+		meta.Head = strings.Repeat("c", 40)
+		if err := verifyMeta(meta); err == nil || !strings.Contains(err.Error(), "candidate-campaign bundle differs") {
+			t.Fatalf("q8 campaign accepted on a different head: %v", err)
+		}
+	})
+}
+
+func TestObserverForecastUsesComparableDurations(t *testing.T) {
+	observed := map[string]int{"load": 38 * 60, "reset-and-verification": 3 * 60, "closeout": 16 * 60}
+	reserved, err := Forecast(ObserverQualification, 0, 0, observed)
+	if err != nil || reserved != 130*60 {
+		t.Fatalf("J9A_MUT_OBSERVER_FORECAST: two-arm reserve = %ds (%v), want 7800", reserved, err)
+	}
+	remaining, err := Forecast(ObserverQualification, 0, 5, observed)
+	if err != nil || remaining != 69*60 {
+		t.Fatalf("second arm reserve = %ds (%v), want 4140", remaining, err)
+	}
+	if _, err := Forecast(ObserverQualification, 150*60-remaining, 5, observed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Forecast(ObserverQualification, 150*60-remaining+1, 5, observed); err == nil {
+		t.Fatal("accepted observer arm one second over cap")
+	}
 }
 
 func TestEqualityRecordPreservesVerdict(t *testing.T) {
@@ -300,7 +497,7 @@ func TestForecastCapsAndActualStageFloor(t *testing.T) {
 	setup := []struct {
 		kind         string
 		minutes, cap int
-	}{{"qualification", 125, 150}, {"pair", 195, 210}, {"bridge", 110, 120}, {"tuning-pair", 195, 210}}
+	}{{"qualification", 125, 150}, {ObserverQualification, 125, 150}, {"pair", 195, 210}, {"bridge", 110, 120}, {"tuning-pair", 195, 210}}
 	for _, row := range setup {
 		plan, cap, err := Plan(row.kind)
 		now, forecastErr := Forecast(row.kind, 0, 0, nil)

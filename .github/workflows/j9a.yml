@@ -10,6 +10,7 @@ on:
       - 'internal/telemetry/**'
       - 'scripts/j9a_*'
       - 'tests/test_j9a_harness.py'
+      - 'tests/test_j9a_report.py'
       - 'experiments/portfolio/relay-throughput/**'
       - 'deploy/runtime-switches.json'
   workflow_dispatch:
@@ -18,7 +19,7 @@ on:
         description: Registered J9a stage
         required: true
         type: choice
-        options: [qualification, measurement]
+        options: [qualification, observer-qualification, measurement]
       campaign:
         description: Reviewed J9a campaign ID
         required: true
@@ -28,10 +29,16 @@ on:
         required: true
         type: string
       qualification_run:
-        description: Reviewed first-attempt qualification run (measurement)
+        description: Reviewed first-attempt regular qualification run
         type: string
       qualification_sha:
-        description: SHA-256 of the reviewed qualification receipt (measurement)
+        description: SHA-256 of the reviewed regular qualification receipt
+        type: string
+      observer_run:
+        description: Reviewed first-attempt observer qualification run (measurement)
+        type: string
+      observer_sha:
+        description: SHA-256 of the reviewed observer qualification receipt (measurement)
         type: string
 
 permissions:
@@ -65,23 +72,23 @@ jobs:
           version: '0.9.5'
       - name: Replay positive and mutated bundles and plan the registered jobs
         run: |
-          go test -p 1 ./cmd/j9a-harness ./cmd/j9a-stage-histograms ./internal/j9aharness ./internal/transport ./internal/telemetry
+          go test -p 1 ./cmd/j9a-harness ./cmd/j9a-stage-histograms ./internal/j9aharness ./internal/transport ./internal/telemetry ./experiments/portfolio/relay-throughput/observer
           go run -p 1 ./cmd/j9a-harness dry-run
           uv run --locked mypy --strict scripts/j9a_*.py
           uv run --locked ruff check scripts/j9a_*.py
-          uv run --locked pytest -p no:cacheprovider --basetemp "$RUNNER_TEMP/j9a-tooling" tests/test_j9a_harness.py
+          uv run --locked pytest -p no:cacheprovider --basetemp "$RUNNER_TEMP/j9a-tooling" tests/test_j9a_harness.py tests/test_j9a_report.py
 
   hosted:
     if: >-
       github.event_name == 'workflow_dispatch' && !github.event.repository.private
-      && github.run_attempt == 1 && github.sha == inputs.reviewed_head
+      && github.run_attempt == 1 && github.sha == inputs.reviewed_head && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.cap }}
     name: J9a ${{ matrix.kind }} ${{ matrix.job }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.mode == 'qualification' && '[{"kind":"qualification","job":0,"cap":150}]' || '[{"kind":"pair","job":1,"cap":210},{"kind":"pair","job":2,"cap":210},{"kind":"pair","job":3,"cap":210},{"kind":"bridge","job":0,"cap":120}]') }}
+        include: ${{ fromJSON(inputs.mode == 'qualification' && '[{"kind":"qualification","job":0,"cap":150}]' || inputs.mode == 'observer-qualification' && '[{"kind":"observer-qualification","job":0,"cap":150}]' || '[{"kind":"pair","job":1,"cap":210},{"kind":"pair","job":2,"cap":210},{"kind":"pair","job":3,"cap":210},{"kind":"bridge","job":0,"cap":120}]') }}
     steps:
       - name: Check runner and start the attempt clock
         shell: bash
@@ -105,36 +112,59 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.9.5'
-      - name: Verify the reviewed qualification run
-        if: inputs.mode == 'measurement'
+      - name: Verify reviewed qualification runs
+        if: inputs.mode != 'qualification'
         env:
           QUALIFICATION_RUN: ${{ inputs.qualification_run }}
           QUALIFICATION_SHA: ${{ inputs.qualification_sha }}
+          OBSERVER_RUN: ${{ inputs.observer_run }}
+          OBSERVER_SHA: ${{ inputs.observer_sha }}
+          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
-          [[ "$QUALIFICATION_SHA" =~ ^[a-f0-9]{64}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN" |
-            jq -e --arg head "$GITHUB_SHA" '
+          verify_run() {
+            [[ "$1" =~ ^[1-9][0-9]*$ && "$2" =~ ^[a-f0-9]{64}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
+              jq -e --arg head "$GITHUB_SHA" '
               .head_sha == $head and .run_attempt == 1 and .event == "workflow_dispatch"
-              and .conclusion == "success" and .path == ".github/workflows/j9a.yml"
-            ' >/dev/null
+              and .conclusion == "success" and .path == ".github/workflows/j9a.yml" and .head_branch == "main"
+              ' >/dev/null
+          }
+          verify_run "$QUALIFICATION_RUN" "$QUALIFICATION_SHA"
+          if [[ "$MODE" == measurement ]]; then
+            [[ "$QUALIFICATION_RUN" != "$OBSERVER_RUN" ]]
+            verify_run "$OBSERVER_RUN" "$OBSERVER_SHA"
+          fi
       - uses: actions/download-artifact@v4
-        if: inputs.mode == 'measurement'
+        if: inputs.mode != 'qualification'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualification_run }}
           name: j9a-qualification-${{ inputs.qualification_run }}-0
           path: ${{ runner.temp }}/j9a-qualified-zip
       - name: Open the reviewed qualification packet
-        if: inputs.mode == 'measurement'
+        if: inputs.mode != 'qualification'
         shell: bash
         run: |
           python3 scripts/j9a_packet.py unpack \
             "$RUNNER_TEMP/j9a-qualified-zip/j9a.zip" "$RUNNER_TEMP/j9a-qualified" \
             --qualification-receipt "$RUNNER_TEMP/j9a-qualified-zip/j9a.qualification.json"
+      - uses: actions/download-artifact@v4
+        if: inputs.mode == 'measurement'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.observer_run }}
+          name: j9a-observer-qualification-${{ inputs.observer_run }}-0
+          path: ${{ runner.temp }}/j9a-observer-zip
+      - name: Open the reviewed observer qualification packet
+        if: inputs.mode == 'measurement'
+        shell: bash
+        run: |
+          python3 scripts/j9a_packet.py unpack \
+            "$RUNNER_TEMP/j9a-observer-zip/j9a.zip" "$RUNNER_TEMP/j9a-observer" \
+            --observer-receipt "$RUNNER_TEMP/j9a-observer-zip/j9a.observer-qualification.json"
       - name: Run the admitted cell
         env:
           KIND: ${{ matrix.kind }}
@@ -142,6 +172,9 @@ jobs:
           CAMPAIGN: ${{ inputs.campaign }}
           REVIEWED: ${{ inputs.reviewed_head }}
           QUALIFICATION_SHA: ${{ inputs.qualification_sha }}
+          QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+          OBSERVER_RUN: ${{ inputs.observer_run }}
+          OBSERVER_SHA: ${{ inputs.observer_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -151,7 +184,9 @@ jobs:
             --campaign "$CAMPAIGN" --reviewed-head "$REVIEWED" \
             --j2-source "$GITHUB_WORKSPACE/j9a-j2-source" \
             --output "$RUNNER_TEMP/j9a-packet/evidence" --scratch "$RUNNER_TEMP/j9a-scratch" \
-            --qualification "$RUNNER_TEMP/j9a-qualified" --qualification-sha "$QUALIFICATION_SHA"
+            --qualification "$RUNNER_TEMP/j9a-qualified" --qualification-sha "$QUALIFICATION_SHA" \
+            --qualification-run "$QUALIFICATION_RUN" --observer-qualification "$RUNNER_TEMP/j9a-observer" \
+            --observer-run "$OBSERVER_RUN" --observer-sha "$OBSERVER_SHA"
       - name: Pack retained evidence under the job byte cap
         if: always()
         shell: bash
@@ -165,5 +200,6 @@ jobs:
           path: |
             ${{ runner.temp }}/j9a.zip
             ${{ runner.temp }}/j9a.qualification.json
+            ${{ runner.temp }}/j9a.observer-qualification.json
           if-no-files-found: error
           compression-level: 0

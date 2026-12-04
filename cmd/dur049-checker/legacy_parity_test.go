@@ -14,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"durable-agent-execution-engine/internal/invariants"
+	"durable-agent-execution-engine/migrations"
 )
 
 func TestLegacyCheckerProcess(t *testing.T) {
@@ -185,7 +187,22 @@ func legacyLifecycleFiles(t *testing.T, file func(string, []byte) string) (strin
 }
 
 func TestLegacyParityPostgres(t *testing.T) {
-	conn, dsn := k6TestDatabase(t)
+	legacy := fstest.MapFS{}
+	entries, err := migrations.SQL.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "000027_") {
+			continue
+		}
+		raw, err := migrations.SQL.ReadFile(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy[entry.Name()] = &fstest.MapFile{Data: raw}
+	}
+	conn, dsn := k6TestDatabaseWithMigrations(t, legacy)
 	execK6SQL(t, conn, `
 		UPDATE engine.schema_migrations SET applied_at='2026-01-01 00:00:00+00';
 		UPDATE engine.partition_leases SET updated_at='2026-01-01 00:00:00+00';

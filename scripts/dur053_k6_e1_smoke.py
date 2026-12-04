@@ -775,11 +775,14 @@ class Matrix(Smoke):
             new["process_start_id"] != target["process_start_id"],
             True,
         )
-        self.previous[target["container_id"]] = (
-            self.role_log(target["pod"], actor, previous=True)
-            if new["restart_count"] == target["restart_count"] + 1
-            else D2bMatrix.old_container_log(self, before, target)
-        )
+        if new["restart_count"] == target["restart_count"] + 1:
+            previous = self.previous_container_log(
+                "E1", "E1_ROLE_LOG", target["pod"], actor, target["container_id"], timeout=8
+            )
+            self.evidence.check(previous)
+        else:
+            previous = D2bMatrix.old_container_log(self, before, target)
+        self.previous[target["container_id"]] = previous
         return {
             "identity": new,
             "termination": {k: term[k] for k in ("exitCode", "signal", "finishedAt") if k in term},
@@ -825,6 +828,19 @@ class Matrix(Smoke):
         except ValueError:
             raise SmokeFailure(f"{stage}_OUTPUT_INVALID") from None
 
+    def journal_kafka_attempt(self, name: str, row: dict, stderr: bytes) -> None:
+        """Append one credential-checked attempt row; its stderr field is the diagnostic."""
+        diagnostic = stderr.decode(errors="replace")
+        try:
+            self.evidence.check(stderr)
+            self.evidence.check(diagnostic.encode())
+        except SmokeFailure:
+            diagnostic = "[redacted by credential scan]"
+        record = json_data({**row, "stderr": diagnostic}) + b"\n"
+        self.evidence.check(record)
+        with (self.evidence.root / name).open("ab") as journal:
+            journal.write(record)
+
     def kafka(
         self, topic: str, partition: int = -1, group: str = "", *, setup: bool = False
     ) -> dict:
@@ -868,35 +884,23 @@ class Matrix(Smoke):
                 if attempt == limit or not retryable:
                     raise
             finally:
-                diagnostic = stderr.decode(errors="replace")
-                try:
-                    self.evidence.check(stderr)
-                    self.evidence.check(diagnostic.encode())
-                except SmokeFailure:
-                    diagnostic = "[redacted by credential scan]"
-                record = (
-                    json_data(
-                        {
-                            "step": self.evidence.current_step,
-                            "topic": topic,
-                            "partition": partition,
-                            "group": group,
-                            "setup": setup,
-                            "attempt": attempt,
-                            "started_ns": started,
-                            "finished_ns": time.time_ns(),
-                            "exit_status": exit_status,
-                            "stderr": diagnostic,
-                            "failure": failure,
-                        }
-                    )
-                    + b"\n"
+                self.journal_kafka_attempt(
+                    "kafka-direct-read-attempts.jsonl",
+                    {
+                        "step": self.evidence.current_step,
+                        "topic": topic,
+                        "partition": partition,
+                        "group": group,
+                        "setup": setup,
+                        "attempt": attempt,
+                        "started_ns": started,
+                        "finished_ns": time.time_ns(),
+                        "exit_status": exit_status,
+                        "stderr": "",
+                        "failure": failure,
+                    },
+                    stderr,
                 )
-                self.evidence.check(record)
-                with (self.evidence.root / "kafka-direct-read-attempts.jsonl").open(
-                    "ab"
-                ) as journal:
-                    journal.write(record)
             time.sleep(0.25)
         raise AssertionError("bounded Kafka read loop did not return or raise")
 

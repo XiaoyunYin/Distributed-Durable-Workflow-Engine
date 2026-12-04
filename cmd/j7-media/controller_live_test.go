@@ -120,7 +120,7 @@ func TestControllerCgroupCounters(t *testing.T) {
 		}
 	}
 	var sample resourceSample
-	if err := addCgroupStats(dir, &sample); err != nil || sample.CPUUsageNS != 17000 || sample.CPUThrottledNS != 2000 ||
+	if err := addCgroupStats(dir, &sample, os.ReadFile); err != nil || sample.CPUUsageNS != 17000 || sample.CPUThrottledNS != 2000 ||
 		sample.WorkingSetBytes != 3584 || sample.IOReadBytes != 100 || sample.IOWrittenBytes != 300 {
 		raw, _ := json.Marshal(sample)
 		t.Fatalf("resource counters: %s: %v", raw, err)
