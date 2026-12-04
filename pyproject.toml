@@ -5,14 +5,14 @@ description = "Python activity-worker foundation for the durable execution engin
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "kafka-python==2.3.2",
+    "kafka-python==3.0.13",
     "mcp==2.0.0",
     "psycopg[binary]==3.2.13",
 ]
 
 [dependency-groups]
 worker = [
-  "kafka-python==2.3.2",
+  "kafka-python==3.0.13",
 ]
 dev = [
   "mypy>=2.3.1,<2.4",
