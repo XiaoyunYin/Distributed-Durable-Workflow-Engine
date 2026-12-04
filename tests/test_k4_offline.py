@@ -562,6 +562,38 @@ def test_confirmation_and_quiet(tmp_path, freeze, checker):
     assert value["no_active_fault"] is None, "invalid evidence published no-fault window"
 
 
+def test_idle_delivery_polls_do_not_reset_quiet(tmp_path, freeze, checker):
+    """R517: short-core-2-pair-0-treatment failed only on deliveries after quiet."""
+    m, _ = episode_fixture(tmp_path, freeze)
+    idle = [330.0, 331.5, 332.0]
+    m["witness_activity"] = list(idle)
+    # Retained pre-R517 bytes carry no idle list: every trace is still activity.
+    m["witness_idle_deliveries"] = None
+    write(tmp_path / "episode.json", m)
+    assert "k4-witness-quiet" in evidence.episode(tmp_path, freeze, checker)["issues"], (
+        "legacy episode without an idle list stopped counting deliveries"
+    )
+    m["witness_idle_deliveries"] = list(idle)
+    write(tmp_path / "episode.json", m)
+    value = evidence.episode(tmp_path, freeze, checker)
+    assert "k4-witness-quiet" not in value["issues"] and value["valid"], (
+        "idle deliveries after the quiet point reset the quiet timer"
+    )
+    # Real work after the quiet point is not excused by an unrelated idle list.
+    m["witness_activity"] = [*idle, 330.25]
+    write(tmp_path / "episode.json", m)
+    assert "k4-witness-quiet" in evidence.episode(tmp_path, freeze, checker)["issues"], (
+        "non-idle activity after the quiet point was excused"
+    )
+    # An idle timestamp must be one of the retained witness activity timestamps.
+    m["witness_activity"] = [330.0]
+    m["witness_idle_deliveries"] = [330.0, 330.0]
+    write(tmp_path / "episode.json", m)
+    assert "k4-witness-quiet" in evidence.episode(tmp_path, freeze, checker)["issues"], (
+        "idle list larger than the retained activity was accepted"
+    )
+
+
 def test_confirmation_identity(tmp_path, freeze):
     _, docs = episode_fixture(tmp_path, freeze)
     c, t = docs["confirmation"], docs["timeline"]

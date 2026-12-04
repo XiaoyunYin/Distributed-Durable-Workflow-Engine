@@ -569,6 +569,7 @@ and enum alternatives are exact strings.
 | `timeout` | `boolean` |
 | `witness_available` | `boolean` |
 | `witness_activity` | `[number]` |
+| `witness_idle_deliveries` | `[number]?` |
 | `quiet_since` | `number?` |
 | `clock_brackets` | `[{start: number, end: number, width: number}]` |
 | `baseline_flags` | `[string]` |
@@ -690,6 +691,7 @@ and enum alternatives are exact strings.
 | `timeout` | `boolean` |
 | `witness_available` | `boolean` |
 | `witness_activity` | `[number]` |
+| `witness_idle_deliveries` | `[number]?` |
 | `quiet_since` | `number?` |
 | `clock_brackets` | `[{start: number, end: number, width: number}]` |
 | `baseline_flags` | `[string]` |

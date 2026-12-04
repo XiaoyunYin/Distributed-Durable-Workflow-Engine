@@ -11103,6 +11103,86 @@
       "requires_database": false
     },
     {
+      "id": "k4r517-idle-counted",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_evidence.py",
+      "old": "list((remaining - idle).elements())",
+      "new": "list(remaining.elements())",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_offline.py::test_idle_delivery_polls_do_not_reset_quiet"
+      ],
+      "expected": "idle deliveries after the quiet point reset the quiet timer",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-idle-subset",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_evidence.py",
+      "old": "and not idle - remaining",
+      "new": "and True",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_offline.py::test_idle_delivery_polls_do_not_reset_quiet"
+      ],
+      "expected": "idle list larger than the retained activity was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-no-idle-recorded",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "    return sorted(idle)",
+      "new": "    return []",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-quarantine-idle",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "if not r[\"workflow\"] and r[\"disposition\"] != \"QUARANTINED\":",
+      "new": "if not r[\"workflow\"]:",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
+      "id": "k4r517-failed-delivery-idle",
+      "kind": "behavioral",
+      "file": "scripts/dur053_k4_collectors.py",
+      "old": "and (r[\"session\"], r[\"request\"], r[\"attempt\"]) in finished",
+      "new": "and True",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_k4_driver.py::test_idle_delivery_times_exclude_only_deliveries_without_work"
+      ],
+      "expected": "idle delivery traces misclassified",
+      "requires_database": false
+    },
+    {
       "id": "k4a-explicit-mode",
       "kind": "behavioral",
       "file": "cmd/dur049-checker/main.go",

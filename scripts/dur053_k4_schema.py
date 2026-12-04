@@ -289,6 +289,7 @@ EPISODE = obj(
     timeout=bool,
     witness_available=bool,
     witness_activity=array(NUMBER),
+    witness_idle_deliveries=nullable(array(NUMBER)),
     quiet_since=nullable(NUMBER),
     clock_brackets=array(obj(start=NUMBER, end=NUMBER, width=NUMBER)),
     baseline_flags=array(str),
@@ -464,5 +465,9 @@ def load(path: Path) -> dict:
         value["reaction"] = None  # Retained pre-R301 bytes; never rewrite originals.
     if value["schema"] == "dur053.k4-confirmation.v1":
         value.setdefault("observed_overlap_first_at", None)
+    if value["schema"] == "dur053.k4-episode.v1":
+        # Retained pre-R517 bytes carry no idle-delivery list: every trace was
+        # activity. Never rewrite originals.
+        value.setdefault("witness_idle_deliveries", None)
     validate(value, SCHEMAS[value["schema"]])
     return value

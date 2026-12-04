@@ -427,6 +427,51 @@ def test_reconciliation_quiet_resets_and_deadline_only():
         )
 
 
+def test_idle_delivery_times_exclude_only_deliveries_without_work():
+    def http(at, operation, *, request, status=200, error="", event="http", attempt=1):
+        return dict(
+            event=event,
+            at=at,
+            session="s",
+            request=request,
+            attempt=attempt,
+            operation=operation,
+            status=status,
+            error=error,
+        )
+
+    def disposed(at, workflow="", disposition="ALREADY_HANDLED"):
+        return dict(
+            event="disposed", at=at, session="s", workflow=workflow, disposition=disposition
+        )
+
+    traces = [
+        # Idle delivery: start, completion, disposition without a task (R517).
+        http(1.0, "worker-deliveries", request="d1", status=0, error="pending", event="http_start"),
+        http(1.1, "worker-deliveries", request="d1"),
+        disposed(1.2),
+        disposed(1.3, disposition="STALE"),
+        # Work-carrying activity stays activity.
+        http(2.0, "claim", request="c1", status=0, error="pending", event="http_start"),
+        http(2.1, "claim", request="c1"),
+        http(3.0, "result", request="r1"),
+        http(3.5, "heartbeat", request="h1"),
+        disposed(4.0, workflow="wf"),
+        # A poison record is a durable disposition, not an idle poll.
+        disposed(5.0, disposition="QUARANTINED"),
+        # Failed, retried and never-completed delivery calls are not idle.
+        http(6.0, "worker-deliveries", request="d2", status=503, error="HTTP_ERROR"),
+        http(7.0, "worker-deliveries", request="d3", status=0, error="pending", event="http_start"),
+        http(8.0, "worker-deliveries", request="d4", status=0, error="pending", event="http_start"),
+        http(8.5, "worker-deliveries", request="d4", status=500, error="HTTP_ERROR"),
+        {"event": "outcome", "at": 9.0, "session": "s", "invocation": "i", "outcome": "success"},
+    ]
+    assert collectors.idle_delivery_times(traces) == [1.0, 1.1, 1.2, 1.3], (
+        "idle delivery traces misclassified"
+    )
+    assert collectors.idle_delivery_times([]) == []
+
+
 @pytest.mark.parametrize("state", ["SUCCEEDED", "FAILED", "CANCELED", "WAITING_ACTIVITY"])
 def test_empty_owner_is_never_authorized(state):
     kind = collectors.history_kind(
