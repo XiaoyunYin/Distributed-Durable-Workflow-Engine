@@ -98,8 +98,11 @@ def split_groups(
             loads[shard] -= negative_weight
 
 
-def verify_reports(manifest: dict[str, Any], reports: Path, suffix: str, commit: str) -> None:
+def verify_reports(
+    manifest: dict[str, Any], reports: Path, suffix: str, commit: str
+) -> dict[tuple[str, str], dict[str, Any]]:
     expected = {case["id"]: case for case in manifest["cases"]}
+    verified = {}
     for platform, filename in REPORT_NAMES.items():
         seen: set[str] = set()
         for shard in SHARDS[platform]:
@@ -133,12 +136,14 @@ def verify_reports(manifest: dict[str, Any], reports: Path, suffix: str, commit:
                     raise ValueError(f"{artifact}: case {case_id} lacks its expected detection")
                 seen.add(case_id)
             print(f"{artifact}: {len(report['cases'])} cases killed")
+            verified[platform, shard] = report
         missing = expected.keys() - seen
         if missing:
             raise ValueError(
                 f"{platform}: missing {len(missing)} cases: {', '.join(sorted(missing))}"
             )
         print(f"{platform}: all {len(seen)} mutation cases killed exactly once")
+    return verified
 
 
 def main() -> None:
