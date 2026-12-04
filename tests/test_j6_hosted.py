@@ -443,7 +443,7 @@ def input_map():
 
 
 def sender_journal(pair, arm, sched):
-    """The sender's retained journal up to its precommit, as the J2 sender writes it."""
+    """The sender's retained journal as the J2 sender writes it, with outcomes and the close."""
     count = sched["count"]
     header = {
         "event": "plan",
@@ -452,22 +452,71 @@ def sender_journal(pair, arm, sched):
         "execution_id": arm["execution_id"],
         "origin_ns": sched["origin_ns"],
         "plan": {
+            "arm": "pure",
+            "concurrency": 16,
+            "schema": "dur053.arrivals.v1",
+            "status": "IN_PROGRESS",
+            "offered": count,
+            "run_id": pair["workload_id"],
+            "namespace": pair["namespace"],
+            "seed": pair["seed"],
+            "rate": float(sched["rate"]),
             "rows": [
-                {**row, "sequence": i, "outcome": "NOT_SENT"}
+                {
+                    **row,
+                    "sequence": i,
+                    "outcome": "NOT_SENT",
+                    "scheduled_at": instant(sched["origin_ns"] + row["scheduled_ns"]),
+                    "expected": {"run_id": pair["workload_id"], "sequence": i},
+                }
                 for i, row in enumerate(planning.planned_rows(pair, count, sched["rate"]))
-            ]
+            ],
         },
     }
-    return seal_journal(header, count)
+    return seal_journal(header, sched)
 
 
-def seal_journal(header, count, edit_seal=None):
-    """Return the journal bytes and the precommit row that seals the header and intents."""
+def instant(ns):
+    """An RFC 3339 UTC instant that keeps every nanosecond."""
+    ns = int(ns)
+    whole = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ns // 10**9))
+    return f"{whole}.{ns % 10**9:09d}Z"
+
+
+def seal_journal(header, sched, edit_seal=None, intents=None, suffix="full"):
+    """Return the journal bytes and the precommit row that seals the header and intents.
+
+    `intents` rewrites the intent rows built from the plan (a function of that list).
+
+    `suffix` is `full` (outcomes and the closing seal), `seal-only` (the journal as the
+    sender leaves it at its precommit), `no-close` (outcomes without the closing seal) or
+    `no-outcomes` (the first flush and a closing seal over no outcomes).
+    """
 
     def line(row):
         return (json.dumps(row, sort_keys=True, separators=(",", ":")) + chr(10)).encode()
 
-    lines = [line(header), *(line({"event": "intent", "sequence": i}) for i in range(count))]
+    count, origin, rate = sched["count"], sched["origin_ns"], float(sched["rate"])
+    marks = [origin + int(i * 1e9 / rate) for i in range(count + 1)]
+    slots = [(a, min(b, sched["stop_ns"])) for a, b in zip(marks[:-1], marks[1:], strict=True)]
+    rows = header["plan"]["rows"]
+    built = [
+        {
+            "event": "intent",
+            "sequence": i,
+            "key": row["key"],
+            "workflow_id": row["workflow_id"],
+            "at_ns": at - origin,
+            "cutoff_ns": cutoff - origin,
+            "prepared_ns": -3 * 10**9,
+            "request_sha256": hashlib.sha256(
+                json.dumps(row["request"], sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
+        }
+        for i, (row, (at, cutoff)) in enumerate(zip(rows, slots, strict=False))
+    ]
+    intents = intents(built) if intents else built
+    lines = [line(header), *(line(intent) for intent in intents)]
     seal = {
         "event": "precommit",
         "count": count,
@@ -475,7 +524,53 @@ def seal_journal(header, count, edit_seal=None):
     }
     if edit_seal:
         edit_seal(seal)
-    return b"".join([*lines, line(seal), line({"event": "closed", "count": count})]), seal
+    head = [*lines, line(seal)]
+    if suffix == "seal-only":
+        return b"".join(head), seal
+
+    def flush(batch, stamp):
+        return line(
+            {
+                "event": "flush",
+                "batch": batch,
+                "sync_entry_ns": stamp,
+                "sync_return_ns": stamp,
+                "lock_acquired_ns": None,
+                "directory_sync_return_ns": stamp,
+            }
+        )
+
+    tail = [flush(0, -3 * 10**9)]
+    if suffix != "no-outcomes":
+        for first in range(0, count, 64):
+            for i in range(first, min(first + 64, count)):
+                row, (at, _cutoff) = rows[i], slots[i]
+                tail.append(
+                    line(
+                        {
+                            "event": "outcome",
+                            "sequence": i,
+                            "key": row["key"],
+                            "batch": first // 64 + 1,
+                            "dispatch_intent_ns": at - origin,
+                            "transport_entry_ns": at - origin + 1,
+                            "request_written_ns": at - origin + 2,
+                            "completed_ns": at - origin + 3,
+                            "refusal_ns": None,
+                            "in_flight_at_release": 1,
+                            "write_callbacks": 1,
+                            "status": 200,
+                            "outcome": "accepted",
+                            "error": "",
+                            "acknowledged_workflow_id": row["key"],
+                        }
+                    )
+                )
+            tail.append(flush(first // 64 + 1, 4 + first))
+    closing = line(
+        {"event": "closed", "count": count, "sha256": hashlib.sha256(b"".join(tail)).hexdigest()}
+    )
+    return b"".join([*head, *tail, *([] if suffix == "no-close" else [closing])]), seal
 
 
 def evidence(registration, *, head=HEAD, job="qualification", status="PASS"):
@@ -609,16 +704,16 @@ def deep(name, *path, value):
     return edit
 
 
-def journal_edit(where, header=None, seal=None, record=None, cut=None):
+def journal_edit(where, header=None, seal=None, record=None, cut=None, **journal):
     """Rewrite one arm's sender journal and keep the plan record citing the journal's own seal."""
 
     def edit(files):
         raw = files[f"{where}/dispatch.jsonl"]
         head = json.loads(raw.splitlines()[0])
-        count = files[f"{where}/schedule.json"]["count"]
+        sched = files[f"{where}/schedule.json"]
         if header:
             header(head)
-        data, sealed = seal_journal(head, count, seal)
+        data, sealed = seal_journal(head, sched, seal, **journal)
         if cut:
             data = cut(data)
         files[f"{where}/dispatch.jsonl"] = data
@@ -895,6 +990,44 @@ MISMATCHED = {
         journal_edit(PG, cut=lambda data: data[:-1]),
         "sender journal is incomplete",
     ),
+    "inventory is JSON null": (
+        lambda files: files.__setitem__("image-inventory.json", None),
+        "image-inventory.json",
+    ),
+    "inventory is a list": (
+        lambda files: files.__setitem__("image-inventory.json", []),
+        "is not a JSON object: image-inventory.json",
+    ),
+    "build record is JSON null": (
+        lambda files: files.__setitem__("image-build.json", None),
+        "is not a JSON object: image-build.json",
+    ),
+    "journal intents empty": (
+        journal_edit(KAFKA, intents=lambda built: [{} for _ in built]),
+        "sender journal does not replay",
+    ),
+    "journal intent differs": (
+        journal_edit(
+            PG,
+            intents=lambda built: [
+                *built[:-1],
+                {**built[-1], "at_ns": built[-1]["at_ns"] + 1},
+            ],
+        ),
+        "sender journal does not replay",
+    ),
+    "journal cut at the seal": (
+        journal_edit(KAFKA, suffix="seal-only"),
+        "sender journal does not replay",
+    ),
+    "journal without outcomes": (
+        journal_edit(PG, suffix="no-outcomes"),
+        "sender journal does not replay",
+    ),
+    "journal without closing seal": (
+        journal_edit(KAFKA, suffix="no-close"),
+        "sender journal does not replay",
+    ),
     "journal schedule digest": (
         journal_edit(KAFKA, header=lambda h: h.update(schedule_sha256="0" * 64)),
         "sender journal is not bound to its schedule",
@@ -978,6 +1111,17 @@ def test_failed_packets_need_only_the_evidence_they_hold(tmp_path, registration)
                 status="FAIL",
             )
         )
+    # A present but malformed member is not the missing optional one.
+    for member in ("image-inventory.json", "image-build.json"):
+        with pytest.raises(ValueError, match=f"is not a JSON object: {member}"):
+            results.read_packet(
+                packet(
+                    tmp_path / f"n-{member}",
+                    registration,
+                    lambda files, member=member: files.__setitem__(member, None),
+                    status="FAIL",
+                )
+            )
     with pytest.raises(ValueError, match="image build record differs"):
         results.read_packet(
             packet(
@@ -1756,6 +1900,80 @@ def test_smoke_signal_during_teardown_does_not_abort_it(monkeypatch, tmp_path):
         teardown=teardown,
     )
     assert seen["teardown"] == 1 and report["cleanup"]["verified"] and code == 1
+
+
+def test_smoke_handler_raises_only_inside_the_work(monkeypatch):
+    state = {"stop": None}
+    handle = smoke.stop_handler(state)
+    handle(signal.SIGTERM, None)
+    assert state["stop"] == "SIGTERM", "J6 smoke handler did not record a stop outside the work"
+    here = sys._getframe()
+    handle(signal.SIGINT, here)  # this test is not the work: recorded, not raised
+    assert state["stop"] == "SIGTERM"
+    raised = []
+
+    def inner():
+        try:
+            handle(signal.SIGINT, sys._getframe())
+        except smoke.SmokeStop as err:
+            raised.append(str(err))
+
+    def fake_work(*_args):
+        inner()  # a call under the work is inside it
+
+    monkeypatch.setattr(smoke, "work", fake_work)
+    fake_work()
+    assert raised == ["J6 smoke stopped by SIGTERM"]
+
+
+def test_smoke_stop_at_handler_installation_skips_the_work_but_cleans_up(monkeypatch, tmp_path):
+    started = []
+    installed = signal.signal
+
+    def install(sig, handler):
+        previous = installed(sig, handler)
+        if getattr(handler, "__name__", "") == "handle" and sig == signal.SIGTERM:
+            handler(sig, sys._getframe(1))  # the stop lands as the last handler is installed
+        return previous
+
+    monkeypatch.setattr(signal, "signal", install)
+    code, seen, report, scratch = smoke_run(
+        monkeypatch, tmp_path, build=lambda: started.append(1) or ({}, {})
+    )
+    assert not started, "J6 smoke started its work after a stop at installation"
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+    assert report["status"] == "FAIL" and report["cleanup"]["verified"]
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM before the work began"
+
+
+def test_smoke_stop_after_the_work_returns_still_cleans_up_and_reports(monkeypatch, tmp_path):
+    returned = []
+
+    def finished_work(_cluster, _head, report, _state):
+        report["images"] = {}
+        returned.append(True)
+
+    monkeypatch.setattr(smoke, "work", finished_work)
+
+    def deliver(frame, event, _arg):
+        # The first line `main` runs after the work returned takes the stop.
+        if frame.f_code is smoke.main.__code__ and returned:
+            returned.clear()
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, frame)
+        return deliver if event == "call" else None
+
+    def tracer(frame, event, _arg):
+        return deliver if frame.f_code is smoke.main.__code__ else None
+
+    sys.settrace(tracer)
+    try:
+        code, seen, report, scratch = smoke_run(monkeypatch, tmp_path, build=lambda: ({}, {}))
+    finally:
+        sys.settrace(None)
+    assert not returned, "J6 smoke test never delivered the stop after the work"
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+    assert report["status"] == "FAIL" and report["cleanup"]["verified"]
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM outside the work"
 
 
 def test_smoke_work_budget_leaves_cleanup_time_inside_the_job_cap():

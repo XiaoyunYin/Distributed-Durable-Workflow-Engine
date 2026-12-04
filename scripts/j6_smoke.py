@@ -59,18 +59,36 @@ class SmokeStop(Exception):
     """The smoke's work budget ended or the runner asked it to stop."""
 
 
+def inside_work(frame):
+    """Whether the interrupted code is running under `work`."""
+    while frame is not None:
+        if frame.f_code is work.__code__:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def stop_handler(state):
-    def handle(signum, _frame):
-        # A signal that arrives while the run is already cleaning up must not
-        # interrupt the teardown it is waiting for.
-        if not state["finalizing"]:
-            state["stop"] = signal.Signals(signum).name
+    """Record the stop; raise it only where the interrupted code is inside `work`.
+
+    A signal that lands anywhere else (while the handlers are being installed,
+    between the work returning and the cleanup starting, or during the
+    cleanup) only sets the flag, so it can never skip the teardown or the
+    report. `work` and `main` read the flag on their own.
+    """
+
+    def handle(signum, frame):
+        state["stop"] = state["stop"] or signal.Signals(signum).name
+        if inside_work(frame):
             raise SmokeStop(f"J6 smoke stopped by {state['stop']}")
 
     return handle
 
 
-def work(cluster, head, report):
+def work(cluster, head, report, state):
+    # A stop recorded before the work began means there is nothing to start.
+    if state["stop"]:
+        raise SmokeStop(f"J6 smoke stopped by {state['stop']} before the work began")
     images, build = cluster.build(head, build_registration())
     cluster.prepare_tools()
     cluster.create_node()
@@ -112,7 +130,7 @@ def main(argv=None):
     args.output.parent.mkdir(parents=True, exist_ok=True)
     cluster = Cluster(args.scratch, "smoke" + os.environ.get("GITHUB_RUN_ID", "local"))
     report = {"schema": SCHEMA, "head": head, "campaign_ledger": "not counted"}
-    state = {"finalizing": False, "stop": None}
+    state = {"stop": None}
     handler = stop_handler(state)
     previous = {sig: signal.signal(sig, handler) for sig in (signal.SIGINT, signal.SIGTERM)}
     # The work budget ends well before the job cap so that teardown and the
@@ -123,23 +141,20 @@ def main(argv=None):
         signal.setitimer(signal.ITIMER_REAL, args.work_seconds)
     error = None
     try:
-        work(cluster, head, report)
-    except BaseException as err:
-        error = err
-    finally:
-        # A stop that lands before the flag is set is swallowed and the store retried.
-        while not state["finalizing"]:
-            try:
-                state["finalizing"] = True
-            except SmokeStop:
-                continue
+        try:
+            work(cluster, head, report, state)
+        except BaseException as err:
+            error = err
+        # The handler raises only inside `work`, so nothing below can be
+        # interrupted. A stop recorded outside it still fails the smoke.
+        if error is None and state["stop"]:
+            error = SmokeStop(f"J6 smoke stopped by {state['stop']} outside the work")
         if alarm:
             signal.setitimer(signal.ITIMER_REAL, 0)
-        try:
-            finish(cluster, args.scratch, args.output, report, error)
-        finally:
-            for sig, old in previous.items():
-                signal.signal(sig, old)
+        finish(cluster, args.scratch, args.output, report, error)
+    finally:
+        for sig, old in previous.items():
+            signal.signal(sig, old)
     return int(report["status"] != "PASS")
 
 

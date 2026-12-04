@@ -28665,7 +28665,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28737,7 +28737,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28755,7 +28755,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28773,7 +28773,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28791,7 +28791,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28809,7 +28809,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28827,7 +28827,7 @@
         "-q",
         "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Regex pattern did not match",
       "requires_database": false
     },
     {
@@ -28888,7 +28888,7 @@
       "id": "j6-i7-smoke-finalizing-guard",
       "kind": "behavioral",
       "file": "scripts/j6_smoke.py",
-      "old": "        if not state[\"finalizing\"]:\n",
+      "old": "        if inside_work(frame):\n",
       "new": "        if True:\n",
       "command": [
         "uv",
@@ -29080,6 +29080,150 @@
         "tests/test_j6_hosted.py::test_setup_failure_after_a_build_reads_back_as_a_failed_packet"
       ],
       "expected": "KeyError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-packet-member-object",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        require(isinstance(value, dict), f\"J6 packet member is not a JSON object: {name}\")\n",
+      "new": "        require(True, f\"J6 packet member is not a JSON object: {name}\")\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-fail-member-object",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        require(isinstance(value, dict), f\"J6 packet member is not a JSON object: {name}\")\n",
+      "new": "        require(True, f\"J6 packet member is not a JSON object: {name}\")\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packets_need_only_the_evidence_they_hold"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-journal-replay",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        sender_rows(journal, schedule_raw)\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-journal-replay-malformed",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "    except (ValueError, KeyError, IndexError, TypeError) as err:\n",
+      "new": "    except ValueError as err:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "KeyError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-smoke-frame-walk",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        frame = frame.f_back\n",
+      "new": "        frame = None\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_signals_stop_the_work_and_still_clean_up"
+      ],
+      "expected": "SmokeStop",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-smoke-start-guard",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "    if state[\"stop\"]:\n        raise SmokeStop(f\"J6 smoke stopped by {state['stop']} before the work began\")\n",
+      "new": "    if False:\n        raise SmokeStop(f\"J6 smoke stopped by {state['stop']} before the work began\")\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_stop_at_handler_installation_skips_the_work_but_cleans_up"
+      ],
+      "expected": "started its work",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-smoke-stop-after-work",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        if error is None and state[\"stop\"]:\n",
+      "new": "        if False:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_stop_after_the_work_returns_still_cleans_up_and_reports"
+      ],
+      "expected": "FAIL",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i8-smoke-raise-outside-work",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        if inside_work(frame):\n",
+      "new": "        if inside_work(frame) or True:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_handler_raises_only_inside_the_work"
+      ],
+      "expected": "SmokeStop",
       "requires_database": false
     }
   ]

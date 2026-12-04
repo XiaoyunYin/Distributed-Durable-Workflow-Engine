@@ -21,6 +21,7 @@ from j6_plan import (
     require,
     schedule,
 )
+from j6_verify import sender_rows
 
 ROOT = "experiments/portfolio/backlog-recovery"
 PLAN_FIELDS = ("workflow_id", "key", "activity", "scheduled_ns", "request")
@@ -91,7 +92,13 @@ def verify_identity(archive, base, campaign, summary):
     def load(name, required):
         member = str(base / name)
         require(member in names or not required, f"J6 packet is missing {name}")
-        return json.loads(archive.read(member)) if member in names else None
+        if member not in names:
+            return None
+        # A member that is present must decode to an object: JSON null or any
+        # other value is malformed evidence, not an absent optional member.
+        value = json.loads(archive.read(member))
+        require(isinstance(value, dict), f"J6 packet member is not a JSON object: {name}")
+        return value
 
     def member_bytes(name):
         require(str(base / name) in names, f"J6 packet is missing {name}")
@@ -261,7 +268,7 @@ def verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, gr
 
 
 def verify_journal(journal, schedule_raw, plan_record, pair, arm, sched, where):
-    """The retained sender journal holds the sealed plan and the precommit the record cites."""
+    """The retained sender journal replays whole, with the sealed plan and the cited precommit."""
     lines = journal.splitlines(keepends=True)
     count = sched["count"]
     require(
@@ -297,6 +304,14 @@ def verify_journal(journal, schedule_raw, plan_record, pair, arm, sched, where):
         plan_record["precommit"] == seal,
         f"J6 plan record precommit differs from the retained journal: {where}",
     )
+    # The sealed prefix is bound above. The whole journal must also replay as
+    # the arm verifier replays it: every intent against the schedule, every
+    # outcome, and the closing seal. A journal cut at its precommit, as the
+    # sender leaves it before any outcome, is not a completed dispatch record.
+    try:
+        sender_rows(journal, schedule_raw)
+    except (ValueError, KeyError, IndexError, TypeError) as err:
+        raise ValueError(f"J6 sender journal does not replay: {where}: {err!r}") from err
 
 
 def envelope(pairs, key):
