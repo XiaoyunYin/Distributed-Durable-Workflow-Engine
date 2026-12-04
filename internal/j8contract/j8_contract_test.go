@@ -406,7 +406,7 @@ func TestJ8PostgresHTTPContract(t *testing.T) {
 					t.Fatalf("acquire fixture lease: %v", err)
 				}
 				intent, err := repo.CreateApprovalIntent(t.Context(), state.ApprovalIntentInput{
-					Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+					Lease:      lease.Ref(),
 					WorkflowID: id, NodeID: "root", ExpectedRevision: 1, ActorID: "fixture", Target: "sandbox.write",
 					CanonicalArguments: json.RawMessage(fmt.Sprintf(`{"resource":%q}`, id)), ExpectedResourceRevision: "0", ValidUntil: time.Now().Add(3 * time.Minute),
 				})
