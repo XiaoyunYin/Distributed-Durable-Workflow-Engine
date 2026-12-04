@@ -49,7 +49,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - uses: astral-sh/setup-uv@v6
@@ -127,7 +127,7 @@ jobs:
       - name: Stop a calibration stage that was not armed
         if: inputs.mode == 'qualification' && steps.gate.outputs.decision != 'admitted'
         run: exit 1
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - name: Reproduce the locked J2 checker
@@ -212,7 +212,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SEAL_ID/zip" > "$seal"
           PYTHONPATH=scripts python3 -c 'import sys; from pathlib import Path; from j3_runner_gate import campaign_id; from j3_schedule import verify_seal; verify_seal(Path(sys.argv[1]), sys.argv[2], campaign_id(), sys.argv[3]); print("Verified calibration artifact and its forecast")' \
             "$seal" "$SEAL_DIGEST" "$GITHUB_SHA"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - name: Reproduce the locked J2 checker
@@ -283,7 +283,7 @@ jobs:
           gh release download j3-r421-46050616178-evidence -R "$GITHUB_REPOSITORY" \
             -p "$asset" -D "$evidence"
           python3 scripts/j3_measurement.py seal "$evidence/$asset" "$evidence"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - name: Reproduce the locked J2 checker

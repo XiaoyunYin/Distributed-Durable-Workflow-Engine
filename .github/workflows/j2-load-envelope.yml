@@ -108,7 +108,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: github.event_name == 'pull_request'
         with:
           go-version: '1.27.4'
@@ -266,7 +266,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/j2-harness-evidence"
           bash scripts/j2_restore_images.sh 2>&1 | tee "$RUNNER_TEMP/j2-harness-evidence/image-restore.log"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: inputs.mode != 'harness-reset'
         with:
           go-version: '1.27.4'
@@ -413,7 +413,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/j2-controls-evidence"
           bash scripts/j2_restore_images.sh 2>&1 | tee "$RUNNER_TEMP/j2-controls-evidence/image-restore.log"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -536,7 +536,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/j2-r422-live"
           bash scripts/j2_restore_images.sh 2>&1 | tee "$RUNNER_TEMP/j2-r422-live/image-restore.log"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -633,7 +633,7 @@ jobs:
       - name: Reject registered IDs and authorization refs
         timeout-minutes: 1
         run: python3 scripts/j2_r422_lane.py gate
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -731,7 +731,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/j2_restore_images.sh 2>&1 | tee "$J2_INTEGRATED_ROOT/final/image-restore.log"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -894,7 +894,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/j2_restore_images.sh 2>&1 | tee "$J2_INTEGRATED_ROOT/final/image-restore.log"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -1095,7 +1095,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 2
         with:
           go-version: '1.27.4'
@@ -1186,7 +1186,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -1256,7 +1256,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         timeout-minutes: 4
         with:
           go-version: '1.27.4'
@@ -1303,7 +1303,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - name: Verify the checker lock and build the migrator
