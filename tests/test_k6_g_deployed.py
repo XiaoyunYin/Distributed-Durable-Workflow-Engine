@@ -34,6 +34,42 @@ from dur053_k6_g_stale import COMPANION, StaleDriver  # noqa: E402
 from dur053_k6_registry import read_registry  # noqa: E402
 
 
+def test_phase_g_setup_failure_retains_substep_type_and_bounded_message(tmp_path: Path) -> None:
+    evidence = PhaseGEvidence(tmp_path)
+    message = "x" * 350
+
+    with (
+        pytest.raises(ValueError, match="^" + message + "$"),
+        evidence.step("hosted-engineering-setup"),
+        evidence.setup_substep("install"),
+    ):
+        raise ValueError(message)
+
+    reason = json.loads((tmp_path / "smoke.json").read_bytes())["reason"]
+    assert reason == (
+        "UNEXPECTED_VALUEERROR step=hosted-engineering-setup substep=install message=" + "x" * 300
+    )
+    assert len(reason) < 400
+
+
+def test_phase_g_setup_failure_redacts_long_secret_bearing_message(tmp_path: Path) -> None:
+    evidence = PhaseGEvidence(tmp_path)
+    secret = "restricted-phase-g-test-token"
+    evidence.secret(secret)
+
+    with (
+        pytest.raises(ValueError),
+        evidence.step("hosted-engineering-setup"),
+        evidence.setup_substep("cluster"),
+    ):
+        raise ValueError(secret + "x" * 500)
+
+    reason = json.loads((tmp_path / "smoke.json").read_bytes())["reason"]
+    assert reason == "CREDENTIAL_SCAN_FAILED"
+    assert secret not in reason
+    assert len(reason) < 300
+
+
 @pytest.mark.parametrize("contaminated", [False, True])
 def test_broker_diagnostics_scan_decoded_member_bytes(tmp_path: Path, contaminated: bool) -> None:
     evidence = PhaseGEvidence(tmp_path)
