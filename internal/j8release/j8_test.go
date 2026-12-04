@@ -19,23 +19,30 @@ import (
 
 func TestJ8ProfileAdmission(t *testing.T) {
 	root := filepath.Join("..", "..")
+	const nonce = "migrations/000027_lease_nonce.up.sql"
 	files, err := Profile(root, true)
-	if err != nil || len(files) != 24 {
+	if err != nil || len(files) != 25 {
 		t.Fatalf("migration inventory: %v %v", files, err)
 	}
-	if filepath.ToSlash(files[23]) != "../../"+requester {
-		t.Fatalf("last migration %s", files[23])
+	if filepath.ToSlash(files[23]) != "../../"+requester || filepath.ToSlash(files[24]) != "../../"+nonce {
+		t.Fatalf("migration apply order: got %v, want requester then lease nonce", files[23:])
 	}
 	r, err := ReadJSON[registry](filepath.Join(root, "deploy", "runtime-switches.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name                        string
-		row, reader, hooked, expect bool
+		name, omit, extra, versions, wantError string
+		row, reader, hooked                    bool
 	}{
-		{"missing-row", false, true, true, false}, {"missing-reader", true, false, true, false},
-		{"missing-hook", true, true, false, false}, {"registered", true, true, true, true},
+		{name: "missing-row", reader: true, hooked: true, wantError: "J9A_ADMISSION"},
+		{name: "missing-reader", row: true, hooked: true, wantError: "J9A_ADMISSION"},
+		{name: "missing-hook", row: true, reader: true, wantError: "J9A_ADMISSION"},
+		{name: "registered", row: true, reader: true, hooked: true},
+		{name: "missing-27", omit: nonce, row: true, reader: true, hooked: true, wantError: "base migration sequence mismatch"},
+		{name: "extra-base", extra: "migrations/000028_unregistered.up.sql", row: true, reader: true, hooked: true, wantError: "J8 has unregistered base migrations"},
+		{name: "wrong-base-version", omit: nonce, extra: "migrations/000028_unregistered.up.sql", row: true, reader: true, hooked: true, wantError: "base migration sequence mismatch"},
+		{name: "registry-versions", versions: "000001-000023 inclusive", row: true, reader: true, hooked: true, wantError: "J8 migration inventory mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scratch := t.TempDir()
@@ -44,44 +51,61 @@ func TestJ8ProfileAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, file := range files {
-				relative, err := filepath.Rel(root, file)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(scratch, relative), []byte("-- inventory fixture"), 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			delete(r.Switches, Relay)
-			if tc.row {
-				r.Switches[Relay] = switchRow{Task: "J9a", Default: "0", Profiles: []string{"J8"}, Values: map[string]string{"1": "repaired"}}
-			}
-			raw, err := json.Marshal(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			file := func(name string, data []byte) {
+			write := func(name string, data []byte) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(scratch, name), data, 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			file("deploy/runtime-switches.json", raw)
+			for _, file := range files {
+				relative, err := filepath.Rel(root, file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if filepath.ToSlash(relative) != tc.omit {
+					write(relative, []byte("-- inventory fixture"))
+				}
+			}
+			if tc.extra != "" {
+				write(tc.extra, []byte("-- unregistered migration"))
+			}
+			delete(r.Switches, Relay)
+			if tc.row {
+				r.Switches[Relay] = switchRow{Task: "J9a", Default: "0", Profiles: []string{"J8"}, Values: map[string]string{"1": "repaired"}}
+			}
+			if tc.versions != "" {
+				original := r.Inventories["runtime_base"]
+				t.Cleanup(func() { r.Inventories["runtime_base"] = original })
+				var base migrationSet
+				if err := json.Unmarshal(original, &base); err != nil {
+					t.Fatal(err)
+				}
+				base.Versions = tc.versions
+				modified, err := json.Marshal(base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Inventories["runtime_base"] = modified
+			}
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write("deploy/runtime-switches.json", raw)
 			if tc.reader {
-				file("cmd/runtime/relay_mode.go", []byte(`const relayFullBatchLoopEnv = "RUNTIME_RELAY_FULL_BATCH_LOOP"
+				write("cmd/runtime/relay_mode.go", []byte(`const relayFullBatchLoopEnv = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 os.LookupEnv(relayFullBatchLoopEnv)`))
 			}
 			if tc.hooked {
-				file("cmd/runtime/lifecycle.go", []byte("runtimeRelayConfigFromEnvironment()"))
+				write("cmd/runtime/lifecycle.go", []byte("runtimeRelayConfigFromEnvironment()"))
 			}
 			got, err := Profile(scratch, true)
-			if tc.expect {
-				if err != nil || len(got) != 24 {
+			if tc.wantError == "" {
+				if err != nil || len(got) != 25 {
 					t.Fatalf("expected admission: %v", err)
 				}
-			} else if err == nil || !strings.Contains(err.Error(), "J9A_ADMISSION") {
-				t.Fatalf("expected relay admission error, got %v", err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("expected profile rejection %q, got %v", tc.wantError, err)
 			}
 		})
 	}
@@ -204,6 +228,10 @@ func TestJ8SingleGrant(t *testing.T) {
 		}
 		g.Assets = append(g.Assets, Asset{Name: name, Producer: producer, SHA256: strings.TrimPrefix(digestOf([]byte(name)), "sha256:")})
 	}
+	index := slices.IndexFunc(g.Assets, func(a Asset) bool { return a.Name == MutationIndexFile })
+	if index < 0 || g.Assets[index].Producer != "build_scan" {
+		t.Fatal("the mutation index must be registered to the seal's build_scan job")
+	}
 	tag := TagReceipt{Binding: b, Object: strings.Repeat("c", 40), Type: "tag", Target: candidate}
 	draft := DraftReceipt{Binding: b, ID: "813", TagObject: tag.Object, Unpublished: true}
 	build := BuildReceipt{Binding: g.Seal.Binding, Images: map[string]Image{}}
@@ -243,6 +271,87 @@ func TestJ8SingleGrant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.check(); (err == nil) != tc.expected {
 				t.Fatalf("verdict mismatch: %v", err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		change func([]Asset) []Asset
+		want   string
+	}{
+		{"duplicate-index", func(assets []Asset) []Asset {
+			return append(assets, assets[index])
+		}, "duplicate release asset"},
+		{"wrong-index-producer", func(assets []Asset) []Asset {
+			assets[index].Producer = "qualification"
+			return assets
+		}, "invalid release asset or producer"},
+		{"missing-index", func(assets []Asset) []Asset {
+			return slices.Delete(assets, index, index+1)
+		}, "incomplete registered release asset inventory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			damaged := tc.change(slices.Clone(g.Assets))
+			grant := g
+			grant.Assets = damaged
+			if err := grant.Check(b, g.ID); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("grant did not reject %s: %v", tc.name, err)
+			}
+			if err := g.CheckAssets(damaged, root); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("staging did not reject %s: %v", tc.name, err)
+			}
+			if err := checkRelease(draft.ID, damaged); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("publication did not reject %s: %v", tc.name, err)
+			}
+		})
+	}
+	t.Run("missing-index-hash", func(t *testing.T) {
+		grant := g
+		grant.Assets = slices.Clone(g.Assets)
+		grant.Assets[index].SHA256 = ""
+		if err := grant.Check(b, g.ID); err == nil || !strings.Contains(err.Error(), "exact sealed mutation index") {
+			t.Fatalf("grant accepted an unspecified mutation index SHA-256: %v", err)
+		}
+	})
+}
+
+func TestJ8SealedMutationIndex(t *testing.T) {
+	for _, fault := range []string{"valid", "changed-file", "wrong-grant-hash", "wrong-candidate", "wrong-tag"} {
+		t.Run(fault, func(t *testing.T) {
+			dir := t.TempDir()
+			candidate := strings.Repeat("a", 40)
+			index := map[string]string{
+				"schema": "j8.mutation-index.v1", "producer": "build_scan", "repository": "owner/project",
+				"candidate_sha": candidate, "tag": "v1.2.3",
+			}
+			if fault == "wrong-candidate" {
+				index["candidate_sha"] = strings.Repeat("b", 40)
+			}
+			if fault == "wrong-tag" {
+				index["tag"] = "v2.0.0"
+			}
+			data := fixtureJSON(t, index)
+			hash := checksum(data)
+			build := fixtureJSON(t, BuildReceipt{Files: map[string]string{MutationIndexFile: hash}})
+			if fault == "changed-file" {
+				data = append(data, '\n')
+			}
+			if err := os.WriteFile(filepath.Join(dir, MutationIndexFile), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "build.json"), build, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if fault == "wrong-grant-hash" {
+				hash = strings.Repeat("1", 64)
+			}
+			g := Grant{
+				Repository: "owner/project", CandidateSHA: candidate, Tag: "v1.2.3",
+				Seal:   SealRef{ManifestSHA256: checksum(build)},
+				Assets: []Asset{{Name: MutationIndexFile, Producer: "build_scan", SHA256: hash}},
+			}
+			if err := g.CheckMutationIndex(dir); (err == nil) != (fault == "valid") {
+				t.Fatalf("sealed mutation index verdict mismatch: %v", err)
 			}
 		})
 	}

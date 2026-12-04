@@ -3,7 +3,7 @@
   "info": {
     "title": "Durable Engine tenant API",
     "version": "1",
-    "description": "J8 profile route inventory."
+    "description": "J8 profile route inventory. The release quickstart applies engine migrations 1 through 23, J12 requester migration 26, and runtime lease-nonce migration 27 before starting the listeners."
   },
   "servers": [
     {

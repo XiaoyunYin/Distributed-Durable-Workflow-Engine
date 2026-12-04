@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -349,8 +350,13 @@ func j8Postgres(t *testing.T) *state.Store {
 	}
 	uri.Path = "/" + name
 	connect := uri.String()
-	if _, err := j8release.Migrate(t.Context(), connect, filepath.Join("..", "..")); err != nil {
+	ledger, err := j8release.Migrate(t.Context(), connect, filepath.Join("..", ".."))
+	if err != nil {
 		t.Fatal(err)
+	}
+	wantLedger := []int32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 26, 27}
+	if !slices.Equal(ledger, wantLedger) {
+		t.Fatalf("J8 migration ledger: got %v, want %v", ledger, wantLedger)
 	}
 	repo, err := state.NewFromURL(t.Context(), connect)
 	if err != nil {

@@ -161,6 +161,14 @@ func TestJ8BuildOnceWorkflow(t *testing.T) {
 		!strings.Contains(evaluationBlock, "bash deploy/j8/publish.sh evaluate ") {
 		t.Fatal("evaluation is not confined to the release dispatch")
 	}
+	_, buildBlock, _ := strings.Cut(before, "\n  build_scan:\n")
+	buildBlock, _, _ = strings.Cut(buildBlock, "\n  evaluate:\n")
+	collect := strings.Index(buildBlock, "python3 -B scripts/j8_mutation_index.py ")
+	scan := strings.Index(buildBlock, "bash deploy/j8/supply.sh build ")
+	if collect < 0 || scan <= collect || strings.Count(workflow, "scripts/j8_mutation_index.py \"$GITHUB_REPOSITORY\"") != 1 ||
+		!strings.Contains(buildBlock, "actions: read") || !strings.Contains(buildBlock, ".ci_run | tostring") {
+		t.Fatal("mutation evidence must be captured from the reviewed CI run in build_scan before sealing")
+	}
 	publish := read("deploy/j8/publish.sh")
 	controls := []string{"seal-origin", "/zip", "sha256sum --check --status", "scan-policy -root"}
 	position := -1
@@ -170,6 +178,12 @@ func TestJ8BuildOnceWorkflow(t *testing.T) {
 			t.Fatalf("cross-run verification order is missing %q", token)
 		}
 		position = index
+	}
+	_, tagStage, _ := strings.Cut(publish, "\n  tag)\n")
+	inventory := strings.Index(tagStage, `check_gate "" assets`)
+	if inventory < 0 || strings.Index(tagStage, "git ls-remote") <= inventory ||
+		!strings.Contains(publish, "$work/seal/mutation-index.json") {
+		t.Fatal("tagging must check the staged inventory from the original seal")
 	}
 	output := read("deploy/j8/qualify-assets.sh")
 	if !strings.Contains(output, "scan_dispositions:$evaluation[0].Scan") ||

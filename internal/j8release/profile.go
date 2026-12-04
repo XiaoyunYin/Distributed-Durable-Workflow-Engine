@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ import (
 
 const Relay = "RUNTIME_RELAY_FULL_BATCH_LOOP"
 const requester = "migrations/j12/000026_j12_workflow_requesters.up.sql"
+const contiguousBaseMigrations = 23
 
 type switchRow struct {
 	Task       string
@@ -78,7 +80,7 @@ func Profile(root string, requireRelay bool) ([]string, error) {
 		j12.Base != "runtime_base" ||
 		!slices.Equal(j12.Additional, []string{requester}) ||
 		!slices.Equal(r.Switches["RUNTIME_PUBLIC_API_AUTH"].Migrations, j12.Additional) ||
-		base.Source != "migrations/*.up.sql" || base.Versions != "000001-000023 inclusive" {
+		base.Source != "migrations/*.up.sql" || base.Versions != "000001-000023 and 000027" {
 		return nil, errors.New("J8 migration inventory mismatch")
 	}
 	for name, raw := range r.Inventories {
@@ -91,11 +93,16 @@ func Profile(root string, requireRelay bool) ([]string, error) {
 		}
 	}
 	paths, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(base.Source)))
-	if err != nil || len(paths) != 23 {
-		return nil, errors.New("J8 requires exactly 23 base migrations")
+	if err != nil {
+		return nil, err
 	}
-	for i, path := range paths {
-		if !strings.HasPrefix(filepath.Base(path), fmt.Sprintf("%06d_", i+1)) {
+	// Pin the reviewed base so a registry or filesystem addition requires a J8 update.
+	baseVersions := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 27}
+	if len(paths) > len(baseVersions) {
+		return nil, errors.New("J8 has unregistered base migrations")
+	}
+	for i, version := range baseVersions {
+		if i >= len(paths) || !strings.HasPrefix(filepath.Base(paths[i]), fmt.Sprintf("%06d_", version)) {
 			return nil, errors.New("base migration sequence mismatch")
 		}
 	}
@@ -103,13 +110,25 @@ func Profile(root string, requireRelay bool) ([]string, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	return append(paths, path), nil
+	// J12's 26 and the lease-nonce migration 27 are independent. Use ascending
+	// order so each committed migration extends the sorted ledger prefix.
+	return slices.Insert(paths, contiguousBaseMigrations, path), nil
 }
 
 func Migrate(ctx context.Context, connect, root string) ([]int32, error) {
 	paths, err := Profile(root, false)
 	if err != nil {
 		return nil, err
+	}
+	expected := make([]int32, 0, len(paths))
+	for _, path := range paths {
+		name := filepath.Base(path)
+		prefix, _, _ := strings.Cut(name, "_")
+		version, err := strconv.ParseInt(prefix, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("migration %s has an invalid version: %w", name, err)
+		}
+		expected = append(expected, int32(version))
 	}
 	db, err := pgx.Connect(ctx, connect)
 	if err != nil {
@@ -130,11 +149,6 @@ func Migrate(ctx context.Context, connect, root string) ([]int32, error) {
 			return nil, err
 		}
 	}
-	expected := make([]int32, 24)
-	for i := range expected {
-		expected[i] = int32(i + 1)
-	}
-	expected[23] = 26
 	if len(ledger) > len(expected) || !slices.Equal(ledger, expected[:len(ledger)]) {
 		return nil, fmt.Errorf("unexpected engine migration ledger %v", ledger)
 	}

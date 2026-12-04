@@ -108,13 +108,16 @@ Kafka using the `postgres` and `kafka` entries in the candidate's
 | J19 expiry handling | `RUNTIME_TIMEOUT_RETRY_POLICY=1`, already permitted for `J8`. |
 | J9a relay | `RUNTIME_RELAY_FULL_BATCH_LOOP=1`, after the unique J9a registry entry and production reader are present and permit `J8`. |
 | Other runtime opt-ins | Off, including J4 activity/resilience, J9a stage timings, J7 drill mode, K6 capture and fault hooks. Admission limits are off in the release and quickstart. Two separate contract-only checks explicitly turn them on. |
-| Engine database | Exactly base `migrations/000001` through `000023` up files and `migrations/j12/000026_j12_workflow_requesters.up.sql`, in that order. Expect ledger versions `1..23,26` and the J12 requester table. Run the profile migrator before definition seeding or listener startup. |
+| Engine database | Exactly base `migrations/000001` through `000023` up files, `migrations/j12/000026_j12_workflow_requesters.up.sql`, and `migrations/000027_lease_nonce.up.sql`, in that order. Expect ledger versions `1..23,26,27` and the J12 requester table. Run the profile migrator before definition seeding or listener startup. |
 | Separate databases | Quickstart provisions PostgreSQL for the engine only. K6 capture 000024, J4 B2 000025, separate DUR-055/DUR-056 retrieval inventories and sink migrations are outside the J8 profile. |
 
 J8 composes the registered `J12` authentication and migration profile with
-the J19 and J9a switch entries that permit `J8`. The release migrator reads
-the `J12` inventory directly from the shared registry, and the J12 file
-stays outside the base migrator's existing top-level glob. Check the reviewed
+the J19 and J9a switch entries that permit `J8`. The release migrator checks
+the exact registered runtime base and reads the `J12` inventory from the
+shared registry. The J12 file stays outside the base migrator's top-level
+glob. The two migrations after version 23 are independent. J8 applies them
+in ascending order and checks the sorted ledger after each migration so it
+can resume from an exact prefix. Check the reviewed
 file list and hashes, rendered settings, running process modes, route
 inventory and actual schema ledger. Reject omissions, additions, misleading
 tag-to-digest matches and unregistered overrides. Preserve default-off
@@ -599,6 +602,38 @@ identities and hashes against the retained receipts, as well as the
 registry subject name and digest. Retain the same substituted-digest
 control and healthy-verifier requirements. Document the producing and
 signing runs separately in the public evidence. [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+
+### D039 R3 exact-release mutation index
+
+The seal's `build_scan` job captures the ten mutation reports from the
+`ci_run` named by the protected admission receipt, within the CI reports'
+14-day retention. It uses job-local `actions: read` and `contents: read`
+within the existing 30-minute cap. Require the successful first attempt
+of `ci.yml` for the exact candidate SHA on the repository's `main`.
+Match each Bash and PowerShell shard to one successful attempt-scoped job
+and artifact. Require successful mutation execution and artifact upload
+steps. Verify each artifact's origin, expiry and ZIP SHA-256 and record
+the exact report SHA-256. Missing, duplicate, substituted, expired or
+unqualified evidence blocks sealing. [Actions artifacts](https://docs.github.com/en/rest/actions/artifacts) · [Attempt-scoped jobs](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+
+Use the candidate's `mutations/manifest.json` and selector to reconcile
+case IDs and shard membership. Each shell must report a passing detection
+with a passing baseline for every declared case exactly once. Record
+behavioral detections and configuration tripwires separately. The
+`j8.mutation-index.v1` JSON binds the repository, candidate SHA, tag, CI
+run and attempt, manifest checksum, shard jobs, artifact and report
+checksums, and per-shard and per-shell counts. Publish the case IDs and
+kinds for independent recounts. Keep the original report ZIPs in the
+reviewed seal for byte comparison.
+
+Register exactly one `mutation-index.json` asset with producer
+`build_scan`. Include its SHA-256 in the build manifest, staging
+inventory and owner grant. Evaluation verifies the sealed bytes and the
+index's candidate and tag. Before the tag write, verify the staged
+inventory against the grant. Before publication, download the draft
+attachment and verify it against that inventory and grant. Verify the
+checksum again on anonymous release readback. The reports substantiate
+the selected guards exercised in that exact CI run.
 
 ### Public evidence and controls
 

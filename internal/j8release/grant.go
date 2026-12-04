@@ -12,6 +12,8 @@ import (
 
 const GrantSchema = "j8.release-grant.v2"
 const ImageRule = "sealed-j8-linux-amd64-oci-v1"
+const MutationIndexFile = "mutation-index.json"
+const mutationIndexProducer = "build_scan"
 
 var tagPattern = regexp.MustCompile("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
 var repoPattern = regexp.MustCompile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -31,6 +33,7 @@ var RequiredAssets = map[string]string{
 	"runtime.grype.json": "build", "worker.grype.json": "build",
 	"runtime.provenance.json": "provenance", "worker.provenance.json": "provenance",
 	"release-evidence.json": "qualification",
+	MutationIndexFile:       mutationIndexProducer,
 }
 
 type Grant struct {
@@ -101,18 +104,61 @@ func (g Grant) Check(binding Binding, id string) error {
 	if len(g.Images) == 0 && g.ImageRule != ImageRule {
 		return errors.New("grant requires image digests or the registered build rule")
 	}
-	seen := map[string]bool{}
-	for _, a := range g.Assets {
-		if seen[a.Name] || RequiredAssets[a.Name] == "" || RequiredAssets[a.Name] != a.Producer ||
-			(a.SHA256 != "" && !sha.MatchString(a.SHA256)) {
-			return errors.New("invalid or duplicate grant asset")
-		}
-		seen[a.Name] = true
+	assets, err := assetInventory(g.Assets)
+	if err != nil {
+		return err
 	}
-	if len(seen) != len(RequiredAssets) {
-		return errors.New("grant does not cover the complete registered asset inventory")
+	if !sha.MatchString(assets[MutationIndexFile].SHA256) {
+		return errors.New("grant requires the exact sealed mutation index SHA-256")
 	}
 	return nil
+}
+
+func assetInventory(assets []Asset) (map[string]Asset, error) {
+	byName := make(map[string]Asset, len(assets))
+	for _, a := range assets {
+		if byName[a.Name].Name != "" {
+			return nil, fmt.Errorf("duplicate release asset %q", a.Name)
+		}
+		if RequiredAssets[a.Name] == "" || RequiredAssets[a.Name] != a.Producer ||
+			(a.SHA256 != "" && !sha.MatchString(a.SHA256)) {
+			return nil, fmt.Errorf("invalid release asset or producer for %q", a.Name)
+		}
+		byName[a.Name] = a
+	}
+	if len(byName) != len(RequiredAssets) {
+		return nil, errors.New("incomplete registered release asset inventory")
+	}
+	return byName, nil
+}
+
+func (g Grant) CheckMutationIndex(dir string) error {
+	path := filepath.Join(dir, "build.json")
+	hash, err := FileSHA(path)
+	if err != nil || hash != g.Seal.ManifestSHA256 {
+		return errors.New("mutation index requires the approved build manifest")
+	}
+	build, err := ReadJSON[BuildReceipt](path)
+	if err != nil {
+		return err
+	}
+	if err := build.CheckFiles(dir, MutationIndexFile); err != nil {
+		return err
+	}
+	index, err := ReadJSON[struct {
+		Schema, Producer, Repository, Tag string
+		CandidateSHA                      string `json:"candidate_sha"`
+	}](filepath.Join(dir, MutationIndexFile))
+	if err != nil || index.Schema != "j8.mutation-index.v1" || index.Producer != mutationIndexProducer ||
+		index.Repository != g.Repository || index.CandidateSHA != g.CandidateSHA || index.Tag != g.Tag {
+		return errors.New("mutation index does not match the release candidate, producer and tag")
+	}
+	for _, a := range g.Assets {
+		if a.Name == MutationIndexFile && a.SHA256 == build.Files[MutationIndexFile] {
+			return nil
+		}
+	}
+	return errors.New("sealed mutation index SHA-256 differs from the grant")
 }
 
 func Package(repository, role string) string {
@@ -178,15 +224,16 @@ func (g Grant) CheckRelease(binding Binding, tag TagReceipt, draft DraftReceipt,
 		draft.TagObject != object || !draft.Unpublished || !unpublished {
 		return errors.New("actual draft does not match the reviewed same-run receipt")
 	}
+	return g.CheckAssets(sealed, root)
+}
+
+func (g Grant) CheckAssets(sealed []Asset, root string) error {
+	byName, err := assetInventory(sealed)
+	if err != nil {
+		return err
+	}
 	if len(sealed) != len(g.Assets) {
 		return errors.New("unexpected release attachment count")
-	}
-	byName := map[string]Asset{}
-	for _, a := range sealed {
-		if byName[a.Name].Name != "" {
-			return errors.New("duplicate sealed asset")
-		}
-		byName[a.Name] = a
 	}
 	for _, want := range g.Assets {
 		got := byName[want.Name]

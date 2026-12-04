@@ -73,6 +73,29 @@ Claude supplies the admission environment secret
 `private_reporting_verified` and `dur046_reviewed`. The workflow checks the
 record and looks up the registered hosted CI and J12 qualification runs.
 
+### Exact-release mutation evidence
+
+Supply a completed, successful first-attempt `ci.yml` run on the exact
+protected `main` candidate as `ci_run`. Start the seal while all ten
+mutation reports are still available (CI retains them for 14 days).
+The seal's `build_scan` job reads the run, attempt-specific jobs and
+artifact metadata with the job's Actions read token. It requires each
+Linux/Bash and PowerShell shard's mutation and upload steps to succeed,
+checks the original artifact ZIP SHA-256 and report source SHA, then
+reconciles case IDs, kinds and counts against the candidate manifest and
+shard selection. An invalid, missing or expired report blocks the seal.
+
+The seal contains the original ZIPs under `mutation-reports/` and
+`mutation-index.json`. To review the index, compare its candidate, tag
+and manifest hash, then use each shard's CI job and artifact links,
+`seal_archive`, `archive_sha256`, `report_file` and `report_sha256` to
+compare the captured bytes. Recount each shell's case IDs against the
+candidate's `mutations/manifest.json`. Count behavioral detections and
+configuration tripwires separately. The public index includes the case
+IDs and kinds so the totals can be recounted after Actions retention.
+Retain the captured ZIPs with the internal review evidence if raw report
+verification is needed after the seal's three-day retention.
+
 The three cold quickstarts pull public GHCR release digests. They therefore run
 after the grant-backed registry stage and before the tag or release publication.
 Request one owner grant for the exact repository, candidate SHA, workflow SHA,
@@ -91,6 +114,12 @@ schema `j8.release-grant.v2`. `HighAcceptances` contains each accepted
 `GroupID` and its exact `ExpiresAt`, or an empty array when there are none.
 Each `Assets` row has `Name`, `Producer` and an optional known `SHA256`.
 The inventory and producer names are defined by `RequiredAssets`.
+Include exactly one `mutation-index.json` row with `Producer` set to
+`build_scan` and the exact `SHA256` from the seal's `build.json` and job
+summary. The release evaluator verifies this hash against the sealed bytes
+and checks the candidate and tag. The tag and publication gates verify the
+attachment against the grant. Anonymous readback verifies its hash and
+binding on the public release.
 The dispatch input `authorization_record` selects that grant's `ID`.
 Without a matching protected grant the four outward-write jobs are ineligible.
 
@@ -125,7 +154,7 @@ deadlines in `release-evidence.json`.
 Download `j8-release-linux-amd64.tar.gz` and `release-evidence.json` from the
 reviewed release. Verify that the archive SHA-256 matches the filename entry
 under `candidate.Files` in the evidence. The archive contains the release
-Compose file, the selected image digests, the J12 migration inventory, and
+Compose file, the selected image digests, the J8 migration inventory, and
 the checked Linux helpers. Prerequisites are Bash, Docker Engine with Compose,
 `sudo`, `jq`, `curl`, OpenSSL and ordinary GNU core utilities. The timing
 harness owns an isolated Docker image store, project and volumes. Use a
@@ -136,6 +165,11 @@ mkdir j8-release
 tar -xzf j8-release-linux-amd64.tar.gz -C j8-release
 bash j8-release/quickstart.sh qualify "$PWD/j8-check"
 ```
+
+The quickstart applies migrations 1 through 23, the J12 requester migration
+26, and the runtime lease-nonce migration 27 in ascending order. It verifies
+the sorted `engine.schema_migrations` ledger before seeding the definition
+and starting the runtime listeners.
 
 The start-to-check clock includes generating local fixture JWT material,
 migrating and seeding the definition, running the workflow and independently

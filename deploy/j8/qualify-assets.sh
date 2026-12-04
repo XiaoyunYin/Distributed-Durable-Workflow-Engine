@@ -23,7 +23,7 @@ for n in 1 2 3; do
           .start_to_check_ms>=0 and .start_to_check_ms<=180000 and .total_ms<=480000)) as $c |
       select($teardown[0].cleanup==true and $result[0].State=="SUCCEEDED" and $result[0].Result=="6" and
           $checker[0].valid==true and $checker[0].workflow_ids==[$result[0].WorkflowID] and
-          $ledger[0]==([range(1;24)]+[26]) and ($running|length)==10 and ($pulled|length)==4 and
+          $ledger[0]==([range(1;24)]+[26,27]) and ($running|length)==10 and ($pulled|length)==4 and
           $auth[0].identity=="Compose-only TokenReview fixture") |
       {repeat:$repeat,clock:$c,teardown:$teardown[0],ledger:$ledger[0],result:$result[0],checkerValid:$checker[0].valid,
         running:$running,pulled:$pulled,identity:$auth[0].identity}' > "$out/cold-$n.json"
@@ -46,8 +46,9 @@ for kind in runtime worker; do
   cp "$provenance/$kind.provenance.json" "$out/assets"
 done
 cp "$build/j8-release-linux-amd64.tar.gz" "$out/assets"
+cp "$build/mutation-index.json" "$out/assets"
 cp "$replay/j8-offline-replay-linux-amd64.tar.gz"{,.sha256} "$out/assets"
-for file in j8-release-linux-amd64.tar.gz {runtime,worker}.{spdx,syft,grype}.json; do
+for file in j8-release-linux-amd64.tar.gz mutation-index.json {runtime,worker}.{spdx,syft,grype}.json; do
   sum=$(jq -er --arg name "$file" '.Files[$name]' "$build/build.json")
   printf '%s  %s\n' "$sum" "$out/assets/$file" | sha256sum --check --status
 done
@@ -77,6 +78,7 @@ jq -n --slurpfile build "$build/build.json" --slurpfile migrations "$build/migra
     case "$asset" in
       *.provenance.json) producer=provenance ;;
       j8-offline-replay-*) producer=replay ;;
+      mutation-index.json) producer=build_scan ;;
       release-evidence.json) producer=qualification ;;
       *) producer=build ;;
     esac
@@ -98,12 +100,14 @@ jq -n --slurpfile build "$build/build.json" --slurpfile migrations "$build/migra
   printf 'The [full exposure and deadline table, scan decisions and raw-match mapping](https://github.com/%s/releases/download/%s/release-evidence.json) are in the release evidence. Digest-bound SBOMs, raw reports and signed sealed-build attestations are also attached.\n' \
     "$GITHUB_REPOSITORY" "$J8_TAG"
   printf 'The J8 profile enables J12 tenant auth, J19 timeout handling and the J9a repaired relay.\n'
-  printf 'Database migration versions are 1 through 23, and 26.\n\n'
+  printf 'Database migration versions are 1 through 23, 26 and 27.\n\n'
   printf 'Three cold Linux quickstarts reached independently checked terminal success.\n'
   printf 'Worker identity in these runs uses the Compose-only TokenReview fixture.\n\n'
   jq -r '.cold[] | "- Repeat \(.repeat): pull \(.clock.pull_ms) ms, start-to-check \(.clock.start_to_check_ms) ms." ' "$out/assets/release-evidence.json"
   jq -r '"\nPull spread \(.pull_ms.spread) ms. Start-to-check spread \(.start_to_check_ms.spread) ms."' "$out/assets/release-evidence.json"
   printf '\nOpenAPI matches the shipped route inventory. The J8 HTTP client caught three seeded breaks and accepted the additive case.\n'
   printf 'The checksummed offline bundle includes the historical F01 replay and its rejected control.\n'
+  printf 'The [exact-release mutation index](https://github.com/%s/releases/download/%s/mutation-index.json) records the candidate CI executions for Bash and PowerShell.\n' \
+    "$GITHUB_REPOSITORY" "$J8_TAG"
   printf 'See SECURITY.md for private reporting, the dependency-update configuration for upkeep, and the tracked release protocol for the historical evidence map.\n'
 } > "$out/release-notes.md"

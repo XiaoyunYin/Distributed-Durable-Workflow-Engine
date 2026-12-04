@@ -101,7 +101,7 @@ case "$stage" in
     "$helper" scan-policy -root "$work/seal" -in "$work/scan-review.json" -other "$grant" -name "$J8_GRANT_ID" \
       "${args[@]}" > "$dir/evaluation.json"
     cp "$work/seal/"{build,migrations.sha256,worker-base,database}.json "$work/seal/"{runtime,worker}.{spdx,syft,grype}.json \
-      "$work/seal/j8-release-linux-amd64.tar.gz" "$dir"
+      "$work/seal/j8-release-linux-amd64.tar.gz" "$work/seal/mutation-index.json" "$dir"
     evaluation_sha=$(sha256sum "$dir/evaluation.json" | cut -d' ' -f1)
     "$helper" sealed-predicate -in "$dir/evaluation.json" -evaluation-sha "$evaluation_sha" > "$dir/predicate.json"
     echo "grant_hash=$hash" >> "$GITHUB_OUTPUT"
@@ -143,6 +143,7 @@ case "$stage" in
     ;;
   tag)
     load_grant
+    check_gate "" assets
     test -z "$(git ls-remote --refs origin "refs/tags/$J8_TAG")"
     git -c user.name='GitHub Actions' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
       tag -a "$J8_TAG" "$GITHUB_SHA" -m "J8 release $J8_TAG"

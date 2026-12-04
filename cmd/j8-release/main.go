@@ -163,6 +163,13 @@ func run(args []string) error {
 		}
 		return write(image)
 	case "scan-policy":
+		grant, err := j8release.ReadJSON[j8release.Grant](*second)
+		if err != nil {
+			return errors.New("protected grant is unavailable")
+		}
+		if err := grant.CheckMutationIndex(*root); err != nil {
+			return err
+		}
 		return evaluatePolicy(ctx, *root, *input, *second, *name, binding)
 	case "scan-matches":
 		report, err := j8release.ReadJSON[j8release.GrypeReport](*input)
@@ -271,6 +278,13 @@ func run(args []string) error {
 		}
 		if *stage == "admission" {
 			return nil
+		}
+		if *stage == "assets" {
+			assets, err := j8release.ReadJSON[[]j8release.Asset](filepath.Join(*root, "assets.json"))
+			if err != nil {
+				return err
+			}
+			return grant.CheckAssets(assets, filepath.Join(*root, "assets"))
 		}
 		hash, err := j8release.FileSHA(*input)
 		if err != nil {
