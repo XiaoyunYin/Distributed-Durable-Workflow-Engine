@@ -38,6 +38,7 @@ from dur053_k4_collectors import (
     durable_claims,
     export_seals,
     history_kind,
+    idle_delivery_times,
     journal_rows,
     reconciled,
     session_rows,
@@ -1790,6 +1791,7 @@ class K4Driver:
             timeout=timeout,
             witness_available=True,
             witness_activity=[r["at"] for r in traces],
+            witness_idle_deliveries=idle_delivery_times(traces),
             quiet_since=quiet,
             clock_brackets=[r["data"]["bracket"] for r in self.samples if r["data"]],
             files={
