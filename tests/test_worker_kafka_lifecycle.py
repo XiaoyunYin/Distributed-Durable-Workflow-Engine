@@ -19,12 +19,14 @@ from kafka import KafkaConsumer, KafkaProducer
 from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.admin.client import GroupInformation, MemberInformation
 from kafka.client_async import KafkaClient
-from kafka.coordinator.protocol import ConsumerProtocolMemberAssignment
+from kafka.coordinator.protocol import ConsumerProtocol
 from kafka.errors import CoordinatorNotAvailableError, KafkaError
 from workers.control import ControlClient
 from workers.lifecycle import WorkerLifecycle
 from workers.runner import ActivityRunner
 
+# kafka-python 2.3.x removed the unversioned name; v0 is the only consumer protocol it ships.
+ConsumerProtocolMemberAssignment = ConsumerProtocol[0].ASSIGNMENT
 PARTITIONS = (0, 1)
 READY_SECONDS = 30.0
 

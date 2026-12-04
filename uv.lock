@@ -171,10 +171,13 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+worker = [
+    { name = "kafka-python" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "kafka-python", specifier = "==2.2.16" },
+    { name = "kafka-python", specifier = "==2.3.2" },
     { name = "mcp", specifier = "==2.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.2.13" },
 ]
@@ -185,6 +188,7 @@ dev = [
     { name = "pytest", specifier = ">=9,<10" },
     { name = "ruff", specifier = ">=0.16.7,<0.17" },
 ]
+worker = [{ name = "kafka-python", specifier = "==2.3.2" }]
 
 [[package]]
 name = "h11"
@@ -281,11 +285,11 @@ wheels = [
 
 [[package]]
 name = "kafka-python"
-version = "2.2.16"
+version = "2.3.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b4/2d/5a1ed7d334fcfba1e54ce0c1365117cb54e11b96403cbd3f6c4f6069cd03/kafka_python-2.2.16.tar.gz", hash = "sha256:abbb2e5b9f7ecb85fd0caa7955ee6cbb1c8257021a94819cd63e0603e82c8dc1", size = 348032, upload-time = "2025-11-18T23:57:45.124Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c6/7e/9eb4363e5018b71edf77de3d2fbd687f1e3a55d43101138a5b7f2ca56d97/kafka_python-2.3.2.tar.gz", hash = "sha256:2d2469bcabc2551be7eaf7fb512e1241484d358800f2665b90e7e24fea84259d", size = 357589, upload-time = "2026-06-03T22:46:49.022Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/0b/4f9ed37e95eb8dd827b43b2e67099f122d2d7e969e2b3efed79e73af8fa8/kafka_python-2.2.16-py2.py3-none-any.whl", hash = "sha256:76de02eeff40488fc29f01c4cce16f123686b7dad1de3c86bc3459191c5408f1", size = 309866, upload-time = "2025-11-18T23:57:43.173Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/db/cfe23cfacc9aabeef59e349aa6c2738d195df1d56ccf8c31362abdd68ddb/kafka_python-2.3.2-py2.py3-none-any.whl", hash = "sha256:e8a5e6f2c4ce13a8041669337038d5125e0e09e6d6f0911902ae5939e5b9595e", size = 326623, upload-time = "2026-06-03T22:46:47.417Z" },
 ]
 
 [[package]]
