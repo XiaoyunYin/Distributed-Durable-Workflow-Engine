@@ -1,0 +1,268 @@
+{
+  "schema": "j17.hosted-record.v1",
+  "workflow": "J17 lease fencing model",
+  "event": "workflow_dispatch",
+  "head": "be29b30efcaded967f042f18449695fec5cbb45e",
+  "run_id": 47268283150,
+  "run_attempt": 1,
+  "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/attempts/1",
+  "conclusion": "success",
+  "runner": "ubuntu-24.04 (GitHub-hosted)",
+  "java": "Temurin 21.0.13.1+2",
+  "tla2tools": {
+    "version": "v1.7.4",
+    "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+  },
+  "model_sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6",
+  "configs": [
+    {
+      "config": "Current",
+      "tlc_exit": 12,
+      "verdict": "NoStaleLeaseEffect violated",
+      "states_generated": 21,
+      "distinct_states": 16,
+      "depth": 10,
+      "directory": "Current",
+      "artifact": {
+        "id": 15809952159,
+        "name": "j17-Current-47268283150-1",
+        "zip_sha256": "sha256:c5db1103d158edd9009f6c489993e8e79bbde90b8dd9860a03f4ad771781af98",
+        "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/artifacts/15809952159",
+        "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15809952159"
+      }
+    },
+    {
+      "config": "CurrentControls",
+      "tlc_exit": 0,
+      "verdict": "pass",
+      "states_generated": 112,
+      "distinct_states": 69,
+      "depth": 20,
+      "directory": "CurrentControls",
+      "artifact": {
+        "id": 15810072021,
+        "name": "j17-CurrentControls-47268283150-1",
+        "zip_sha256": "sha256:5d1601f1ba14050d8644e8b15bfb0b7adcd3a7a7fb1db3d91aef4cde9176ec80",
+        "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/artifacts/15810072021",
+        "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15810072021"
+      }
+    },
+    {
+      "config": "CurrentReplay",
+      "tlc_exit": 0,
+      "verdict": "pass",
+      "states_generated": 61,
+      "distinct_states": 39,
+      "depth": 18,
+      "directory": "CurrentReplay",
+      "artifact": {
+        "id": 15809178919,
+        "name": "j17-CurrentReplay-47268283150-1",
+        "zip_sha256": "sha256:fd2142e8d833f8acad295836c627dab4fae2858582d5ef217878678204e6f0f9",
+        "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/artifacts/15809178919",
+        "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15809178919"
+      }
+    },
+    {
+      "config": "Fixed",
+      "tlc_exit": 0,
+      "verdict": "pass",
+      "states_generated": 153,
+      "distinct_states": 93,
+      "depth": 20,
+      "directory": "Fixed",
+      "artifact": {
+        "id": 15810195775,
+        "name": "j17-Fixed-47268283150-1",
+        "zip_sha256": "sha256:182816343c2b8be9cae054c8ca04e352a6f965c12fc2651021bac4f01e4bfc4b",
+        "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/artifacts/15810195775",
+        "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15810195775"
+      }
+    },
+    {
+      "config": "Weakened",
+      "tlc_exit": 12,
+      "verdict": "NoStaleLeaseEffect violated",
+      "states_generated": 34,
+      "distinct_states": 22,
+      "depth": 12,
+      "directory": "Weakened",
+      "artifact": {
+        "id": 15809363673,
+        "name": "j17-Weakened-47268283150-1",
+        "zip_sha256": "sha256:6537ba240cc0336018f1ae6ca702b26be4f71def9055ba3544a98b91d7747ede",
+        "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47268283150/artifacts/15809363673",
+        "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15809363673"
+      }
+    }
+  ],
+  "files": {
+    "Current/Current.cfg": {
+      "bytes": 208,
+      "sha256": "eb3763d475097b26042b6e118314ac2deea3656fcdb01d71aed32c1f1125ef0a"
+    },
+    "Current/LeaseFencing.tla": {
+      "bytes": 7178,
+      "sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6"
+    },
+    "Current/java-version.txt": {
+      "bytes": 205,
+      "sha256": "8a710a5f14701a0b8dd97ae64ae9e2e7951078fe036190b0b59d37a51fb9ef7c"
+    },
+    "Current/revision.txt": {
+      "bytes": 41,
+      "sha256": "6265e93d18cdd0263df84f9ad11529b165eed6bc9965d3e123caa7b5c40e6988"
+    },
+    "Current/sany.log": {
+      "bytes": 223,
+      "sha256": "2cf462e1d30da3b40fd94c565e67d7f9c53f2f49db29791a75b2d88dc4ed638c"
+    },
+    "Current/sha256.txt": {
+      "bytes": 265,
+      "sha256": "120139f85b8f94e56e08388ff7069669a16206987a22fd2233201b13b4096a11"
+    },
+    "Current/tlc.exit": {
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    "Current/tlc.log": {
+      "bytes": 8696,
+      "sha256": "bf9652eec834985611df1c2b13659edef7af789412ef6978b06934c8de9f8fd2"
+    },
+    "CurrentControls/CurrentControls.cfg": {
+      "bytes": 222,
+      "sha256": "9a8420f400e31c3cf3f4dd410342bf35d99a1a6eaccbf9cdca16f2fe5ccffa70"
+    },
+    "CurrentControls/LeaseFencing.tla": {
+      "bytes": 7178,
+      "sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6"
+    },
+    "CurrentControls/java-version.txt": {
+      "bytes": 205,
+      "sha256": "8a710a5f14701a0b8dd97ae64ae9e2e7951078fe036190b0b59d37a51fb9ef7c"
+    },
+    "CurrentControls/revision.txt": {
+      "bytes": 41,
+      "sha256": "6265e93d18cdd0263df84f9ad11529b165eed6bc9965d3e123caa7b5c40e6988"
+    },
+    "CurrentControls/sany.log": {
+      "bytes": 223,
+      "sha256": "2cf462e1d30da3b40fd94c565e67d7f9c53f2f49db29791a75b2d88dc4ed638c"
+    },
+    "CurrentControls/sha256.txt": {
+      "bytes": 273,
+      "sha256": "1c0d2d844293c26c17e2288eda2f1183dc93b7057cd74a76004c950dec5b1053"
+    },
+    "CurrentControls/tlc.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "CurrentControls/tlc.log": {
+      "bytes": 1687,
+      "sha256": "f26f817300991fad99e48e65f2acd64c5b0b6ec7b71968268481f783ef4625d6"
+    },
+    "CurrentReplay/CurrentReplay.cfg": {
+      "bytes": 210,
+      "sha256": "bdb595e166dd4852f4ac81cd7b94e0ab2297f70b511c608bb175f32da7add0e0"
+    },
+    "CurrentReplay/LeaseFencing.tla": {
+      "bytes": 7178,
+      "sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6"
+    },
+    "CurrentReplay/java-version.txt": {
+      "bytes": 205,
+      "sha256": "8a710a5f14701a0b8dd97ae64ae9e2e7951078fe036190b0b59d37a51fb9ef7c"
+    },
+    "CurrentReplay/revision.txt": {
+      "bytes": 41,
+      "sha256": "6265e93d18cdd0263df84f9ad11529b165eed6bc9965d3e123caa7b5c40e6988"
+    },
+    "CurrentReplay/sany.log": {
+      "bytes": 223,
+      "sha256": "2cf462e1d30da3b40fd94c565e67d7f9c53f2f49db29791a75b2d88dc4ed638c"
+    },
+    "CurrentReplay/sha256.txt": {
+      "bytes": 271,
+      "sha256": "dfcb99fe2f7ada93a1f0187af2a03b44780010352271d6342d8c23207d01bdc7"
+    },
+    "CurrentReplay/tlc.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "CurrentReplay/tlc.log": {
+      "bytes": 1696,
+      "sha256": "ccf3e527ce4382e9f48fa00d580aab96535378c0093cf55543c908af73014fb5"
+    },
+    "Fixed/Fixed.cfg": {
+      "bytes": 228,
+      "sha256": "628b89cc20c5d716b0ecafdaca9ff48066a5e5449b8493664d3fd5f1149f8539"
+    },
+    "Fixed/LeaseFencing.tla": {
+      "bytes": 7178,
+      "sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6"
+    },
+    "Fixed/java-version.txt": {
+      "bytes": 205,
+      "sha256": "8a710a5f14701a0b8dd97ae64ae9e2e7951078fe036190b0b59d37a51fb9ef7c"
+    },
+    "Fixed/revision.txt": {
+      "bytes": 41,
+      "sha256": "6265e93d18cdd0263df84f9ad11529b165eed6bc9965d3e123caa7b5c40e6988"
+    },
+    "Fixed/sany.log": {
+      "bytes": 223,
+      "sha256": "2cf462e1d30da3b40fd94c565e67d7f9c53f2f49db29791a75b2d88dc4ed638c"
+    },
+    "Fixed/sha256.txt": {
+      "bytes": 263,
+      "sha256": "2fabc5fa153dee1a9f14d56c8bb8a1a1aab3f680c74de10e57edd131bf9d4bbe"
+    },
+    "Fixed/tlc.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "Fixed/tlc.log": {
+      "bytes": 1686,
+      "sha256": "7be1775e71470f87e51581dfd3169f2401408ce33d20f2ccfe50b6cefa7205ba"
+    },
+    "Weakened/LeaseFencing.tla": {
+      "bytes": 7178,
+      "sha256": "ca53e55cd1f24eee5cc4f6c02bd63db6f1e2be81fb151681de12f493aef0d4a6"
+    },
+    "Weakened/Weakened.cfg": {
+      "bytes": 210,
+      "sha256": "2370e6eaa1fbc9215333691bd08c9e86ac37c6f2d2b2131fadfcc8b773c309fc"
+    },
+    "Weakened/java-version.txt": {
+      "bytes": 205,
+      "sha256": "8a710a5f14701a0b8dd97ae64ae9e2e7951078fe036190b0b59d37a51fb9ef7c"
+    },
+    "Weakened/revision.txt": {
+      "bytes": 41,
+      "sha256": "6265e93d18cdd0263df84f9ad11529b165eed6bc9965d3e123caa7b5c40e6988"
+    },
+    "Weakened/sany.log": {
+      "bytes": 223,
+      "sha256": "2cf462e1d30da3b40fd94c565e67d7f9c53f2f49db29791a75b2d88dc4ed638c"
+    },
+    "Weakened/sha256.txt": {
+      "bytes": 266,
+      "sha256": "69506de60e69c6c0dde724d05db26e9f47f91004535dbaec0fe57cdb66c6b9f6"
+    },
+    "Weakened/tlc.exit": {
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    "Weakened/tlc.log": {
+      "bytes": 10196,
+      "sha256": "85a14eb1eb22ea9bcaec351eec865500e311d03bbd3afdceeaa15ebf0bc10c14"
+    },
+    "results.md": {
+      "bytes": 7597,
+      "sha256": "fdad307732098cef6dc09f9f1ba5c3a43946a28fdd3262c5ada082da42c16255"
+    }
+  },
+  "manifest_excludes": [
+    "manifest.json"
+  ]
+}

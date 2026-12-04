@@ -1,0 +1,253 @@
+{
+  "schema": "j10.retained-campaign.v1",
+  "campaign": "j10-lt1-2c5e0e17",
+  "mode": "lost-takeover",
+  "status": "complete",
+  "fencing": "D15_REVIEW",
+  "cleanup_verified": true,
+  "revision": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b",
+  "pin_branch": "codex/j10-pin-2c5e0e17",
+  "candidate_sha256": "8602de4d278f3a46987c6a8b893b002fadcfc7a09a0153182da8a1b7d0fd6476",
+  "run_id": 47266567441,
+  "run_attempt": 1,
+  "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47266567441/attempts/1",
+  "artifacts": [
+    {
+      "id": 15809763666,
+      "name": "j10-lost-takeover-47266567441-1",
+      "zip_sha256": "sha256:267a61fd55c8b419ded6f66badf06882fbf0bc64dd320e11da271a84a2b79b84",
+      "retained_under": ".",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47266567441/artifacts/15809763666",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15809763666"
+    }
+  ],
+  "cells": [
+    {
+      "id": "lost-different",
+      "status": "PASS",
+      "index_sha256": "7560a38171b3ef67b3d7c79ec953dbc2d5ed50b0fc1396e2fc92654f732ef6e9",
+      "verdict_sha256": "2c9eb94d792045933ab03422cfb36b039087535587b8e8038b5b6fc359051276",
+      "resource_sha256": "844a99e9eb888227280601f2a466bd22155377e4c95b62169cc04d996f197034",
+      "broker_sha256": "53c2307ddb18b54116476950370d06fd85cfac7af36f29521c4b68c05631f0ba",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "b6b06ce31e85ea4e01b83cbc737701cdb08a1e8f8b91733cee66a8ec5b21735f",
+      "bundle": "lost-different/bundle"
+    },
+    {
+      "id": "lost-same",
+      "status": "PASS",
+      "index_sha256": "ba2738f846a164580753b49daa1bb5efeaa986887dcde56546600d483655b472",
+      "verdict_sha256": "b31070583d426eccf0ef2d345f2bfc79eba5a873d6cd4aaae37a7b23e6cbd675",
+      "resource_sha256": "3b2cfbef232851de3428f5c9bf425351c95ac8a89d3c407b840fcd5558855430",
+      "broker_sha256": "ef0b52f890e49b048fc0f5cd9e7611c7fdf62f6dc1769ff6c7249fd699f53771",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "c88a848a207667493c77194c2f6d24d3eebcae76b6853ca0099870979560683c",
+      "bundle": "lost-same/bundle"
+    }
+  ],
+  "admitted_qualification": {
+    "campaign": "j10-q9-2c5e0e17",
+    "run_id": 47264681754,
+    "run_attempt": 1,
+    "run_url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47264681754/attempts/1",
+    "revision": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b",
+    "candidate_sha256": "8602de4d278f3a46987c6a8b893b002fadcfc7a09a0153182da8a1b7d0fd6476",
+    "status": "PASS",
+    "main_artifact": {
+      "id": 15809440862,
+      "name": "j10-qualification-47264681754-1",
+      "zip_sha256": "sha256:599f2f8338a1aef35128fa9118f9e3ef42c66296dac3fad921ac5138005b79ec",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47264681754/artifacts/15809440862",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15809440862"
+    },
+    "seal_artifact": {
+      "id": 15808916439,
+      "name": "j10-qualification-seal-47264681754-1",
+      "zip_sha256": "sha256:a7f258c592dd9b8f246d6ff1b6d896cd9a11eeaf67efbf4520f74f61b9edc517",
+      "url": "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/runs/47264681754/artifacts/15808916439",
+      "metadata_url": "https://api.github.com/repos/XiaoyunYin/Distributed-Durable-Workflow-Engine/actions/artifacts/15808916439",
+      "content": "qualification/seal-qualification.json"
+    },
+    "retained": [
+      "qualification/campaign.json",
+      "qualification/qualification.json",
+      "qualification/seal-qualification.json"
+    ],
+    "not_retained": "q-sync and q-async cell bundles stay in the upstream artifact"
+  },
+  "note": "the original UNSAFE measurement j10-m1-56fbc628 stays on record unchanged",
+  "replay": {
+    "command": "go run -p 1 ./cmd/j10-promotion verify-drill --dir <absolute bundle directory> --index-sha256 <seal>",
+    "checked_at_main": "be29b30efcaded967f042f18449695fec5cbb45e",
+    "verdicts": {
+      "lost-different": "PASS (exit 0)",
+      "lost-same": "PASS (exit 0)",
+      "j10-m1-56fbc628/lost-same (v1 evidence)": "UNSAFE (exit 1)"
+    }
+  },
+  "files": {
+    "bootstrap.json": {
+      "bytes": 1365,
+      "sha256": "d3272558f1c2961da7db3323f9ef29d3cd5ea40e32ba83aea8e4dacc08b74638"
+    },
+    "campaign.json": {
+      "bytes": 1949,
+      "sha256": "2cbb5c8b3cb81af40f57ed1a38d5a213af636fd752fe57d8d414497cad8dfad7"
+    },
+    "candidate.json": {
+      "bytes": 50059,
+      "sha256": "8602de4d278f3a46987c6a8b893b002fadcfc7a09a0153182da8a1b7d0fd6476"
+    },
+    "cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-different/broker.json": {
+      "bytes": 6762,
+      "sha256": "53c2307ddb18b54116476950370d06fd85cfac7af36f29521c4b68c05631f0ba"
+    },
+    "lost-different/bundle/ack.jsonl": {
+      "bytes": 35662,
+      "sha256": "3b98a807c50dd420b1963b393408ffc30a18f8fcf90e7fa46898360d475cde1d"
+    },
+    "lost-different/bundle/effects.json": {
+      "bytes": 12448,
+      "sha256": "4af3f94c8443da116f078ce1f233d7dca5b474c4a242e36e5334124bfaa96c8b"
+    },
+    "lost-different/bundle/engine.json": {
+      "bytes": 394494,
+      "sha256": "db362b1a4976a1eb0fff17288a36bc9e54ecf5e7536ae6a9c15448e03e4f3ba2"
+    },
+    "lost-different/bundle/fences.json": {
+      "bytes": 10894,
+      "sha256": "0c64540d52fc529ae8fa90d2babbdf937391fcd7c02a7e80c272c54ec5279399"
+    },
+    "lost-different/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "7560a38171b3ef67b3d7c79ec953dbc2d5ed50b0fc1396e2fc92654f732ef6e9"
+    },
+    "lost-different/bundle/marker-plan.json": {
+      "bytes": 14632,
+      "sha256": "02618410153a3605eaa2382cb5af91e5b53f8cf39dd7351ee3b3f222888844a5"
+    },
+    "lost-different/bundle/phases.json": {
+      "bytes": 1206,
+      "sha256": "d89b07eb5ee8949247081f70ceccf8c5eb15d742863ae5896ccaf7aefc4f6dd8"
+    },
+    "lost-different/bundle/policy.json": {
+      "bytes": 254,
+      "sha256": "a83cbb1d8e679d2c41c73f2113ebd237e9e7018fdfb60bbaed0b0d9ae60a69a1"
+    },
+    "lost-different/bundle/topology.json": {
+      "bytes": 700,
+      "sha256": "3899c32f903ffa29efeb96ff4125b17682023326db98da8289dcbb933e175618"
+    },
+    "lost-different/bundle/visibility.json": {
+      "bytes": 2727,
+      "sha256": "f7e19f48a699f24418634c7858f37905f394cecab95bad5be9b06b4c4725246e"
+    },
+    "lost-different/bundle/wal.json": {
+      "bytes": 1340,
+      "sha256": "2c9492b5daefe650ba076be1c1d533c23525241254f8afe34236773623c5f0f1"
+    },
+    "lost-different/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-different/marker-diagnostics.json": {
+      "bytes": 5190,
+      "sha256": "b6b06ce31e85ea4e01b83cbc737701cdb08a1e8f8b91733cee66a8ec5b21735f"
+    },
+    "lost-different/resources.json": {
+      "bytes": 40558,
+      "sha256": "844a99e9eb888227280601f2a466bd22155377e4c95b62169cc04d996f197034"
+    },
+    "lost-different/verdict.json": {
+      "bytes": 1654,
+      "sha256": "2c9eb94d792045933ab03422cfb36b039087535587b8e8038b5b6fc359051276"
+    },
+    "lost-same/broker.json": {
+      "bytes": 6643,
+      "sha256": "ef0b52f890e49b048fc0f5cd9e7611c7fdf62f6dc1769ff6c7249fd699f53771"
+    },
+    "lost-same/bundle/ack.jsonl": {
+      "bytes": 35388,
+      "sha256": "f15cb6f601d71fa589e68082818c8b783efcbdbb54891ee94c250f2baed37551"
+    },
+    "lost-same/bundle/effects.json": {
+      "bytes": 12449,
+      "sha256": "764721b3e4e48da700b82839b79abb5b4d1d06eba1156229284ef86be92a34ac"
+    },
+    "lost-same/bundle/engine.json": {
+      "bytes": 393582,
+      "sha256": "e8dd932c2f12ec744144a4c58411dad3a992654a9782300e53670fde90d4f73a"
+    },
+    "lost-same/bundle/fences.json": {
+      "bytes": 10834,
+      "sha256": "288ce6d0549507ef31e35b603b5bf844f97c63aa9d27c2380a1de15b302878c5"
+    },
+    "lost-same/bundle/index.json": {
+      "bytes": 852,
+      "sha256": "ba2738f846a164580753b49daa1bb5efeaa986887dcde56546600d483655b472"
+    },
+    "lost-same/bundle/marker-plan.json": {
+      "bytes": 14322,
+      "sha256": "a39a07e5dd4967ec61248aa292237cd781cb3bd8c4ad43845774db13f50c2f27"
+    },
+    "lost-same/bundle/phases.json": {
+      "bytes": 1196,
+      "sha256": "fe44a8bc2ae83892d514dee43f54c76a05bfc997500b39e17f69689b58af9f54"
+    },
+    "lost-same/bundle/policy.json": {
+      "bytes": 244,
+      "sha256": "d6725d962563c5d99d60a43ae0fdc670645b2bcb16a705e00bedf3b2f737a595"
+    },
+    "lost-same/bundle/topology.json": {
+      "bytes": 670,
+      "sha256": "d8d04d6c3df25b2a929d6e69d81ac1629ccdef26112fd408d04824e256914643"
+    },
+    "lost-same/bundle/visibility.json": {
+      "bytes": 2692,
+      "sha256": "91c205e57ff74b8cff066cdddfd692ae86b90fb0e9944bd0e9c8afd6863d90c1"
+    },
+    "lost-same/bundle/wal.json": {
+      "bytes": 1340,
+      "sha256": "244e453d91c6562e83f67b3c7d8e26ae010b6f591fae18cc17a232e69ccc9cbd"
+    },
+    "lost-same/cleanup.json": {
+      "bytes": 33,
+      "sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095"
+    },
+    "lost-same/marker-diagnostics.json": {
+      "bytes": 5140,
+      "sha256": "c88a848a207667493c77194c2f6d24d3eebcae76b6853ca0099870979560683c"
+    },
+    "lost-same/resources.json": {
+      "bytes": 39862,
+      "sha256": "3b2cfbef232851de3428f5c9bf425351c95ac8a89d3c407b840fcd5558855430"
+    },
+    "lost-same/verdict.json": {
+      "bytes": 1644,
+      "sha256": "b31070583d426eccf0ef2d345f2bfc79eba5a873d6cd4aaae37a7b23e6cbd675"
+    },
+    "qualification/campaign.json": {
+      "bytes": 1941,
+      "sha256": "52dcf849ec7a28572c4b908e1d13ce89af2e32026aa37fa5d94dad63541a5b19"
+    },
+    "qualification/qualification.json": {
+      "bytes": 1784,
+      "sha256": "6ee27077ebda90e425817b6d6cb9d2f68a381c3edd82486739e1a23045007404"
+    },
+    "qualification/seal-qualification.json": {
+      "bytes": 1784,
+      "sha256": "6ee27077ebda90e425817b6d6cb9d2f68a381c3edd82486739e1a23045007404"
+    },
+    "results.md": {
+      "bytes": 10329,
+      "sha256": "24cae6f9064666c7ca1ef590b1de2a6bf728e0b82886ab8f76e20a3b2ff17eeb"
+    }
+  },
+  "manifest_excludes": [
+    "manifest.json"
+  ]
+}
