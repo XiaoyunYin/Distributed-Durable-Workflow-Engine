@@ -103,7 +103,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 35 }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -161,7 +161,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Rehearse the eligible decision
@@ -224,7 +224,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify immutable barrier decisions and fixture outcomes
@@ -254,7 +254,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       J2_HARNESS_MODE: ${{ inputs.mode }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: ${{ inputs.mode == 'harness-step' && '0' || '1' }}
@@ -401,7 +401,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       J2_CONTROLS_MODE: ${{ inputs.mode }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -520,7 +520,7 @@ jobs:
       J2_AUTHORIZATION_REF: ${{ inputs.authorization_ref }}
       J2_JOB: ${{ matrix.job }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 2
         with:
           persist-credentials: false
@@ -625,7 +625,7 @@ jobs:
         run: |
           printf 'J2_REPLAY_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/j2-r422-replay"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 2
         with:
           persist-credentials: false
@@ -713,7 +713,7 @@ jobs:
       J2_JOB: ${{ matrix.job }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -865,7 +865,7 @@ jobs:
       J2_CAMPAIGN: ${{ inputs.campaign_id }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -1046,7 +1046,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       J2_CAMPAIGN: ${{ inputs.campaign_id }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify the dispatch receipts and compare the live decisions
@@ -1090,7 +1090,7 @@ jobs:
           mkdir "$RUNNER_TEMP/j2-measure-replay"
           printf '{"started_at_unix_seconds":%s}\n' "$started_at" \
             > "$RUNNER_TEMP/j2-measure-replay/reporter-anchor.json"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 2
         with:
           persist-credentials: false
@@ -1182,7 +1182,7 @@ jobs:
       - name: Anchor the replay allowance
         shell: bash
         run: printf 'J2_REPLAY_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -1251,7 +1251,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -1298,7 +1298,7 @@ jobs:
       POPULATION: ${{ matrix.population }}
       COMPARE_GOMEMLIMIT: ${{ inputs.compare_gomemlimit }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
