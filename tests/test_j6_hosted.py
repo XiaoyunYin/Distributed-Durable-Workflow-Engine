@@ -1976,6 +1976,84 @@ def test_smoke_stop_after_the_work_returns_still_cleans_up_and_reports(monkeypat
     assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM outside the work"
 
 
+def stop_after_finish_line(marker):
+    """Trace hook: deliver SIGTERM on the first line `finish` runs after `marker`'s line."""
+    lines, first = inspect.getsourcelines(smoke.finish)
+    target = first + next(i for i, line in enumerate(lines) if marker in line)
+    seen = []
+
+    def local(frame, event, _arg):
+        if event == "line":
+            if seen == [target]:
+                seen.append(frame.f_lineno)
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, frame)
+            elif frame.f_lineno == target and not seen:
+                seen.append(target)
+        return local
+
+    def tracer(frame, _event, _arg):
+        return local if frame.f_code is smoke.finish.__code__ else None
+
+    return seen, tracer
+
+
+def finished_work_stub(monkeypatch):
+    def finished_work(_cluster, _head, report, _state):
+        report["images"] = {}
+
+    monkeypatch.setattr(smoke, "work", finished_work)
+
+
+def test_smoke_stop_after_the_status_read_is_rewritten_as_fail(monkeypatch, tmp_path):
+    finished_work_stub(monkeypatch)
+    seen_lines, tracer = stop_after_finish_line('stop = state["stop"]')
+    sys.settrace(tracer)
+    try:
+        code, seen, report, scratch = smoke_run(monkeypatch, tmp_path, build=lambda: ({}, {}))
+    finally:
+        sys.settrace(None)
+    assert len(seen_lines) == 2, "J6 smoke test never delivered the stop after the read"
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+    assert report["status"] == "FAIL", "J6 smoke report passed after a stop at finalization"
+    assert report["stop"] == "SIGTERM" and report["cleanup"]["verified"]
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM outside the work"
+
+
+def test_smoke_stop_after_the_last_check_still_exits_nonzero(monkeypatch, tmp_path):
+    finished_work_stub(monkeypatch)
+    seen_lines, tracer = stop_after_finish_line('if state["stop"] == stop')
+    sys.settrace(tracer)
+    try:
+        code, seen, _report, scratch = smoke_run(monkeypatch, tmp_path, build=lambda: ({}, {}))
+    finally:
+        sys.settrace(None)
+    assert len(seen_lines) == 2, "J6 smoke test never delivered the stop after the last check"
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+
+
+def test_smoke_stop_during_teardown_after_successful_work_fails(monkeypatch, tmp_path):
+    finished_work_stub(monkeypatch)
+
+    def teardown():
+        signal.raise_signal(signal.SIGTERM)
+        return {"verified": True, "errors": []}
+
+    code, seen, report, scratch = smoke_run(
+        monkeypatch, tmp_path, build=lambda: ({}, {}), teardown=teardown
+    )
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+    assert report["status"] == "FAIL", "J6 smoke report passed after a stop during teardown"
+    assert report["stop"] == "SIGTERM" and report["cleanup"]["verified"]
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM outside the work"
+
+
+def test_smoke_without_a_stop_still_passes(monkeypatch, tmp_path):
+    finished_work_stub(monkeypatch)
+    code, seen, report, _ = smoke_run(monkeypatch, tmp_path, build=lambda: ({}, {}))
+    assert code == 0 and seen["teardown"] == 1 and report["status"] == "PASS"
+    assert "stop" not in report and "error" not in report
+
+
 def test_smoke_work_budget_leaves_cleanup_time_inside_the_job_cap():
     wf = (Path(__file__).resolve().parents[1] / ".github/workflows/j6.yml").read_text(
         encoding="utf-8"

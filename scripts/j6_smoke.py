@@ -102,18 +102,34 @@ def work(cluster, head, report, state):
     )
 
 
-def finish(cluster, scratch, output, report, error):
-    """Always tear down and always write the report, whatever stopped the work."""
+def finish(cluster, scratch, output, report, error, state):
+    """Always tear down and always write the report, whatever stopped the work.
+
+    This is the one report-finalization point. A stop recorded at any time up
+    to the final report write, including during the teardown, fails the smoke
+    with the signal named. The report is rewritten if a stop lands between the
+    status decision and the write; a stop after the last check below leaves the
+    report as written and only `main`'s exit code reflects it.
+    """
     try:
         cleanup = cluster.teardown()
     except Exception as err:
         cleanup = {"verified": False, "errors": [f"J6 smoke teardown raised: {err}"]}
     shutil.rmtree(scratch, ignore_errors=True)
     report["cleanup"] = cleanup
-    report["status"] = "PASS" if error is None and cleanup.get("verified") else "FAIL"
-    if error is not None:
-        report["error"] = f"{type(error).__name__}: {error}"
-    output.write_bytes(encode(report))
+    while True:
+        stop = state["stop"]
+        failure = error
+        if failure is None and stop:
+            failure = SmokeStop(f"J6 smoke stopped by {stop} outside the work")
+        report["status"] = "PASS" if failure is None and cleanup.get("verified") else "FAIL"
+        if stop:
+            report["stop"] = stop
+        if failure is not None:
+            report["error"] = f"{type(failure).__name__}: {failure}"
+        output.write_bytes(encode(report))
+        if state["stop"] == stop:
+            break
     print(json.dumps(report, indent=2, sort_keys=True))
 
 
@@ -146,16 +162,14 @@ def main(argv=None):
         except BaseException as err:
             error = err
         # The handler raises only inside `work`, so nothing below can be
-        # interrupted. A stop recorded outside it still fails the smoke.
-        if error is None and state["stop"]:
-            error = SmokeStop(f"J6 smoke stopped by {state['stop']} outside the work")
+        # interrupted. `finish` resolves any recorded stop after the teardown.
         if alarm:
             signal.setitimer(signal.ITIMER_REAL, 0)
-        finish(cluster, args.scratch, args.output, report, error)
+        finish(cluster, args.scratch, args.output, report, error, state)
     finally:
         for sig, old in previous.items():
             signal.signal(sig, old)
-    return int(report["status"] != "PASS")
+    return int(report["status"] != "PASS" or state["stop"] is not None)
 
 
 if __name__ == "__main__":
