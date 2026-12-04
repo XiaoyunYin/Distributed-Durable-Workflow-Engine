@@ -438,10 +438,11 @@ func TestJ8OfflineArchiveRejectsUnsafeMember(t *testing.T) {
 func TestJ8DependencyCoverage(t *testing.T) {
 	root := filepath.Join("..", "..")
 	type update struct {
-		Ecosystem   string `json:"package-ecosystem"`
-		Directory   string
-		Directories []string
-		Schedule    map[string]string
+		Ecosystem             string `json:"package-ecosystem"`
+		Directory             string
+		Directories           []string
+		Schedule              map[string]string
+		OpenPullRequestsLimit *int `json:"open-pull-requests-limit"`
 	}
 	dependabot, err := ReadJSON[struct {
 		Version int
@@ -456,6 +457,9 @@ func TestJ8DependencyCoverage(t *testing.T) {
 		"docker":         {"/deploy/local": {"Dockerfile.runtime", "Dockerfile.worker"}, "/deploy/k8s": {"Dockerfile", "Dockerfile.k6-worker", "tools.lock.json"}},
 	}
 	for _, entry := range dependabot.Updates {
+		if entry.OpenPullRequestsLimit == nil || *entry.OpenPullRequestsLimit != 0 {
+			t.Fatalf("unexpected open-pull-requests-limit for %s: %v", entry.Ecosystem, entry.OpenPullRequestsLimit)
+		}
 		dirs := entry.Directories
 		if entry.Directory != "" {
 			dirs = append(dirs, entry.Directory)
