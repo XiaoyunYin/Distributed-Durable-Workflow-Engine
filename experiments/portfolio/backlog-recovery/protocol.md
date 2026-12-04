@@ -182,6 +182,22 @@ unavailable or no row qualifies, stop with qualification and measurement
 unperformed. The selected row is TBD-1. Both arms must then demonstrate
 the warm-up residual and restart floor in full-size qualification.
 
+### Amendment 1 (2026-12-03, before any J6 observation)
+
+J9a [closed without a complete valid campaign](../relay-throughput/j9a-q8-799d53f2/results.md#closure).
+Use the minimum unrounded distinct seeded publications/s of the repaired
+arm across exactly three individually valid, completed seeded pairs with
+committed records: `j9a-q3-60f049e2` pairs 2 and 3 and
+`j9a-q4-7bf9b515` pair 3. Use each pair's registered numerator and
+denominator from its committed results and verdict-derived report. Exclude
+q6 because this repository holds no q6 results record.
+
+The rule provides a screening bound. The selected row must still pass
+full-size qualification in both arms, including the unchanged warm-up
+residual and restart floor. The rest of the sizing rule still applies,
+including the requirement to stop unperformed if any of the three rates
+is unavailable or no row qualifies.
+
 ## Arms and equivalence
 
 The treatment is the path from a committed task outbox row to a worker's
@@ -789,3 +805,235 @@ and receipts. The J6 verifier checks transport evidence and claim ordering.
 4. **TBD-4 Candidate connection budget.** Recompute and verify the exact
    rendered budget with reserves and headroom under the 100-connection
    bound at the build head. The baseline arithmetic is registered above.
+
+## Qualification registration (2026-12-03, pre-data)
+
+### TBD-1 resolution
+
+The committed [q3 results](../relay-throughput/j9a-q3-60f049e2/results.md)
+and [q4 results](../relay-throughput/j9a-q4-7bf9b515/results.md) identify the
+eligible pairs. The linked reports cross-check each count and integer
+duration with its sealed verdict. For each row the exact rate is
+`distinct_published × 10^9 / active_duration_ns`. The decimal column is
+for display.
+
+| Registration slot | J9a record | Original pair | Distinct seeded publications | Active duration (ns) | Exact rate (rows/s) | Rate (rows/s, approx.) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | [j9a-q3-60f049e2](../relay-throughput/j9a-q3-60f049e2/report.json) | 2 | 3,600 | 43,827,377,000 | 3,600,000,000 / 43,827,377 | 82.14043929665241 |
+| 2 | [j9a-q3-60f049e2](../relay-throughput/j9a-q3-60f049e2/report.json) | 3 | 3,600 | 40,316,817,000 | 1,200,000,000 / 13,438,939 | 89.29276336472693 |
+| 3 | [j9a-q4-7bf9b515](../relay-throughput/j9a-q4-7bf9b515/report.json) | 3 | 3,600 | 41,140,748,000 | 900,000,000 / 10,285,187 | 87.50448582023837 |
+
+The q3 and q4 report SHA-256 values at the registration base are
+`c57ebd8e8c143cddfaf114e25e4ae7cd7393ab774ec1b730f34010d52706f6ed` and
+`7ef271c9b964cd6aac08169effd22a7bc197e53a9f53b512bcd434efc400e57c`,
+respectively. Use slot numbers for the planner's `j9a_rates[].pair`
+field and preserve the original campaign and pair in `source_campaign`,
+`source_pair` and the evidence reference.
+
+`S_min = 3,600,000,000 / 43,827,377` rows/s, from q3 pair 2.
+`0.6 × S_min = 2,160,000,000 / 43,827,377` rows/s (about
+49.28426357799145). Grid row 1 has `ceil(150 / 30) = 5` and demand
+`2.00 × (6 + 5) = 22` rows/s. The exact comparison is
+`22 × 43,827,377 = 964,202,294 ≤ 2,160,000,000`.
+Select **row 1, 2.00 workflows/s and 150 s**. It has 120 warm-up slots,
+300 outage slots and 420 total scheduled offers per qualification arm.
+The other grid demands in order are 19.5, 17.5, 16 and 15 rows/s.
+Full-size qualification applies the registered gates to both arms.
+
+The arm allowance is `8 + ceil(810 / 60) + 5 = 27` min. Forecast
+119 min for qualification, 99 min for each of three outage jobs and
+153 min for controls. Measurement sums to 450 min and the total is
+569 min, leaving 111 min under the 680-minute cap. Re-forecast with
+observed qualification timings as specified under Hosted execution.
+
+### TBD-2 candidate and identities
+
+The qualification campaign prefix is `j6-q1`. The qualification pair
+uses `kafka → pg`. The worktree base is
+`afb01209f2367cba07a83c4615e10e7abdb495e9`. Bind the final registration's
+`head` and the workflow's `reviewed_head` to the same fully reviewed
+40-character commit at the tip of `codex/j6-slice0`. Generate `pins`
+using `python scripts/j6_plan.py pins` from a clean checkout of that
+commit, and use Claude's committed-head review reference as `review`.
+The source pins cover the harness, overlay, migration inventory and
+protocol. Keep the final pin values in the external dispatch registration
+so the protocol hash can cover this section.
+
+Amendment 2 below replaces the pre-published image requirement in the
+next three paragraphs: each job builds the two application images itself.
+Use linux/amd64 platform manifests with the
+full source commit as `org.opencontainers.image.revision`. Build the
+`runtime` and `worker` targets of `deploy/j6/Dockerfile` with
+`REVISION` set to that commit. The runtime manifest binds the API,
+worker-control, scheduler, task and event relays and witness. The worker
+manifest binds the consumers and the sender and checker containers. The
+checker binary SHA-256 is
+`823646d3fbd3584b6d22d305ab7aefd4d3f74f9b4e6e12f5604b122bc7be717e`.
+Use the following fixture images from the tools lock.
+
+| Fixture | Immutable reference |
+| --- | --- |
+| kind node | `kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f` |
+| PostgreSQL | `postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af` |
+| Kafka | `apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837` |
+
+The current planner forms the qualification campaign ID as
+`j6-q1-<head[:12]>-<GITHUB_RUN_ID>-qualification`. It hashes
+`<campaign-id>/qualification/1` for the shared workload ID (first
+32 lowercase hex characters) and seed (first 31 bits). The namespace
+is `j6-<workload-id>`. Each arm execution ID is `j6-` plus the first
+32 lowercase hex characters of SHA-256 of
+`<head>/<campaign-id>/qualification/1/<arm>`. The sender records the
+normalized workload digest and precommit before the first offer. The
+current implementation obtains the run ID after dispatch and requires
+that ID to derive the workload. The Population section requires the
+concrete IDs, seeds and planned byte digests before dispatch. Resolve
+that timing conflict in review before dispatch. Amendment 2 resolves it.
+The exact reviewed commit is also pending.
+
+### TBD-3 candidate inventory and sequencing
+
+The intended and rendered database inventory is the top-level engine
+ledger migrations 1–23 and 27 followed by J6's migration 59. Apply the
+witness reader grants after the migrations and compare the sorted
+applied ledger with the rendered inventory during qualification.
+Migration `000027_lease_nonce.up.sql` has SHA-256
+`22513d18fa0820747cbcaab6db6df2b040bf687ba1b15219c85b1e60f5dcb41a`.
+The J6 D5 migration `000059_j6_claim_witnesses.up.sql` has SHA-256
+`3717da9c8d749465436d14ae2ecd4f01e733367c329430cf1621a464b2fe46cc`.
+The intended inventory includes `POST /j6/deliver` and `GET /j6/probe`
+on the consumer listener and `POST /v1/j6/claim-delivery` and
+`POST /v1/j6/publication-status` on private worker-control. Verify the
+private routes and their absence on the public API at qualification.
+
+Relative to main's `6b44e8180bbaecf9283b75729e8f11a8f336e7a6`, the
+restack changes two of the 65 J4 tracked paths,
+`cmd/runtime/lifecycle.go` and `deploy/runtime-switches.json`.
+The J7 seal still lists 10 paths, with one updated hash for the
+registry. The J10 seal, including the inherited J7 inputs, changes from
+452 to 464 paths, with 12 additions, 12 updated hashes and no removals.
+The three J6 inventory and workflow fix paths and this protocol have
+empty intersection with all three path sets. The K deployment manifests
+match main. Keep the qualification on the exact reviewed candidate and
+apply the registered sequencing and requalification gates before
+measurement.
+
+### TBD-4 rendered connection budget
+
+Both overlays have 51 active role connections at maximum replica and
+surge counts. The API and worker-control each account for 12, the
+scheduler accounts for 18, the task and event relays each account for
+4 including their notification connection, and the witness accounts
+for 1. The other clients and reserves account for 32. The total is
+83 of 100 with 17 spare, within the registered 87-connection bound.
+Verify the bound against live `pg_stat_activity` during qualification.
+
+### Amendment 2 (2026-12-03, before any J6 observation)
+
+Claude decided both changes below on technical grounds before any J6
+qualification or measurement dispatch. The Sonnet fallback builder implemented
+them. They add no claim, rate, outage, population or cap.
+
+**2a. Each job builds the application images.** The registration no longer
+carries `images`, and a registration that names images is rejected, so no
+pre-published image or outward publication is needed. It carries `build`
+instead: recipe `j6-inline-build-v1` (the `runtime` and `worker` targets of
+`deploy/j6/Dockerfile`, `linux/amd64`, `--provenance=false`, build argument
+`REVISION` set to the full reviewed head, a job-local registry from the
+tools-lock digest) and `inputs_sha256`. That value is the SHA-256 of the
+canonical JSON map from path to the SHA-256 of the committed Git-blob bytes
+at the reviewed head of `deploy/j6/Dockerfile`, `.dockerignore`, `go.mod`,
+`go.sum`, `requirements-worker.txt` and every file under `cmd`, `internal`,
+`migrations` and `python`. The value does not depend on the checkout's line-ending
+conversion, on untracked or ignored files, or on uncommitted edits. Only a tree
+without `.git` (the mutation runner's export) hashes raw file bytes instead.
+`python scripts/j6_plan.py build` prints it. Admission recomputes both on the
+exact-head checkout and stops on a mismatch.
+
+In the setup stage of every job, before any arm, cluster, sample or offer, the
+job requires HEAD to equal the reviewed head, stages exactly the hashed blob
+bytes into a scratch directory, re-hashes what it wrote and requires the
+registered `inputs_sha256`, so what is hashed is what is built. It then starts the
+registry container, builds both targets from that staged context, pushes them
+and takes the manifest digest from the pushed image. It also reads each pushed
+manifest back from the registry and requires one `linux/amd64` image manifest (not
+an index) whose digest equals the reference. Digests must have the form
+`localhost:5001/j6-<role>@sha256:<64 hex>`.
+The kind node pulls them by digest, and the existing checks still require a
+platform manifest whose `org.opencontainers.image.revision` equals the full head.
+The job retains `image-build.json` (recipe, every input hash, source tree,
+digests, registry manifest media types and image IDs, Docker version) and
+`image-inventory.json`, and the packet's `campaign.json` records the digests.
+Tag-only and unpinned references stay rejected for everything else: kind node,
+PostgreSQL, Kafka, the registry image, the Dockerfile base images and the
+checker binary (SHA-256).
+
+This does not weaken EQ1. The job builds once and renders the same two digests
+for every role in both arms, so no arm-specific image exists. The digests are
+fixed before the first arm and recorded before the first offer. EQ1 still compares
+every running pod's image ID with those pins. Builds in different jobs may yield
+different digests from identical inputs because Docker builds are not guaranteed
+byte-reproducible. Cross-job comparability therefore rests on the identical
+registered head and input hashes, not identical digests. The unit of comparison is
+the pair inside one job, and each job reports its own digests. The registry
+container is removed in teardown, and cleanup verifies its absence.
+
+Time: the job budget adds a 10-minute build allowance once per job to the setup
+allowance (qualification observes a longer build, and measurement enforces the
+greater of the allowance and the qualification-observed time). Forecast minutes
+for grid rows 1 to 5: qualification 129, 131, 131, 133, 137; each outage job
+109, 111, 111, 113, 117; controls 163, 167, 167, 171, 179. The measurement
+total with qualification is 619, 631, 631, 643, 667 against the unchanged 680
+(headroom 61, 49, 49, 37, 13). The per-job hard caps stay 140, 120 and 180. This
+supersedes the forecast figures under Hosted execution and the TBD-1
+resolution (row 1 is 619 minutes, headroom 61).
+
+**2c. Verifier binding and image-route smoke (Round 1130, pre-data).** The
+offline verifier shares the registration schema check with hosted admission and
+requires the registration head, the campaign head and the sealed precommit head to
+be equal, then recomputes every expected identity from the registration head. A
+PASS packet must carry `image-build.json`, `image-inventory.json`, and for every
+sealed pair its `equivalence.json` and each arm's `schedule.json`,
+`precommit-plan.json` and `arm.json`, and the verifier cross-checks the recipe,
+head, input-map hash, image references, registry manifest type, node image IDs,
+image revision labels, schedules, plan digests and per-arm summaries against the
+registration and the sealed precommit. A packet that stopped before it sealed
+anything is a defined failed-before-seal form (no identity or image members, no
+pairs, every arm UNPERFORMED, identities equal to the registered derivation). A
+size-cap stop packet keeps the sealed identity and image members when they exist.
+A pull-request job (`build-smoke` in `j6.yml`, outside the campaign and not counted
+by its ledger) builds both targets with the same recipe, checks one platform
+manifest per image in the job-local registry, pulls both by digest into the pinned
+kind node through the `hosts.toml` and `ctr --hosts-dir` route, records the image
+IDs and removes the registry and cluster. It adds no claim, rate, outage,
+population or cap.
+
+**2b. Identity timing.** GitHub assigns the run ID at dispatch, so no concrete
+campaign ID can exist before it. Before dispatch the registration fixes the
+prefix, the reviewed head, the grid and these formulas, which `IDENTITY_FORMULAS`
+in `scripts/j6_plan.py` repeats. The campaign ID is
+`<prefix>-<first 12 hex of head>-<GITHUB_RUN_ID>-<job>`. The pair source is
+`<campaign-id>/<cell>/<repeat>`. The workload ID is the first 32 lowercase hex
+characters of its SHA-256 and the seed is the first 31 bits. The namespace is
+`j6-<workload-id>`. An arm's execution ID is `j6-` plus the first 32 lowercase hex
+characters of the SHA-256 of `<head>/<source>/<arm>`. The planned byte digest is
+the SHA-256 of the canonical JSON of the J2 pure-plan rows (`workflow_id`, `key`,
+`activity`, `scheduled_ns`, `request`) for that workload ID, namespace, seed,
+rate and count. The planner computes it without the sender, and a test pins it
+to rows produced by the Go plan generator at three registered rates. Every
+concrete value is therefore a deterministic function of the registered prefix,
+the run ID and the reviewed head, and the job has no free choice. Random
+credentials never enter workload identity.
+
+Each job's first action, before the image build, the cluster, any sample or the
+first offer, writes `identity-precommit.json` (all concrete IDs, seeds,
+namespaces, execution IDs, counts, rates and planned byte digests) and
+`identity-precommit.sha256`. The campaign record carries its SHA-256. Before each
+arm the job re-hashes the file and requires the schedule to equal the sealed row,
+and after the sender's own precommit it requires the sender's plan digest to equal
+the sealed one. The offline verifier (`scripts/j6_results.py`) recomputes the file
+from the registration and the packet's run ID, head and job, and rejects a missing
+or altered file, a digest mismatch, or an arm whose workload digest differs from
+the sealed one. The Population rule to record IDs, seeds and planned byte digests
+"before dispatch" is read as: formulas and inputs before dispatch, concrete values
+sealed and hashed before the first offer. The run ID cannot be known earlier.

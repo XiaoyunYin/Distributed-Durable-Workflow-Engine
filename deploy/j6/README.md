@@ -13,18 +13,35 @@ overlays and the full dry-run matrix. Qualification and measurement require
 the GitHub-hosted public runner, attempt 1, and a matching workflow, event,
 checkout and reviewed commit on a J6 branch.
 
-The `registration` workflow input is a JSON object with the full `head`,
-a reviewed J6 `campaign` prefix, the Claude `review` reference, and `pins`
-from `python scripts/j6_plan.py pins` at that head. The `j9a_rates` array
-contains three reviewed repaired seeded records with `pair`, `valid`,
+The `registration` workflow input is a JSON object with exactly the keys
+`head` (the full reviewed commit), `campaign` (a reviewed J6 prefix), `review`
+(the Claude reference), `build`, `pins` and `j9a_rates`. `pins` comes from
+`python scripts/j6_plan.py pins` at that head. `build` is the registered image
+build recipe with the SHA-256 of every committed build input (Git-blob bytes,
+independent of line-ending conversion in the checkout), from
+`python scripts/j6_plan.py build` at that head. The `j9a_rates`
+array contains three reviewed repaired seeded records with `pair`, `valid`,
 `completed`, `mode`, `distinct_published`, `active_duration_ns` and an
 `evidence` reference. The harness compares the registered numerator and
-denominator at full precision. The
-`images` object supplies publicly pullable `runtime` and `worker`
-`name@sha256:...` references to linux/amd64 platform manifests. Build the
-two targets in `deploy/j6/Dockerfile` from that commit with `REVISION` set
-to the full commit. The harness checks the image revision and observed
-manifest digests. Archive the source J9a evidence references with the review.
+denominator at full precision. Archive the source J9a evidence references with
+the review.
+
+A registration carries no application image reference. Each job builds the
+`runtime` and `worker` targets of `deploy/j6/Dockerfile` for `linux/amd64` from
+the checked-out reviewed head, with `REVISION` set to the full commit, pushes
+them to a job-local registry and pins the resulting manifest digests for every
+role in both arms. The job retains `image-build.json` (recipe, input hashes,
+tree, digests and Docker version) and rejects a registration that names images.
+The job builds from a context it stages from the same committed bytes it hashed,
+and requires each pushed reference to be one `linux/amd64` image manifest, not an
+index. The registry container is removed at teardown and nothing is published.
+The `build-smoke` job in the workflow (pull requests and tooling mode, outside the
+campaign) exercises that route on a hosted runner before any dispatch.
+
+Before any build or offer the job writes `identity-precommit.json` and its
+SHA-256. It holds the concrete campaign, workload and execution IDs, seeds and
+the planned byte digests, all derived from the registered prefix, the run ID and
+the reviewed head. The offline assembler recomputes them and rejects a mismatch.
 
 After reviewing the first-attempt qualification artifact, the measurement
 admission command reads `qualification.json` and its sibling `j6.zip`.

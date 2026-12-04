@@ -1,6 +1,7 @@
 """Job-owned kind node, sibling fixtures and the read-only termination observer."""
 
 import base64
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -18,7 +19,16 @@ from urllib.parse import parse_qs, urlsplit
 from dur053_k3 import configure_calico, lock_addon_images
 from j2_checker import build as build_checker
 from j6_overlay import CHECKER, CONSUMERS, FIXTURE, ROLE, ROOT, STATE, encode, image_digest, sha
-from j6_plan import require
+from j6_plan import (
+    PLATFORM_MANIFESTS,
+    REGISTRY,
+    build_registration,
+    built_images,
+    git,
+    has_git,
+    require,
+    stage_context,
+)
 
 LOCK = json.loads(FIXTURE.read_bytes())
 TOPICS = ("durable-agent.tasks.v1", "durable-agent.events.v1")
@@ -28,14 +38,72 @@ KAFKA_CONFIG = {
     "cleanup.policy": "delete",
     "max.message.bytes": "1048576",
 }
+REGISTRY_DIR = "/etc/containerd/certs.d"
+MANIFEST_ACCEPT = ", ".join(
+    (
+        *sorted(PLATFORM_MANIFESTS),
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+    )
+)
 RESOURCES = {"postgres": {"cpu": "1", "memory": "1Gi"}, "kafka": {"cpu": "1", "memory": "2Gi"}}
 
 
-def command(*args, data=None, timeout=30, env=None):
-    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+def command(*args, data=None, timeout=30, env=None, cwd=None):
+    result = subprocess.run(
+        args, input=data, capture_output=True, timeout=timeout, env=env, cwd=cwd
+    )
     if result.returncode:
         raise ValueError(f"J6 command failed ({result.returncode}): {' '.join(args[:2])}")
     return result.stdout
+
+
+def registry_fetch(name, kind, digest):
+    """One manifest or blob exactly as the job-local registry serves it."""
+    request = urllib.request.Request(
+        f"http://127.0.0.1:5001/v2/{name}/{kind}/{digest}", headers={"Accept": MANIFEST_ACCEPT}
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.read(), response.headers.get_content_type()
+
+
+def platform_manifest(fetch, ref):
+    """Require that a pushed reference addresses one linux/amd64 image manifest, not an index."""
+    repo, digest = ref.split("@")
+    name = repo.split("/", 1)[1]
+    raw, media_type = fetch(name, "manifests", digest)
+    require(
+        "sha256:" + hashlib.sha256(raw).hexdigest() == digest,
+        "J6 registry manifest differs from its digest reference",
+    )
+    manifest = json.loads(raw)
+    require(
+        media_type in PLATFORM_MANIFESTS
+        and manifest.get("mediaType", media_type) == media_type
+        and "manifests" not in manifest
+        and isinstance(manifest.get("config"), dict)
+        and bool(manifest.get("layers")),
+        "J6 registry manifest is not a single-platform image manifest",
+    )
+    config_digest = manifest["config"]["digest"]
+    config_raw, _ = fetch(name, "blobs", config_digest)
+    require(
+        "sha256:" + hashlib.sha256(config_raw).hexdigest() == config_digest,
+        "J6 registry image config differs from its digest",
+    )
+    config = json.loads(config_raw)
+    require(
+        config.get("os") == "linux" and config.get("architecture") == "amd64",
+        "J6 built image is not linux/amd64",
+    )
+    return {
+        "media_type": media_type,
+        "manifest_sha256": digest,
+        "config_digest": config_digest,
+        "layers": len(manifest["layers"]),
+        "os": config["os"],
+        "architecture": config["architecture"],
+    }
 
 
 def wait_for(fn, end, *, interval=0.2):
@@ -180,6 +248,8 @@ class Cluster:
         self.postgres = self.name + "-postgres"
         self.pg_volume = self.name + "-pgdata"
         self.kafka = self.name + "-kafka"
+        self.registry = self.name + "-registry"
+        self.registry_started = False
         self.state = scratch / "state"
         self.tools = scratch / "bin"
         self.password = secrets.token_hex(24)
@@ -215,21 +285,92 @@ class Cluster:
     def address(self, name):
         return self.cid(name)["NetworkSettings"]["Networks"]["kind"]["IPAddress"]
 
-    def setup(self, images, head):
-        import yaml
+    def build(self, head, recipe):
+        """Build both application images from the committed bytes of the exact head.
 
+        The Docker context is staged from the same Git blobs that the registered
+        input hash covers (raw files only for a tree without `.git`), so what is
+        hashed is what is built. Both arms later use these identical digests
+        (EQ1). Nothing is published outside the job: the registry container is
+        removed at teardown.
+        """
+        require(recipe == build_registration(), "J6 build recipe or input hash drift")
+        if has_git():
+            require(
+                git("rev-parse", "HEAD").decode().strip() == head,
+                "J6 checkout is not the reviewed head",
+            )
+        context = self.scratch / "context"
+        context.mkdir()
+        staged = stage_context(context)
+        require(
+            sha(encode(staged)) == recipe["inputs_sha256"],
+            "J6 staged build context differs from the registered input hash",
+        )
+        self.registry_started = True
+        command(
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            self.registry,
+            "-p",
+            "127.0.0.1:5001:5000",
+            LOCK["registry"],
+            timeout=180,
+        )
+        images, targets, manifests = {}, {}, {}
+        for role, target in recipe["targets"].items():
+            tag = f"{REGISTRY}/j6-{role}:candidate"
+            command(
+                "docker",
+                "build",
+                "--provenance=false",
+                f"--platform={recipe['platform']}",
+                "--build-arg",
+                f"{recipe['revision_arg']}={head}",
+                "--target",
+                target,
+                "-t",
+                tag,
+                "-f",
+                recipe["dockerfile"],
+                ".",
+                timeout=900,
+                cwd=context,
+            )
+            command("docker", "push", tag, timeout=180)
+            refs = json.loads(
+                command("docker", "inspect", "--format", "{{json .RepoDigests}}", tag)
+            )
+            require(len(refs) == 1 and "@sha256:" in refs[0], "J6 built image digest missing")
+            images[role] = refs[0]
+            manifests[role] = platform_manifest(registry_fetch, refs[0])
+            targets[role] = {"target": target, "tag": tag, "ref": refs[0]}
+        built_images(images)
+        return images, {
+            "recipe": recipe,
+            "head": head,
+            "tree": git("rev-parse", "HEAD^{tree}").decode().strip() if has_git() else None,
+            "source": "git-blobs-at-head" if has_git() else "exported-files",
+            "inputs": staged,
+            "inputs_sha256": recipe["inputs_sha256"],
+            "images": images,
+            "targets": targets,
+            "registry_manifests": manifests,
+            "docker": json.loads(command("docker", "version", "--format", "{{json .}}")),
+        }
+
+    def prepare_tools(self):
         self.state.mkdir()
         self.tools.mkdir()
         for name in ("kind", "kubectl"):
             download(LOCK["tools"][name], self.tools / name)
         os.environ["PATH"] = str(self.tools) + os.pathsep + os.environ["PATH"]
         os.environ["KUBECONFIG"] = str(self.kubeconfig)
-        build_checker(self.scratch / "checker")
-        checker = json.loads(CHECKER.read_bytes())
-        require(
-            sha((self.scratch / "checker").read_bytes()) == checker["sha256"],
-            "J6 checker digest drift",
-        )
+
+    def create_node(self):
+        """Create the pinned single-node kind cluster and verify the node image digest."""
         config = json.loads((ROOT / "deploy/k8s/kind-cluster.yaml").read_bytes())
         config["nodes"][0]["extraMounts"] = [{"hostPath": str(self.state), "containerPath": STATE}]
         cfg = self.scratch / "kind.json"
@@ -264,13 +405,29 @@ class Cluster:
             ),
             "J6 kind node digest drift",
         )
-        manifest = self.scratch / "calico.yaml"
-        addon = LOCK["addons"]["calico"]
-        download(addon, manifest)
-        docs = [obj for obj in yaml.safe_load_all(manifest.read_bytes()) if obj]
-        addons = lock_addon_images(docs, addon["images"])
-        configure_calico(docs, config)
-        for image in dict.fromkeys([*sorted(addons), *images.values()]):
+        return config, node
+
+    def pull_images(self, images, head):
+        """Pull the built references by digest into the node's `k8s.io` namespace."""
+        built_images(images)
+        # The job-local registry serves only the two built images, by digest.
+        command("docker", "network", "connect", "kind", self.registry)
+        local = f"http://{self.registry}:5000"
+        hosts = REGISTRY_DIR + "/" + REGISTRY
+        self.node_exec("mkdir", "-p", hosts)
+        command(
+            "docker",
+            "exec",
+            "-i",
+            self.node,
+            "sh",
+            "-c",
+            f"cat > {hosts}/hosts.toml",
+            data=(
+                f'server = "{local}"\n[host."{local}"]\n  capabilities = ["pull", "resolve"]\n'
+            ).encode(),
+        )
+        for image in dict.fromkeys(images.values()):
             self.node_exec(
                 "ctr",
                 "-n",
@@ -279,6 +436,8 @@ class Cluster:
                 "pull",
                 "--platform",
                 "linux/amd64",
+                "--hosts-dir",
+                REGISTRY_DIR,
                 image,
                 timeout=180,
             )
@@ -296,6 +455,38 @@ class Cluster:
                 "J6 image source revision differs from the exact head",
             )
             self.images[role] = {"image": image, "manifest": content, "config": cfg_data}
+
+    def setup(self, images, head):
+        import yaml
+
+        built_images(images)
+        self.prepare_tools()
+        build_checker(self.scratch / "checker")
+        checker = json.loads(CHECKER.read_bytes())
+        require(
+            sha((self.scratch / "checker").read_bytes()) == checker["sha256"],
+            "J6 checker digest drift",
+        )
+        config, node = self.create_node()
+        manifest = self.scratch / "calico.yaml"
+        addon = LOCK["addons"]["calico"]
+        download(addon, manifest)
+        docs = [obj for obj in yaml.safe_load_all(manifest.read_bytes()) if obj]
+        addons = lock_addon_images(docs, addon["images"])
+        configure_calico(docs, config)
+        for image in sorted(addons):
+            self.node_exec(
+                "ctr",
+                "-n",
+                "k8s.io",
+                "images",
+                "pull",
+                "--platform",
+                "linux/amd64",
+                image,
+                timeout=180,
+            )
+        self.pull_images(images, head)
         self.k("apply", "-f", "-", data=encode({"apiVersion": "v1", "kind": "List", "items": docs}))
         self.k(
             "rollout",
@@ -680,6 +871,8 @@ class Cluster:
         steps = [self.reset_namespace]
         if self.node_reader:
             steps.append(self.node_reader.close)
+        if self.registry_started:
+            steps.append(self.remove_registry)
         if self.bootstrap_started:
             steps.extend(
                 [
@@ -716,7 +909,7 @@ class Cluster:
                     command("docker", "network", "rm", "kind")
             except (ValueError, OSError, subprocess.SubprocessError) as err:
                 errors.append(str(err))
-        if self.bootstrap_started:
+        if self.bootstrap_started or self.registry_started:
             residual = [
                 name
                 for name in command("docker", "ps", "-a", "--format", "{{.Names}}")
@@ -736,6 +929,13 @@ class Cluster:
             "namespace": self.namespace,
             "topics": [] if self.kafka not in residual else TOPICS,
         }
+
+    def remove_registry(self):
+        if (
+            self.registry.encode()
+            in command("docker", "ps", "-a", "--format", "{{.Names}}").splitlines()
+        ):
+            command("docker", "rm", "-fv", self.registry, timeout=45)
 
     def job_volumes(self):
         return [

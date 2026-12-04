@@ -7,6 +7,9 @@ on:
       - '.github/workflows/j6.yml'
       - 'cmd/j6-witness/**'
       - 'deploy/j6/**'
+      - 'deploy/k8s/tools.lock.json'
+      - '.dockerignore'
+      - 'requirements-worker.txt'
       - 'scripts/j6_*.py'
       - 'python/workers/j6.py'
       - 'tests/test_j6_*.py'
@@ -22,7 +25,7 @@ on:
         description: Full Claude-reviewed candidate and workflow commit
         type: string
       registration:
-        description: Reviewed J6 JSON registration with exact-head image, source and rate pins
+        description: Reviewed J6 JSON registration with the exact-head build recipe, source and rate pins
         type: string
       qualification_run:
         description: Reviewed first-attempt qualification run ID for measurement
@@ -66,8 +69,35 @@ jobs:
           uv run --locked python scripts/j6_overlay.py pg --output "$RUNNER_TEMP/j6-pg.json"
           uv run --locked python scripts/j6_plan.py dry-run > "$RUNNER_TEMP/j6-plan.json"
           uv run --locked ruff check scripts/j6_*.py tests/test_j6_*.py python/workers/j6.py
-          uv run --locked pytest -p no:cacheprovider --basetemp "$RUNNER_TEMP/j6-pytest" +            tests/test_j6_hosted.py tests/test_j6_equivalence.py tests/test_j6_verify.py tests/test_j6_worker.py
+          uv run --locked pytest -p no:cacheprovider --basetemp "$RUNNER_TEMP/j6-pytest" \
+            tests/test_j6_hosted.py tests/test_j6_equivalence.py tests/test_j6_verify.py tests/test_j6_worker.py
           go test -p 1 ./cmd/j6-witness ./internal/j6witness ./internal/j6
+
+  build-smoke:
+    # Out of campaign: it runs no workload and is not a hosted J6 job, so it never
+    # counts toward the J6 ledger. It exercises the same Cluster.build, kind node
+    # and digest pull that qualification uses, before any hosted dispatch.
+    if: github.event_name == 'pull_request' || inputs.mode == 'tooling'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    name: J6 image route smoke (not a campaign job)
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build, push, pull by digest into the pinned node, and tear down
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/j6_smoke.py --scratch "$RUNNER_TEMP/j6-smoke-scratch" \
+            --output "$RUNNER_TEMP/j6-smoke/smoke.json"
+      - name: Retain the smoke record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: j6-image-route-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/j6-smoke/smoke.json
+          if-no-files-found: warn
 
   hosted:
     if: >-
@@ -161,7 +191,8 @@ jobs:
             args+=(--qualification "$RUNNER_TEMP/j6-prerequisite/qualification.json"
                    --qualification-run "$QUALIFICATION_RUN" --qualification-sha "$QUALIFICATION_SHA")
           fi
-          "$python" scripts/j6_hosted.py --job "$J6_JOB" --output "$RUNNER_TEMP/j6-packet/evidence" +            --scratch "$RUNNER_TEMP/j6-scratch" "${args[@]}"
+          "$python" scripts/j6_hosted.py --job "$J6_JOB" --output "$RUNNER_TEMP/j6-packet/evidence" \
+            --scratch "$RUNNER_TEMP/j6-scratch" "${args[@]}"
       - name: Retain the first-attempt packet
         id: packet
         if: always()

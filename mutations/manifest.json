@@ -27677,6 +27677,924 @@
       ],
       "expected": "unrelated churn must be ambiguous",
       "requires_database": false
+    },
+    {
+      "id": "j6-i5-no-prepublished-images",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "isinstance(registration, dict) and \"images\" not in registration,",
+      "new": "isinstance(registration, dict),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_registration_carries_a_build_recipe_not_prepublished_images"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-build-recipe-pin",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "registration[\"build\"] == build_registration(),",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_recipe_and_inputs_are_pinned"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-built-image-form",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "and re.fullmatch(rf\"{re.escape(REGISTRY)}/j6-{role}@sha256:[0-9a-f]{{64}}\", ref)",
+      "new": "and ref",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_built_images_are_job_local_digests_only"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-build-context",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "git(\"rev-parse\", \"HEAD\").decode().strip() == head,",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_refuses_a_checkout_that_is_not_the_reviewed_head"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-build-recipe-drift",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "require(recipe == build_registration(), \"J6 build recipe or input hash drift\")",
+      "new": "require(True, \"J6 build recipe or input hash drift\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_runs_before_setup_and_records_digests"
+      ],
+      "expected": "FileExistsError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-registry-teardown",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "steps.append(self.remove_registry)",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_teardown_removes_the_job_local_registry"
+      ],
+      "expected": "[] == ['j6-42-registry']",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-build-budget",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "+ setup * (stages[\"setup\"] + stages[\"build\"])",
+      "new": "+ setup * stages[\"setup\"]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_budget_stop"
+      ],
+      "expected": "assert 7140 == (129 * 60)",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-seal-before-build",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "        self.seal_identity()\n        self.budget(\"before-setup\", setup=True)",
+      "new": "        self.budget(\"before-setup\", setup=True)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_precommit_is_sealed_and_hashed_before_the_first_build_or_offer"
+      ],
+      "expected": "FileNotFoundError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-sealed-hash-recheck",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "require(sha(raw) == self.identity[\"sha256\"], \"J6 identity precommit changed after sealing\")",
+      "new": "require(True, \"J6 identity precommit changed after sealing\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_run_arm_cannot_offer_without_a_sealed_precommit"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-sealed-execution-id",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "and arm[\"execution_id\"] == sched[\"execution_id\"]",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_run_arm_cannot_offer_without_a_sealed_precommit"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-sealed-plan-digest",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "comparable_plan(planned) == self.sealed_pair(pair)[\"planned_sha256\"],",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_run_arm_cannot_offer_without_a_sealed_precommit"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-verifier-derivation",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "precommit == identity_precommit(registration, campaign, grid),",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_rejects_identity_mismatch"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-verifier-arm-digest",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "== planned[(row[\"cell\"], row[\"repeat\"])],",
+      "new": ",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_rejects_identity_mismatch"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-verifier-recorded-digest",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "digest == campaign[\"identity_precommit_sha256\"]",
+      "new": "True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_rejects_identity_mismatch"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-verifier-missing-precommit",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "require(sealed <= names, \"J6 identity precommit is missing\")",
+      "new": "require(True, \"J6 identity precommit is missing\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_rejects_identity_mismatch"
+      ],
+      "expected": "There is no item named",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-verifier-built-images",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        built_images(images)\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_rejects_identity_mismatch"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i5-planned-request-bytes",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "\"actor_id\": \"dur053-loadgen\",",
+      "new": "\"actor_id\": \"dur053-other\",",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_planned_rows_match_the_j2_pure_plan_bytes"
+      ],
+      "expected": "J6 planned rows differ from the Go plan",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-build-blobs-not-worktree",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "    return committed_inputs() if has_git() else exported_inputs()",
+      "new": "    return exported_inputs()",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_input_hash_is_independent_of_checkout_line_endings"
+      ],
+      "expected": "J6 build input hash depends on the checkout",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-context-staged-hash",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "sha(encode(staged)) == recipe[\"inputs_sha256\"],",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_context_is_the_hashed_committed_bytes"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-single-platform-manifest",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        media_type in PLATFORM_MANIFESTS\n",
+      "new": "        True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_requires_a_single_platform_manifest"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registry-manifest-digest",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "\"sha256:\" + hashlib.sha256(raw).hexdigest() == digest,",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_platform_manifest_binds_the_reference_digest"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registry-config-digest",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "\"sha256:\" + hashlib.sha256(config_raw).hexdigest() == config_digest,",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_platform_manifest_binds_the_reference_digest"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-built-image-platform",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "config.get(\"os\") == \"linux\" and config.get(\"architecture\") == \"amd64\",",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_requires_a_single_platform_manifest"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registration-keys",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "set(registration) == REGISTRATION_KEYS,",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_binds_the_reviewed_head_and_registration_schema"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registration-build-shape",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "        and {k: v for k, v in build.items() if k != \"inputs_sha256\"} == BUILD\n",
+      "new": "        and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_build_recipe_and_inputs_are_pinned"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registration-pin-shape",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "        and set(pins) == PIN_KEYS\n",
+      "new": "        and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_registration_schema_is_shared_with_the_offline_verifier"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-precommit-head-binding",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "precommit[\"head\"] == registration[\"head\"],",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_binds_the_reviewed_head_and_registration_schema"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-packet-head-binding",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "campaign[\"head\"] == registration[\"head\"],",
+      "new": "True,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_binds_the_reviewed_head_and_registration_schema"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-packet-registration-schema",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "    check_registration(registration)\n",
+      "new": "    None\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_verifier_binds_the_reviewed_head_and_registration_schema"
+      ],
+      "expected": "KeyError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-pass-requires-build-record",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "build = load(\"image-build.json\", passed)",
+      "new": "build = load(\"image-build.json\", False)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_requires_its_supporting_evidence"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-pass-requires-inventory-record",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "inventory = load(\"image-inventory.json\", passed)",
+      "new": "inventory = load(\"image-inventory.json\", False)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_requires_its_supporting_evidence"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-build-input-map-hash",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "== recipe[\"inputs_sha256\"] == sha(encode(build[\"inputs\"]))",
+      "new": "== recipe[\"inputs_sha256\"]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-inventory-image-id",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and node[\"manifest\"][\"config\"][\"digest\"] == manifest[\"config_digest\"]\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-inventory-revision",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            == campaign[\"head\"],\n",
+      "new": "            == node[\"config\"][\"config\"][\"Labels\"][\"org.opencontainers.image.revision\"],\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-registry-media-type",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            manifest[\"media_type\"] in PLATFORM_MANIFESTS\n",
+      "new": "            True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-arm-execution-id",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and sched[\"execution_id\"] == arm[\"execution_id\"]\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-arm-plan-record",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and plan_record[\"workload_sha256\"] == pair[\"planned_sha256\"]\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-arm-summary-record",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and load(str(where / \"arm.json\"), True) == row[arm[\"arm\"]],\n",
+      "new": "            and True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-pair-equivalence-record",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        equivalence[\"post_run\"][\"workload_sha256\"] == pair[\"planned_sha256\"],\n",
+      "new": "        True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-summary-covers-sealed-pairs",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            [(row[\"cell\"], row[\"repeat\"]) for row in summary] == list(planned),\n",
+      "new": "            True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "Regex pattern did not match",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-pair-folder-rule",
+      "kind": "behavioral",
+      "file": "scripts/j6_plan.py",
+      "old": "        return f\"controls/{pair['cell']}\"\n",
+      "new": "        return \"controls\"\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_evidence_packet"
+      ],
+      "expected": "is missing controls/",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-before-seal-status",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "campaign[\"status\"] == \"FAIL\"\n",
+      "new": "True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_before_seal_form"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-before-seal-no-members",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and not sealed & names\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_before_seal_form"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-before-seal-no-pairs",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and summary == []\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_before_seal_form"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-before-seal-unperformed",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and all(row[\"status\"] == \"UNPERFORMED\" for row in campaign[\"cell_ledger\"].values())\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_before_seal_form"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-before-seal-identity",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and campaign[\"pairs\"] == expected[\"pairs\"],\n            \"J6 packet without",
+      "new": "            and True,\n            \"J6 packet without",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_before_seal_form"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-cap-packet-keeps-seal",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "    \"identity-precommit.json\",\n    \"identity-precommit.sha256\",\n",
+      "new": "",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_cap_stop_packet_keeps_its_seal_and_reads_back"
+      ],
+      "expected": "'identity-precommit.json'",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-cap-packet-keeps-image-records",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "    \"image-build.json\",\n    \"image-inventory.json\",\n)",
+      "new": ")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_cap_stop_packet_keeps_its_seal_and_reads_back"
+      ],
+      "expected": "image-build.json",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-smoke-media-type",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "            and manifest[\"media_type\"] in PLATFORM_MANIFESTS\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_asserts_single_platform_images_pulled_by_digest"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-smoke-node-image",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "            and node[\"image\"] == ref\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_asserts_single_platform_images_pulled_by_digest"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-i6-packet-artifact-name",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        campaign.get(\"artifact_name\") == f\"j6-{campaign['job']}-{campaign['run_id']}-1\",\n",
+      "new": "        True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_pass_packet_cross_checks_registration_and_observed_values"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
     }
   ]
 }

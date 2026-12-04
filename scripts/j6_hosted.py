@@ -65,7 +65,9 @@ from j6_plan import (
     admit,
     allowances,
     forecast,
+    identity_precommit,
     measurement_forecast,
+    pair_dir,
     plan,
     require,
     schedule,
@@ -74,6 +76,12 @@ from j6_results import markdown
 from j6_verify import bracket, key, sender_rows, stamp
 
 SCHEMA = "j6.hosted.v1"
+SEALED_MEMBERS = (
+    "identity-precommit.json",
+    "identity-precommit.sha256",
+    "image-build.json",
+    "image-inventory.json",
+)
 EVIDENCE = Path("experiments/portfolio/backlog-recovery")
 INSTRUMENTATION = {
     "sample_seconds": 1,
@@ -158,6 +166,8 @@ class Job:
         self.observed = {}
         self.remaining = sum(len(pair["arms"]) for pair in campaign["pairs"])
         self.active = None
+        self.images = None
+        self.identity = None
         self.last_oid = None
         self.results = []
         self.ledger = {
@@ -182,8 +192,8 @@ class Job:
         write(self.path / f"forecast-{label}.json", result)
         return result
 
-    def stage(self, name, start):
-        elapsed = math.ceil(time.monotonic() - start)
+    def stage(self, name, start, excluded=0):
+        elapsed = math.ceil(time.monotonic() - start) - excluded
         self.observed[name] = max(elapsed, self.observed.get(name, 0))
         registered = allowances(self.grid["outage"])[name]
         measured = (self.receipt or {}).get("observed_seconds", {}).get(name, 0)
@@ -192,6 +202,53 @@ class Job:
         if self.job != "qualification" or name == "setup":
             require(elapsed <= max(registered, measured), f"J6 {name} stage budget stop")
         require(time.monotonic() < self.end - 15 * 60, "J6 final evidence reserve reached")
+
+    def seal_identity(self):
+        """Write and hash every concrete identity before setup, build or any offer."""
+        precommit = identity_precommit(self.registration, self.campaign, self.grid)
+        raw = encode(precommit)
+        digest = sha(raw)
+        (self.path / "identity-precommit.json").write_bytes(raw)
+        (self.path / "identity-precommit.sha256").write_bytes(
+            f"{digest}  identity-precommit.json\n".encode()
+        )
+        self.identity = {"sha256": digest, "pairs": precommit["pairs"]}
+        return digest
+
+    def sealed_pair(self, pair):
+        require(self.identity is not None, "J6 identity precommit was not sealed before the offer")
+        raw = (self.path / "identity-precommit.json").read_bytes()
+        require(sha(raw) == self.identity["sha256"], "J6 identity precommit changed after sealing")
+        (row,) = [
+            p
+            for p in json.loads(raw)["pairs"]
+            if (p["cell"], p["repeat"]) == (pair["cell"], pair["repeat"])
+        ]
+        return row
+
+    def check_identity(self, pair, arm, sched):
+        row = self.sealed_pair(pair)
+        require(
+            all(
+                row[name] == sched[source]
+                for name, source in (
+                    ("workload_id", "workload_id"),
+                    ("seed", "seed"),
+                    ("namespace", "namespace"),
+                    ("count", "count"),
+                    ("rate", "rate"),
+                )
+            )
+            and arm["execution_id"] == sched["execution_id"]
+            and arm in row["arms"],
+            "J6 schedule differs from the sealed identity precommit",
+        )
+
+    def check_plan(self, pair, planned):
+        require(
+            comparable_plan(planned) == self.sealed_pair(pair)["planned_sha256"],
+            "J6 sender plan differs from the sealed planned digest",
+        )
 
     def reset(self, pair, arm, output):
         cluster = self.cluster
@@ -229,7 +286,7 @@ class Job:
             pair["namespace"],
             arm["arm"],
             execution,
-            self.registration["images"],
+            self.images,
             kafka=broker + ":19092",
             witness_broker=broker + ":19093",
             node_url=cluster.node_reader.url,
@@ -399,7 +456,7 @@ print(json.dumps(result))
             "runner_class": LOCK["runner"],
             "instrumentation": INSTRUMENTATION,
         }
-        images = self.registration["images"]
+        images = self.images
         pins = {
             **observations,
             "checker_sha256": read(CHECKER)["sha256"],
@@ -636,6 +693,7 @@ print(json.dumps(result))
             origin = wall + 8 * SECOND
             origin_mono = mono + 8
             sched = schedule(self.campaign["campaign_id"], pair, arm, self.grid, origin)
+            self.check_identity(pair, arm, sched)
             write(output / "schedule.json", sched)
             write(state / "sender" / "schedule.json", sched)
             sender = subprocess.Popen(
@@ -677,6 +735,7 @@ print(json.dumps(result))
 
             preflight = wait_for(sealed_plan, origin_mono - 2)
             planned = preflight[0]["plan"]["rows"]
+            self.check_plan(pair, planned)
             write(
                 output / "precommit-plan.json",
                 {
@@ -1028,19 +1087,19 @@ print(json.dumps(result))
             self.export(state, output)
 
     def run(self):
+        self.seal_identity()
         self.budget("before-setup", setup=True)
         start = self.started
-        self.cluster.setup(self.registration["images"], self.campaign["head"])
-        self.stage("setup", start)
+        built = time.monotonic()
+        self.images, record = self.cluster.build(self.campaign["head"], self.registration["build"])
+        write(self.path / "image-build.json", record)
+        self.stage("build", built)
+        spent = self.observed["build"]
+        self.cluster.setup(self.images, self.campaign["head"])
+        self.stage("setup", start, excluded=spent)
         write(self.path / "image-inventory.json", self.cluster.images)
         for pair in self.campaign["pairs"]:
-            pair_path = self.path / (
-                f"outage-{pair['repeat']}"
-                if pair["cell"] == "outage"
-                else f"controls/{pair['cell']}"
-                if self.job == "controls"
-                else "qualification"
-            )
+            pair_path = self.path / pair_dir(self.job, pair)
             captures = {}
             for arm in pair["arms"]:
                 execution = arm["execution_id"]
@@ -1075,6 +1134,8 @@ print(json.dumps(result))
             "registration": self.registration,
             "screen": self.screen,
             "run_attempt": 1,
+            "identity_precommit_sha256": (self.identity or {}).get("sha256"),
+            "images": self.images,
             "cell_ledger": self.ledger,
             "tooling_commit": self.campaign["head"],
             "protocol_commit": command(
@@ -1159,6 +1220,8 @@ def package(output, destination, root):
             {**campaign, "status": "FAIL", "stop": "J6 compressed evidence budget stop"},
         )
         write(root / "paired-summary.json", [])
+        # The sealed identity and image records stay when they exist, so the
+        # offline reader can still attribute the budget stop to this campaign.
         build(
             [
                 root / name
@@ -1167,7 +1230,9 @@ def package(output, destination, root):
                     "cleanup.json",
                     "paired-summary.json",
                     "packet-stop.json",
+                    *SEALED_MEMBERS,
                 )
+                if (root / name).is_file()
             ]
         )
         if destination.stat().st_size > PACKET_CAP:

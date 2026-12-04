@@ -6,7 +6,19 @@ import json
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from j6_plan import JOBS, PACKET_CAP, TOTAL_PACKETS, require
+from j6_overlay import encode, sha
+from j6_plan import (
+    JOBS,
+    PACKET_CAP,
+    PLATFORM_MANIFESTS,
+    TOTAL_PACKETS,
+    built_images,
+    check_precommit,
+    check_registration,
+    pair_dir,
+    plan,
+    require,
+)
 
 ROOT = "experiments/portfolio/backlog-recovery"
 EXPECTED = {
@@ -50,7 +62,151 @@ def read_packet(path):
                 )
         campaign = json.loads(archive.read(str(base / "campaign.json")))
         require(campaign["campaign_id"] == base.name, "J6 packet campaign identity drift")
-        return campaign, json.loads(archive.read(str(base / "paired-summary.json")))
+        summary = json.loads(archive.read(str(base / "paired-summary.json")))
+        verify_identity(archive, base, campaign, summary)
+        return campaign, summary
+
+
+def verify_identity(archive, base, campaign, summary):
+    """Bind a packet to the registered reviewed head, identities and retained evidence.
+
+    Every expected identity is recomputed from the registration, so a packet
+    cannot supply the derivation it is checked against.
+    """
+    registration = campaign["registration"]
+    check_registration(registration)
+    require(
+        campaign["head"] == registration["head"],
+        "J6 packet head differs from the registered reviewed head",
+    )
+    require(
+        campaign.get("artifact_name") == f"j6-{campaign['job']}-{campaign['run_id']}-1",
+        "J6 packet artifact name differs from its run and job",
+    )
+    names = set(archive.namelist())
+
+    def load(name, required):
+        member = str(base / name)
+        require(member in names or not required, f"J6 packet is missing {name}")
+        return json.loads(archive.read(member)) if member in names else None
+
+    sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
+    if campaign.get("identity_precommit_sha256") is None:
+        # A run that stopped before it could seal anything: nothing may claim a seal.
+        expected = plan(
+            registration["campaign"], registration["head"], campaign["run_id"], campaign["job"]
+        )
+        require(
+            campaign["status"] == "FAIL"
+            and not sealed & names
+            and not {str(base / "image-build.json"), str(base / "image-inventory.json")} & names
+            and summary == []
+            and all(row["status"] == "UNPERFORMED" for row in campaign["cell_ledger"].values())
+            and all(
+                campaign[key] == expected[key] for key in ("campaign_id", "head", "run_id", "job")
+            )
+            and campaign["pairs"] == expected["pairs"],
+            "J6 packet without an identity seal is not a failed-before-seal record",
+        )
+        return
+    require(sealed <= names, "J6 identity precommit is missing")
+    raw = archive.read(str(base / "identity-precommit.json"))
+    digest = hashlib.sha256(raw).hexdigest()
+    require(
+        digest == campaign["identity_precommit_sha256"]
+        and archive.read(str(base / "identity-precommit.sha256"))
+        == f"{digest}  identity-precommit.json".encode() + bytes([10]),
+        "J6 identity precommit digest drift",
+    )
+    precommit = json.loads(raw)
+    expected = check_precommit(precommit, registration)
+    require(
+        all(campaign[key] == expected[key] for key in ("campaign_id", "head", "run_id", "job"))
+        and campaign["pairs"] == expected["pairs"],
+        "J6 packet campaign differs from its identity precommit",
+    )
+    passed = campaign["status"] == "PASS"
+    planned = {(p["cell"], p["repeat"]): p["planned_sha256"] for p in precommit["pairs"]}
+    for row in summary:
+        require(
+            (row["cell"], row["repeat"]) in planned
+            and row["kafka"]["plan_sha256"]
+            == row["pg"]["plan_sha256"]
+            == planned[(row["cell"], row["repeat"])],
+            "J6 arm workload differs from the sealed planned digest",
+        )
+    verify_images(campaign, registration, load, passed)
+    if passed:
+        require(
+            [(row["cell"], row["repeat"]) for row in summary] == list(planned),
+            "J6 packet summary differs from the sealed pairs",
+        )
+        for pair in precommit["pairs"]:
+            verify_pair(campaign, pair, precommit, summary, base, load)
+
+
+def verify_images(campaign, registration, load, passed):
+    """Cross-check the retained build and node inventory with the registration."""
+    build = load("image-build.json", passed)
+    inventory = load("image-inventory.json", passed)
+    require(
+        (build is None) == (inventory is None),
+        "J6 packet holds one image record without the other",
+    )
+    images = campaign.get("images")
+    if images is not None:
+        built_images(images)
+    if build is None:
+        require(not passed, "J6 packet is missing its image records")
+        return
+    recipe = registration["build"]
+    require(
+        build["recipe"] == recipe
+        and build["head"] == campaign["head"] == registration["head"]
+        and build["inputs_sha256"] == recipe["inputs_sha256"] == sha(encode(build["inputs"]))
+        and built_images(build["images"]) == images
+        and {role: t["ref"] for role, t in build["targets"].items()} == images,
+        "J6 image build record differs from the registration",
+    )
+    for role, ref in images.items():
+        manifest = build["registry_manifests"][role]
+        node = inventory[role]
+        require(
+            manifest["media_type"] in PLATFORM_MANIFESTS
+            and manifest["manifest_sha256"] == ref.split("@")[1]
+            and (manifest["os"], manifest["architecture"]) == ("linux", "amd64")
+            and node["image"] == ref
+            and node["manifest"]["config"]["digest"] == manifest["config_digest"]
+            and node["config"]["config"]["Labels"]["org.opencontainers.image.revision"]
+            == campaign["head"],
+            f"J6 image inventory differs from the built {role} image",
+        )
+
+
+def verify_pair(campaign, pair, precommit, summary, base, load):
+    """Each arm's retained schedule, plan and summary, and the pair's equivalence record."""
+    folder = PurePosixPath(pair_dir(campaign["job"], pair))
+    (row,) = [r for r in summary if (r["cell"], r["repeat"]) == (pair["cell"], pair["repeat"])]
+    equivalence = load(str(folder / "equivalence.json"), True)
+    require(
+        equivalence["post_run"]["workload_sha256"] == pair["planned_sha256"],
+        f"J6 pair equivalence record differs from the sealed digest: {folder}",
+    )
+    for arm in pair["arms"]:
+        where = folder / arm["arm"]
+        sched = load(str(where / "schedule.json"), True)
+        plan_record = load(str(where / "precommit-plan.json"), True)
+        require(
+            all(
+                sched[name] == pair[name]
+                for name in ("cell", "workload_id", "seed", "namespace", "count", "rate")
+            )
+            and sched["campaign"] == precommit["campaign_id"]
+            and sched["execution_id"] == arm["execution_id"]
+            and plan_record["workload_sha256"] == pair["planned_sha256"]
+            and load(str(where / "arm.json"), True) == row[arm["arm"]],
+            f"J6 arm evidence differs from its sealed identity: {where}",
+        )
 
 
 def envelope(pairs, key):

@@ -68,7 +68,7 @@ def migrations():
     ]
     if (
         registered["base"] != "runtime_base"
-        or [row["version"] for row in result if "/j6/" not in row["path"]] != list(range(1, 24))
+        or [row["version"] for row in result if "/j6/" not in row["path"]] != [*range(1, 24), 27]
         or [row["path"] for row in result if "/j6/" in row["path"]] != registered["additional"]
     ):
         raise ValueError("J6 migration inventory differs from its registry")
