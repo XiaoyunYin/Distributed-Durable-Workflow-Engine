@@ -109,7 +109,7 @@ jobs:
       - name: Build offline validators
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
         with:
           name: j8-admission-${{ github.run_attempt }}
@@ -269,14 +269,14 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.evaluate.outputs.seal_run }}
           artifact-ids: ${{ needs.evaluate.outputs.seal_artifact }}
           path: ${{ runner.temp }}/j8-build
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-evaluation
@@ -312,7 +312,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-evaluation
@@ -432,7 +432,7 @@ jobs:
           grep -E '^test_debian_version_ordering_with_dpkg .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
           grep -E '^test_debian_release_checks_archive_key_fingerprints .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
           grep -E '^test_pypi_requires_a_published_compatible_and_resolvable_fix .* \.\.\. ok$' "$RUNNER_TEMP/j8-contract/fix-controls.log"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.provenance.result == 'success' }}
         with:
           github-token: ${{ github.token }}
@@ -440,12 +440,12 @@ jobs:
           run-id: ${{ needs.evaluate.outputs.seal_run }}
           artifact-ids: ${{ needs.evaluate.outputs.seal_artifact }}
           path: ${{ runner.temp }}/j8-build
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.provenance.result == 'success' }}
         with:
           name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-evaluation
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.provenance.result == 'success' }}
         with:
           name: j8-provenance-${{ github.run_attempt }}
@@ -483,7 +483,7 @@ jobs:
       matrix:
         repeat: [1, 2, 3]
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-build
@@ -555,23 +555,23 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-evaluation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-build
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-replay-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-replay
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-provenance-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-provenance
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-contract-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-contract
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: j8-cold-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-cold
@@ -606,7 +606,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-release-stage-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage
@@ -635,11 +635,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-release-stage-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-draft-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage
@@ -677,11 +677,11 @@ jobs:
           version: '0.9.5'
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-release-stage-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: j8-draft-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage

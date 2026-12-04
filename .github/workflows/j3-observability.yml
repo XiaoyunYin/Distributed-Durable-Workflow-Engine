@@ -344,7 +344,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: j3-baseline-row-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/j3-baseline-inputs
