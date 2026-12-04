@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,10 @@ from j6_overlay import encode
 from j6_plan import PLATFORM_MANIFESTS, build_registration, require
 
 SCHEMA = "j6.build-smoke.v1"
+# The workflow job is capped at 20 minutes. Work stops at 16 so that teardown
+# (kind and registry removal, a few minutes at worst) and the report fit inside it.
+JOB_CAP_SECONDS = 20 * 60
+WORK_SECONDS = 16 * 60
 
 
 def check(images, build, inventory):
@@ -50,11 +55,56 @@ def check(images, build, inventory):
     return rows
 
 
-def main():
+class SmokeStop(Exception):
+    """The smoke's work budget ended or the runner asked it to stop."""
+
+
+def stop_handler(state):
+    def handle(signum, _frame):
+        # A signal that arrives while the run is already cleaning up must not
+        # interrupt the teardown it is waiting for.
+        if not state["finalizing"]:
+            state["stop"] = signal.Signals(signum).name
+            raise SmokeStop(f"J6 smoke stopped by {state['stop']}")
+
+    return handle
+
+
+def work(cluster, head, report):
+    images, build = cluster.build(head, build_registration())
+    cluster.prepare_tools()
+    cluster.create_node()
+    cluster.pull_images(images, head)
+    report["images"] = check(images, build, cluster.images)
+    report["docker"] = build["docker"].get("Server", {}).get("Version")
+    report["inputs_sha256"] = build["inputs_sha256"]
+    require(
+        all(row["node_revision"] == head for row in report["images"].values()),
+        "J6 smoke image revision differs from the checkout",
+    )
+
+
+def finish(cluster, scratch, output, report, error):
+    """Always tear down and always write the report, whatever stopped the work."""
+    try:
+        cleanup = cluster.teardown()
+    except Exception as err:
+        cleanup = {"verified": False, "errors": [f"J6 smoke teardown raised: {err}"]}
+    shutil.rmtree(scratch, ignore_errors=True)
+    report["cleanup"] = cleanup
+    report["status"] = "PASS" if error is None and cleanup.get("verified") else "FAIL"
+    if error is not None:
+        report["error"] = f"{type(error).__name__}: {error}"
+    output.write_bytes(encode(report))
+    print(json.dumps(report, indent=2, sort_keys=True))
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+    parser.add_argument("--work-seconds", type=int, default=WORK_SECONDS)
+    args = parser.parse_args(argv)
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"], capture_output=True, check=True, text=True
     ).stdout.strip()
@@ -62,29 +112,34 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     cluster = Cluster(args.scratch, "smoke" + os.environ.get("GITHUB_RUN_ID", "local"))
     report = {"schema": SCHEMA, "head": head, "campaign_ledger": "not counted"}
+    state = {"finalizing": False, "stop": None}
+    handler = stop_handler(state)
+    previous = {sig: signal.signal(sig, handler) for sig in (signal.SIGINT, signal.SIGTERM)}
+    # The work budget ends well before the job cap so that teardown and the
+    # report always have time. SIGALRM interrupts a blocked subprocess wait.
+    alarm = hasattr(signal, "setitimer")
+    if alarm:
+        previous[signal.SIGALRM] = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, args.work_seconds)
     error = None
     try:
-        images, build = cluster.build(head, build_registration())
-        cluster.prepare_tools()
-        cluster.create_node()
-        cluster.pull_images(images, head)
-        report["images"] = check(images, build, cluster.images)
-        report["docker"] = build["docker"].get("Server", {}).get("Version")
-        report["inputs_sha256"] = build["inputs_sha256"]
-        require(
-            all(row["node_revision"] == head for row in report["images"].values()),
-            "J6 smoke image revision differs from the checkout",
-        )
-    except Exception as err:
+        work(cluster, head, report)
+    except BaseException as err:
         error = err
-    cleanup = cluster.teardown()
-    shutil.rmtree(args.scratch, ignore_errors=True)
-    report["cleanup"] = cleanup
-    report["status"] = "PASS" if not error and cleanup["verified"] else "FAIL"
-    if error:
-        report["error"] = str(error)
-    args.output.write_bytes(encode(report))
-    print(json.dumps(report, indent=2, sort_keys=True))
+    finally:
+        # A stop that lands before the flag is set is swallowed and the store retried.
+        while not state["finalizing"]:
+            try:
+                state["finalizing"] = True
+            except SmokeStop:
+                continue
+        if alarm:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        try:
+            finish(cluster, args.scratch, args.output, report, error)
+        finally:
+            for sig, old in previous.items():
+                signal.signal(sig, old)
     return int(report["status"] != "PASS")
 
 

@@ -36,12 +36,17 @@ The job builds from a context it stages from the same committed bytes it hashed,
 and requires each pushed reference to be one `linux/amd64` image manifest, not an
 index. The registry container is removed at teardown and nothing is published.
 The `build-smoke` job in the workflow (pull requests and tooling mode, outside the
-campaign) exercises that route on a hosted runner before any dispatch.
+campaign) exercises that route on a hosted runner before any dispatch. Its work
+stops at 16 minutes, inside the 20-minute job cap, and it handles SIGINT and
+SIGTERM, so teardown and `smoke.json` are written however it ends.
 
 Before any build or offer the job writes `identity-precommit.json` and its
 SHA-256. It holds the concrete campaign, workload and execution IDs, seeds and
 the planned byte digests, all derived from the registered prefix, the run ID and
 the reviewed head. The offline assembler recomputes them and rejects a mismatch.
+The two seal files are written under `.partial` names and renamed together; a job
+that stops before it finished sealing removes every seal member, so its packet
+takes the failed-before-seal form.
 
 After reviewing the first-attempt qualification artifact, the measurement
 admission command reads `qualification.json` and its sibling `j6.zip`.

@@ -110,6 +110,22 @@ def child_environment():
     return {k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_TOKEN"}}
 
 
+def publish_seal(root, members):
+    """Publish the seal members together or not at all.
+
+    Every member is first written under a `.partial` name, which no reader
+    accepts, and the final names appear only afterwards, the JSON that the
+    sidecar digests last. An interruption anywhere leaves either no sealed name
+    or an incomplete set, and `Job.discard_partial_seal` removes that set so the
+    failed-before-seal form applies.
+    """
+    partial = {name: root / f"{name}.partial" for name in members}
+    for name, data in members.items():
+        partial[name].write_bytes(data)
+    for name in sorted(members, key=lambda n: n.endswith(".json")):
+        os.replace(partial[name], root / name)
+
+
 def pod_rows(cluster):
     return json.loads(cluster.ns("get", "pods", "-l", ROLE_LABEL, "-o", "json"))["items"]
 
@@ -208,12 +224,21 @@ class Job:
         precommit = identity_precommit(self.registration, self.campaign, self.grid)
         raw = encode(precommit)
         digest = sha(raw)
-        (self.path / "identity-precommit.json").write_bytes(raw)
-        (self.path / "identity-precommit.sha256").write_bytes(
-            f"{digest}  identity-precommit.json\n".encode()
+        publish_seal(
+            self.path,
+            {
+                "identity-precommit.json": raw,
+                "identity-precommit.sha256": f"{digest}  identity-precommit.json\n".encode(),
+            },
         )
         self.identity = {"sha256": digest, "pairs": precommit["pairs"]}
         return digest
+
+    def discard_partial_seal(self):
+        """A run that did not finish sealing keeps no seal member, whole or partial."""
+        if self.identity is None:
+            for member in self.path.glob("identity-precommit.*"):
+                member.unlink()
 
     def sealed_pair(self, pair):
         require(self.identity is not None, "J6 identity precommit was not sealed before the offer")
@@ -1164,6 +1189,7 @@ print(json.dumps(result))
                     self.capture_logs(pod_rows(self.cluster), output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
             report["export_error"] = str(err)
+        self.discard_partial_seal()
         try:
             cleanup = self.cluster.teardown()
         except (ValueError, OSError, subprocess.SubprocessError) as err:
@@ -1215,9 +1241,16 @@ def package(output, destination, root):
         destination.unlink()
         write(root / "packet-stop.json", {"status": "FAIL", "bytes": size, "cap": PACKET_CAP})
         campaign = read(root / "campaign.json")
+        # The reason the run already stopped for is kept beside the budget stop.
+        earlier = {"earlier_stop": campaign["stop"]} if "stop" in campaign else {}
         write(
             root / "campaign.json",
-            {**campaign, "status": "FAIL", "stop": "J6 compressed evidence budget stop"},
+            {
+                **campaign,
+                **earlier,
+                "status": "FAIL",
+                "stop": "J6 compressed evidence budget stop",
+            },
         )
         write(root / "paired-summary.json", [])
         # The sealed identity and image records stay when they exist, so the

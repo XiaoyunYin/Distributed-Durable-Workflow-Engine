@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -433,9 +434,48 @@ CONFIG_ID = {"runtime": "sha256:" + "1" * 64, "worker": "sha256:" + "2" * 64}
 ALL_ARMS = ("kafka", "pg")
 
 
+ORIGIN_NS = 1_800_000_000_000_000_000
+
+
 @functools.cache
 def input_map():
     return planning.build_inputs()
+
+
+def sender_journal(pair, arm, sched):
+    """The sender's retained journal up to its precommit, as the J2 sender writes it."""
+    count = sched["count"]
+    header = {
+        "event": "plan",
+        "schema": "j2.dispatch-journal.v1",
+        "schedule_sha256": overlay.sha(observe.encode(sched)),
+        "execution_id": arm["execution_id"],
+        "origin_ns": sched["origin_ns"],
+        "plan": {
+            "rows": [
+                {**row, "sequence": i, "outcome": "NOT_SENT"}
+                for i, row in enumerate(planning.planned_rows(pair, count, sched["rate"]))
+            ]
+        },
+    }
+    return seal_journal(header, count)
+
+
+def seal_journal(header, count, edit_seal=None):
+    """Return the journal bytes and the precommit row that seals the header and intents."""
+
+    def line(row):
+        return (json.dumps(row, sort_keys=True, separators=(",", ":")) + chr(10)).encode()
+
+    lines = [line(header), *(line({"event": "intent", "sequence": i}) for i in range(count))]
+    seal = {
+        "event": "precommit",
+        "count": count,
+        "sha256": hashlib.sha256(b"".join(lines)).hexdigest(),
+    }
+    if edit_seal:
+        edit_seal(seal)
+    return b"".join([*lines, line(seal), line({"event": "closed", "count": count})]), seal
 
 
 def evidence(registration, *, head=HEAD, job="qualification", status="PASS"):
@@ -488,15 +528,23 @@ def evidence(registration, *, head=HEAD, job="qualification", status="PASS"):
             "controls": f"controls/{pair['cell']}",
         }.get(job, f"outage-{pair['repeat']}")
         planned = pair["planned_sha256"]
-        files[f"{folder}/equivalence.json"] = {"post_run": {"workload_sha256": planned}}
+        files[f"{folder}/equivalence.json"] = {
+            "schema": "j6.equivalence.v1",
+            "status": "PASS",
+            "arms": {
+                a["arm"]: {"arm": a["arm"], "execution_id": a["execution_id"]} for a in pair["arms"]
+            },
+            "post_run": {"workload_sha256": planned},
+        }
         row = {"cell": pair["cell"], "repeat": pair["repeat"], "equivalence": "PASS"}
         for arm in pair["arms"]:
             summary = {"status": "PASS", "arm": arm["arm"], "plan_sha256": planned}
             where = f"{folder}/{arm['arm']}"
-            files[f"{where}/schedule.json"] = planning.schedule(
-                campaign["campaign_id"], pair, arm, selected, 0
-            )
-            files[f"{where}/precommit-plan.json"] = {"workload_sha256": planned}
+            sched = planning.schedule(campaign["campaign_id"], pair, arm, selected, ORIGIN_NS)
+            journal, seal = sender_journal(pair, arm, sched)
+            files[f"{where}/schedule.json"] = sched
+            files[f"{where}/dispatch.jsonl"] = journal
+            files[f"{where}/precommit-plan.json"] = {"workload_sha256": planned, "precommit": seal}
             files[f"{where}/arm.json"] = dict(summary)
             row[arm["arm"]] = summary
         rows.append(row)
@@ -557,6 +605,44 @@ def deep(name, *path, value):
         for step in path[:-1]:
             node = node[step]
         node[path[-1]] = value
+
+    return edit
+
+
+def journal_edit(where, header=None, seal=None, record=None, cut=None):
+    """Rewrite one arm's sender journal and keep the plan record citing the journal's own seal."""
+
+    def edit(files):
+        raw = files[f"{where}/dispatch.jsonl"]
+        head = json.loads(raw.splitlines()[0])
+        count = files[f"{where}/schedule.json"]["count"]
+        if header:
+            header(head)
+        data, sealed = seal_journal(head, count, seal)
+        if cut:
+            data = cut(data)
+        files[f"{where}/dispatch.jsonl"] = data
+        plan_record = {**files[f"{where}/precommit-plan.json"], "precommit": sealed}
+        if record:
+            record(plan_record)
+        files[f"{where}/precommit-plan.json"] = plan_record
+
+    return edit
+
+
+KAFKA, PG = "qualification/kafka", "qualification/pg"
+
+
+def sched_edit(where, mutate):
+    """Change one arm's schedule and re-seal its journal so only the schedule is inconsistent."""
+
+    def edit(files):
+        sched = dict(files[f"{where}/schedule.json"])
+        mutate(sched)
+        files[f"{where}/schedule.json"] = sched
+        journal_edit(
+            where, header=lambda h: h.update(schedule_sha256=overlay.sha(observe.encode(sched)))
+        )(files)
 
     return edit
 
@@ -675,6 +761,7 @@ MISSING = [
     ("qualification/pg/schedule.json", "is missing qualification/pg/schedule.json"),
     ("qualification/kafka/precommit-plan.json", "precommit-plan.json"),
     ("qualification/pg/arm.json", "is missing qualification/pg/arm.json"),
+    ("qualification/kafka/dispatch.jsonl", "is missing qualification/kafka/dispatch.jsonl"),
 ]
 
 
@@ -757,16 +844,85 @@ MISMATCHED = {
         "artifact name differs from its run and job",
     ),
     "schedule seed": (
-        deep("qualification/kafka/schedule.json", "seed", value=1),
-        "arm evidence differs from its sealed identity",
+        sched_edit(KAFKA, lambda sched: sched.update(seed=1)),
+        "arm schedule differs from the registered derivation",
     ),
     "schedule execution": (
-        deep("qualification/pg/schedule.json", "execution_id", value="j6-other"),
-        "arm evidence differs from its sealed identity",
+        sched_edit(PG, lambda sched: sched.update(execution_id="j6-other")),
+        "arm schedule differs from the registered derivation",
     ),
     "schedule campaign": (
-        deep("qualification/pg/schedule.json", "campaign", value="j6-other"),
-        "arm evidence differs from its sealed identity",
+        sched_edit(PG, lambda sched: sched.update(campaign="j6-other")),
+        "arm schedule differs from the registered derivation",
+    ),
+    "schedule cap": (
+        sched_edit(KAFKA, lambda sched: sched.update(cap=1)),
+        "arm schedule differs from the registered derivation",
+    ),
+    "schedule stop at origin": (
+        sched_edit(PG, lambda sched: sched.update(stop_ns=sched["origin_ns"])),
+        "arm schedule differs from the registered derivation",
+    ),
+    "schedule rate": (
+        sched_edit(PG, lambda sched: sched.update(rate="0.5")),
+        "arm schedule differs from the registered derivation",
+    ),
+    "schedule origin float": (
+        sched_edit(KAFKA, lambda sched: sched.update(origin_ns=float(ORIGIN_NS))),
+        "arm schedule differs from the registered derivation",
+    ),
+    "equivalence schema": (
+        deep("qualification/equivalence.json", "schema", value="j6.equivalence.v0"),
+        "equivalence record has the wrong schema",
+    ),
+    "equivalence status": (
+        deep("qualification/equivalence.json", "status", value="FAIL"),
+        "equivalence record is not a PASS",
+    ),
+    "equivalence arm id": (
+        deep("qualification/equivalence.json", "arms", "pg", "execution_id", value="j6-other"),
+        "equivalence record names other arms",
+    ),
+    "equivalence arm missing": (
+        lambda files: files["qualification/equivalence.json"]["arms"].pop("kafka"),
+        "equivalence record names other arms",
+    ),
+    "journal truncated": (
+        journal_edit(KAFKA, cut=lambda data: data[: data.index(b'"event":"precommit"') - 2]),
+        "sender journal is incomplete",
+    ),
+    "journal torn": (
+        journal_edit(PG, cut=lambda data: data[:-1]),
+        "sender journal is incomplete",
+    ),
+    "journal schedule digest": (
+        journal_edit(KAFKA, header=lambda h: h.update(schedule_sha256="0" * 64)),
+        "sender journal is not bound to its schedule",
+    ),
+    "journal execution": (
+        journal_edit(PG, header=lambda h: h.update(execution_id="j6-other")),
+        "sender journal is not bound to its schedule",
+    ),
+    "journal plan rows": (
+        journal_edit(
+            KAFKA,
+            header=lambda h: h["plan"]["rows"][0].update(
+                scheduled_ns=h["plan"]["rows"][0]["scheduled_ns"] + 1
+            ),
+        ),
+        "sender journal plan differs from the sealed workload",
+    ),
+    "journal seal digest": (
+        journal_edit(PG, seal=lambda seal: seal.update(sha256="0" * 64)),
+        "sender journal precommit does not seal its plan",
+    ),
+    "journal seal count": (
+        journal_edit(KAFKA, seal=lambda seal: seal.update(count=seal["count"] - 1)),
+        "sender journal precommit does not seal its plan",
+    ),
+    "plan record precommit": (
+        journal_edit(PG, record=lambda record: record["precommit"].update(sha256="1" * 64)),
+        "plan record precommit differs from the retained journal",
     ),
     "plan record": (
         deep("qualification/kafka/precommit-plan.json", "workload_sha256", value="3" * 64),
@@ -798,9 +954,30 @@ def test_failed_packets_need_only_the_evidence_they_hold(tmp_path, registration)
     quiet = drop("image-build.json", "image-inventory.json")
     campaign, _ = results.read_packet(packet(tmp_path / "a", registration, quiet, status="FAIL"))
     assert campaign["status"] == "FAIL"
-    one = drop("image-inventory.json")
-    with pytest.raises(ValueError, match="one image record without the other"):
-        results.read_packet(packet(tmp_path / "b", registration, one, status="FAIL"))
+    # A setup failure after a good build leaves the build record alone, and that is readable.
+    built = drop("image-inventory.json")
+    campaign, _ = results.read_packet(packet(tmp_path / "b", registration, built, status="FAIL"))
+    assert campaign["status"] == "FAIL"
+    with pytest.raises(ValueError, match="is missing image-inventory.json"):
+        results.read_packet(packet(tmp_path / "b2", registration, built))
+    # The node inventory is written after the build record, so it cannot stand alone.
+    inventory_only = drop("image-build.json")
+    with pytest.raises(ValueError, match="inventory without its build record"):
+        results.read_packet(packet(tmp_path / "b3", registration, inventory_only, status="FAIL"))
+    wrong_roles = deep("image-inventory.json", "extra", value=dict(BUILT))
+    with pytest.raises(ValueError, match="inventory roles differ"):
+        results.read_packet(packet(tmp_path / "b4", registration, wrong_roles, status="FAIL"))
+    # Each record that is present is still checked against the registration.
+    stale = deep("image-build.json", "registry_manifests", "runtime", "architecture", value="arm64")
+    with pytest.raises(ValueError, match="image inventory differs from the built runtime"):
+        results.read_packet(
+            packet(
+                tmp_path / "b5",
+                registration,
+                lambda f: (drop("image-inventory.json")(f), stale(f)),
+                status="FAIL",
+            )
+        )
     with pytest.raises(ValueError, match="image build record differs"):
         results.read_packet(
             packet(
@@ -1312,9 +1489,15 @@ def job_fixture(monkeypatch, tmp_path, registration):
         def __init__(self, *_args):
             self.events = []
 
+        namespace = None
+
         def build(self, head, recipe):
             self.events.append("build")
             raise RuntimeError("stop at build")
+
+        def teardown(self):
+            self.events.append("teardown")
+            return {"verified": True, "errors": [], "containers": [], "volumes": []}
 
     monkeypatch.setattr(hosted, "Cluster", Cluster)
     campaign = planning.plan(registration["campaign"], HEAD, "42", "qualification")
@@ -1375,3 +1558,244 @@ def test_run_arm_cannot_offer_without_a_sealed_precommit(monkeypatch, tmp_path, 
     )
     with pytest.raises(ValueError, match="changed after sealing"):
         job.check_identity(pair, arm, sched)
+
+
+def finish(job, monkeypatch, error):
+    """Finalize and package as `main` does, with the checkout's git history stubbed."""
+    monkeypatch.setattr(hosted, "command", lambda *_args, **_kwargs: b"f" * 40 + bytes([10]))
+    job.finalize(error)
+    archive = job.args.output.parent / "j6.zip"
+    hosted.package(job.args.output, archive, job.path)
+    return archive
+
+
+def failing_setup(monkeypatch, tmp_path, registration, reason):
+    """A job whose build succeeds and whose node setup then fails, run through `Job.run`."""
+    job, campaign = job_fixture(monkeypatch, tmp_path, registration)
+    record = evidence(registration)["image-build.json"]
+    job.cluster.build = lambda head, recipe: (dict(BUILT), record)
+
+    def setup(images, head):
+        raise RuntimeError(reason)
+
+    job.cluster.setup = setup
+    with pytest.raises(RuntimeError, match=reason):
+        job.run()
+    assert [p.name for p in job.path.iterdir() if p.name.startswith("image-")] == [
+        "image-build.json"
+    ]
+    return job
+
+
+def test_setup_failure_after_a_build_reads_back_as_a_failed_packet(
+    monkeypatch, tmp_path, registration
+):
+    reason = "J6 kind node creation failed"
+    job = failing_setup(monkeypatch, tmp_path / "a", registration, reason)
+    campaign, summary = results.read_packet(finish(job, monkeypatch, RuntimeError(reason)))
+    assert campaign["status"] == "FAIL" and campaign["stop"] == reason and summary == []
+    assert campaign["images"] == BUILT
+    report = results.results([(campaign, summary)])
+    assert report["invalid_or_unperformed"]["qualification"] == reason
+    # The same failure whose packet then exceeds the byte cap keeps its build record.
+    cap = 150_000
+    monkeypatch.setattr(hosted, "PACKET_CAP", cap)
+    monkeypatch.setattr(results, "PACKET_CAP", cap)
+    job = failing_setup(monkeypatch, tmp_path / "b", registration, reason)
+    stream = b"".join(hashlib.sha256(bytes([i % 251, i // 251])).digest() for i in range(12_000))
+    (job.path / "samples.bin").write_bytes(stream)
+    with pytest.raises(ValueError, match="compressed evidence budget stop"):
+        finish(job, monkeypatch, RuntimeError(reason))
+    campaign, summary = results.read_packet(tmp_path / "b" / "j6.zip")
+    assert campaign["status"] == "FAIL" and summary == []
+    assert campaign["stop"] == "J6 compressed evidence budget stop"
+    assert campaign["earlier_stop"] == reason
+    assert (
+        results.results([(campaign, summary)])["invalid_or_unperformed"]["qualification"]
+        == (campaign["stop"])
+    )
+
+
+@pytest.mark.parametrize("point", ["sidecar-write", "json-publish"])
+def test_interrupted_seal_publication_leaves_no_partial_seal(
+    monkeypatch, tmp_path, registration, point
+):
+    job, _ = job_fixture(monkeypatch, tmp_path, registration)
+    armed = {"on": True}
+    real_write, real_replace = Path.write_bytes, hosted.os.replace
+
+    def write_bytes(self, data):
+        if armed["on"] and self.name == "identity-precommit.sha256.partial":
+            raise InterruptedError("J6 runner signaled its stop")
+        return real_write(self, data)
+
+    def replace(source, target):
+        if armed["on"] and Path(target).name == "identity-precommit.json":
+            raise InterruptedError("J6 runner signaled its stop")
+        return real_replace(source, target)
+
+    if point == "sidecar-write":
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    else:
+        monkeypatch.setattr(hosted.os, "replace", replace)
+    with pytest.raises(InterruptedError):
+        job.run()
+    armed["on"] = False
+    assert job.identity is None
+    left = sorted(p.name for p in job.path.glob("identity-precommit.*"))
+    assert (
+        left
+        == {
+            "sidecar-write": ["identity-precommit.json.partial"],
+            "json-publish": ["identity-precommit.json.partial", "identity-precommit.sha256"],
+        }[point]
+    ), "the interruption left a different partial state than the one under test"
+    assert not (job.path / "identity-precommit.json").exists()
+    archive = finish(job, monkeypatch, InterruptedError("J6 runner signaled its stop"))
+    assert not list(job.path.glob("identity-precommit.*"))
+    campaign, summary = results.read_packet(archive)
+    assert campaign["identity_precommit_sha256"] is None and summary == []
+    assert campaign["status"] == "FAIL" and campaign["stop"] == "J6 runner signaled its stop"
+    assert job.cluster.events == ["teardown"]
+
+
+def smoke_run(monkeypatch, tmp_path, *, build=None, teardown=None, work_seconds=None):
+    """Run `j6_smoke.main` with a fake cluster and report what it did."""
+    seen = {"teardown": 0}
+
+    class FakeCluster:
+        images = {}
+
+        def __init__(self, *_args):
+            seen["cluster"] = self
+
+        def build(self, head, recipe):
+            return build()
+
+        def teardown(self):
+            seen["teardown"] += 1
+            return teardown() if teardown else {"verified": True, "errors": []}
+
+    monkeypatch.setattr(smoke, "Cluster", FakeCluster)
+    monkeypatch.setattr(
+        smoke,
+        "subprocess",
+        SimpleNamespace(run=lambda *_a, **_k: SimpleNamespace(stdout="f" * 40 + chr(10))),
+    )
+    output = tmp_path / "out" / "smoke.json"
+    argv = ["--scratch", str(tmp_path / "scratch"), "--output", str(output)]
+    if work_seconds is not None:
+        argv += ["--work-seconds", str(work_seconds)]
+    code = smoke.main(argv)
+    return code, seen, json.loads(output.read_bytes()), tmp_path / "scratch"
+
+
+def interrupted_build(exc):
+    def build():
+        raise exc
+
+    return build
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt(), SystemExit(2), RuntimeError("docker died")])
+def test_smoke_tears_down_and_reports_after_any_stop_during_the_build(monkeypatch, tmp_path, exc):
+    code, seen, report, scratch = smoke_run(monkeypatch, tmp_path, build=interrupted_build(exc))
+    assert code == 1 and seen["teardown"] == 1 and not scratch.exists()
+    assert report["status"] == "FAIL" and report["cleanup"]["verified"]
+    assert report["error"].startswith(type(exc).__name__)
+    assert report["campaign_ledger"] == "not counted"
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
+def test_smoke_signals_stop_the_work_and_still_clean_up(monkeypatch, tmp_path, name):
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    code, seen, report, _ = smoke_run(
+        monkeypatch, tmp_path, build=lambda: signal.raise_signal(getattr(signal, name))
+    )
+    assert code == 1 and seen["teardown"] == 1 and report["status"] == "FAIL"
+    assert report["error"] == f"SmokeStop: J6 smoke stopped by {name}"
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+
+
+def test_smoke_report_survives_a_failing_or_unverified_teardown(monkeypatch, tmp_path):
+    def raising():
+        raise OSError("kind delete failed")
+
+    code, seen, report, _ = smoke_run(
+        monkeypatch, tmp_path / "a", build=interrupted_build(KeyboardInterrupt()), teardown=raising
+    )
+    assert code == 1 and seen["teardown"] == 1 and report["status"] == "FAIL"
+    assert report["cleanup"]["verified"] is False
+    assert "kind delete failed" in report["cleanup"]["errors"][0]
+    code, _, report, _ = smoke_run(
+        monkeypatch,
+        tmp_path / "b",
+        build=interrupted_build(KeyboardInterrupt()),
+        teardown=lambda: {"verified": False, "errors": ["residual container"]},
+    )
+    assert code == 1 and report["status"] == "FAIL"
+    # An unverified teardown fails the smoke even when the work itself finished.
+    code, _, report, _ = smoke_run(
+        monkeypatch,
+        tmp_path / "c",
+        build=interrupted_build(RuntimeError("x")),
+        teardown=lambda: {"verified": False, "errors": []},
+    )
+    assert report["status"] == "FAIL" and report["error"] == "RuntimeError: x"
+
+
+def test_smoke_signal_during_teardown_does_not_abort_it(monkeypatch, tmp_path):
+    def teardown():
+        signal.raise_signal(signal.SIGTERM)
+        return {"verified": True, "errors": []}
+
+    code, seen, report, _ = smoke_run(
+        monkeypatch,
+        tmp_path,
+        build=interrupted_build(RuntimeError("stop")),
+        teardown=teardown,
+    )
+    assert seen["teardown"] == 1 and report["cleanup"]["verified"] and code == 1
+
+
+def test_smoke_work_budget_leaves_cleanup_time_inside_the_job_cap():
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/j6.yml").read_text(
+        encoding="utf-8"
+    )
+    smoke_job = wf.split("  build-smoke:", 1)[1].split("  hosted:", 1)[0]
+    assert f"timeout-minutes: {smoke.JOB_CAP_SECONDS // 60}" in smoke_job
+    assert smoke.WORK_SECONDS + 3 * 60 <= smoke.JOB_CAP_SECONDS
+    # The report is uploaded however the smoke step ended.
+    upload = smoke_job.split("Retain the smoke record", 1)[1]
+    assert "if: always()" in upload.split("uses:", 1)[0] and "smoke.json" in upload
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="POSIX interval timers")
+def test_smoke_work_budget_interrupts_a_blocked_step(monkeypatch, tmp_path):
+    def slow():
+        time.sleep(30)
+
+    started = time.monotonic()
+    code, seen, report, _ = smoke_run(monkeypatch, tmp_path, build=slow, work_seconds=1)
+    assert time.monotonic() - started < 20 and code == 1 and seen["teardown"] == 1
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGALRM"
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_pull_request_filter_covers_every_staged_build_input():
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/j6.yml").read_text(
+        encoding="utf-8"
+    )
+    block = wf.split("  pull_request:", 1)[1].split("  workflow_dispatch:", 1)[0]
+    filters = [line.strip()[2:].strip("'") for line in block.splitlines() if "- '" in line]
+
+    def covered(path):
+        return (
+            path in filters
+            or f"{path}/**" in filters
+            or any(f.endswith("/**") and path.startswith(f[:-2]) for f in filters)
+        )
+
+    inputs = [*planning.BUILD_PATHS, "deploy/k8s/kind-cluster.yaml", "deploy/k8s/tools.lock.json"]
+    assert [path for path in inputs if not covered(path)] == []
+    assert not covered("docs/unrelated.md")

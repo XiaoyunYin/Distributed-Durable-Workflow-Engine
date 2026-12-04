@@ -5,13 +5,18 @@ on:
   pull_request:
     paths:
       - '.github/workflows/j6.yml'
-      - 'cmd/j6-witness/**'
       - 'deploy/j6/**'
       - 'deploy/k8s/tools.lock.json'
+      - 'deploy/k8s/kind-cluster.yaml'
       - '.dockerignore'
+      - 'go.mod'
+      - 'go.sum'
       - 'requirements-worker.txt'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'migrations/**'
+      - 'python/**'
       - 'scripts/j6_*.py'
-      - 'python/workers/j6.py'
       - 'tests/test_j6_*.py'
       - 'experiments/portfolio/backlog-recovery/protocol.md'
   workflow_dispatch:

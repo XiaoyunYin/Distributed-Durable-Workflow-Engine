@@ -17,10 +17,13 @@ from j6_plan import (
     check_registration,
     pair_dir,
     plan,
+    planned_rows,
     require,
+    schedule,
 )
 
 ROOT = "experiments/portfolio/backlog-recovery"
+PLAN_FIELDS = ("workflow_id", "key", "activity", "scheduled_ns", "request")
 EXPECTED = {
     "qualification": ["qualification"],
     **{f"outage-{i}": ["outage"] for i in range(1, 4)},
@@ -74,7 +77,7 @@ def verify_identity(archive, base, campaign, summary):
     cannot supply the derivation it is checked against.
     """
     registration = campaign["registration"]
-    check_registration(registration)
+    grid = check_registration(registration)["selected"]
     require(
         campaign["head"] == registration["head"],
         "J6 packet head differs from the registered reviewed head",
@@ -89,6 +92,10 @@ def verify_identity(archive, base, campaign, summary):
         member = str(base / name)
         require(member in names or not required, f"J6 packet is missing {name}")
         return json.loads(archive.read(member)) if member in names else None
+
+    def member_bytes(name):
+        require(str(base / name) in names, f"J6 packet is missing {name}")
+        return archive.read(str(base / name))
 
     sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
     if campaign.get("identity_precommit_sha256") is None:
@@ -142,16 +149,23 @@ def verify_identity(archive, base, campaign, summary):
             "J6 packet summary differs from the sealed pairs",
         )
         for pair in precommit["pairs"]:
-            verify_pair(campaign, pair, precommit, summary, base, load)
+            verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, grid)
 
 
 def verify_images(campaign, registration, load, passed):
-    """Cross-check the retained build and node inventory with the registration."""
+    """Cross-check the retained build and node inventory with the registration.
+
+    A PASS packet holds both records. A FAIL packet holds whatever the run
+    reached: the build record alone when setup failed after the build, both
+    when the run failed later, and each is checked against the registration.
+    The node inventory is only ever written after a build record, so it cannot
+    stand without one.
+    """
     build = load("image-build.json", passed)
     inventory = load("image-inventory.json", passed)
     require(
-        (build is None) == (inventory is None),
-        "J6 packet holds one image record without the other",
+        build is not None or inventory is None,
+        "J6 packet holds a node inventory without its build record",
     )
     images = campaign.get("images")
     if images is not None:
@@ -168,26 +182,54 @@ def verify_images(campaign, registration, load, passed):
         and {role: t["ref"] for role, t in build["targets"].items()} == images,
         "J6 image build record differs from the registration",
     )
+    require(
+        inventory is None or set(inventory) == set(images),
+        "J6 node inventory roles differ from the built images",
+    )
     for role, ref in images.items():
         manifest = build["registry_manifests"][role]
-        node = inventory[role]
         require(
             manifest["media_type"] in PLATFORM_MANIFESTS
             and manifest["manifest_sha256"] == ref.split("@")[1]
-            and (manifest["os"], manifest["architecture"]) == ("linux", "amd64")
-            and node["image"] == ref
-            and node["manifest"]["config"]["digest"] == manifest["config_digest"]
-            and node["config"]["config"]["Labels"]["org.opencontainers.image.revision"]
-            == campaign["head"],
+            and (manifest["os"], manifest["architecture"]) == ("linux", "amd64"),
             f"J6 image inventory differs from the built {role} image",
         )
+        if inventory is not None:
+            node = inventory[role]
+            require(
+                node["image"] == ref
+                and node["manifest"]["config"]["digest"] == manifest["config_digest"]
+                and node["config"]["config"]["Labels"]["org.opencontainers.image.revision"]
+                == campaign["head"],
+                f"J6 image inventory differs from the built {role} image",
+            )
 
 
-def verify_pair(campaign, pair, precommit, summary, base, load):
-    """Each arm's retained schedule, plan and summary, and the pair's equivalence record."""
+def verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, grid):
+    """Each arm's retained schedule, sender journal and summary, and the pair's equivalence record.
+
+    The schedule is derived again from the recorded origin and the registered
+    rate screen and compared whole, and the sender's precommit is replayed from
+    the retained journal instead of trusting the copy in the plan record.
+    """
     folder = PurePosixPath(pair_dir(campaign["job"], pair))
     (row,) = [r for r in summary if (r["cell"], r["repeat"]) == (pair["cell"], pair["repeat"])]
     equivalence = load(str(folder / "equivalence.json"), True)
+    arms = equivalence.get("arms")
+    require(
+        equivalence.get("schema") == "j6.equivalence.v1",
+        f"J6 pair equivalence record has the wrong schema: {folder}",
+    )
+    require(
+        equivalence.get("status") == "PASS",
+        f"J6 pair equivalence record is not a PASS: {folder}",
+    )
+    require(
+        isinstance(arms, dict)
+        and {name: (a.get("arm"), a.get("execution_id")) for name, a in arms.items()}
+        == {a["arm"]: (a["arm"], a["execution_id"]) for a in pair["arms"]},
+        f"J6 pair equivalence record names other arms than the sealed pair: {folder}",
+    )
     require(
         equivalence["post_run"]["workload_sha256"] == pair["planned_sha256"],
         f"J6 pair equivalence record differs from the sealed digest: {folder}",
@@ -196,17 +238,65 @@ def verify_pair(campaign, pair, precommit, summary, base, load):
         where = folder / arm["arm"]
         sched = load(str(where / "schedule.json"), True)
         plan_record = load(str(where / "precommit-plan.json"), True)
+        origin = sched.get("origin_ns")
         require(
-            all(
-                sched[name] == pair[name]
-                for name in ("cell", "workload_id", "seed", "namespace", "count", "rate")
-            )
-            and sched["campaign"] == precommit["campaign_id"]
-            and sched["execution_id"] == arm["execution_id"]
-            and plan_record["workload_sha256"] == pair["planned_sha256"]
+            type(origin) is int
+            and sched == schedule(precommit["campaign_id"], pair, arm, grid, origin),
+            f"J6 arm schedule differs from the registered derivation: {where}",
+        )
+        require(
+            plan_record["workload_sha256"] == pair["planned_sha256"]
             and load(str(where / "arm.json"), True) == row[arm["arm"]],
             f"J6 arm evidence differs from its sealed identity: {where}",
         )
+        verify_journal(
+            member_bytes(str(where / "dispatch.jsonl")),
+            member_bytes(str(where / "schedule.json")),
+            plan_record,
+            pair,
+            arm,
+            sched,
+            where,
+        )
+
+
+def verify_journal(journal, schedule_raw, plan_record, pair, arm, sched, where):
+    """The retained sender journal holds the sealed plan and the precommit the record cites."""
+    lines = journal.splitlines(keepends=True)
+    count = sched["count"]
+    require(
+        journal.endswith(bytes([10])) and len(lines) > count + 1,
+        f"J6 sender journal is incomplete: {where}",
+    )
+    rows = [json.loads(line) for line in lines]
+    header, seal = rows[0], rows[count + 1]
+    require(
+        header["event"] == "plan"
+        and header["schedule_sha256"] == sha(schedule_raw)
+        and header["execution_id"] == arm["execution_id"],
+        f"J6 sender journal is not bound to its schedule: {where}",
+    )
+    require(
+        [
+            {
+                name: r[name]
+                for name in ("workflow_id", "key", "activity", "scheduled_ns", "request")
+            }
+            for r in header["plan"]["rows"]
+        ]
+        == planned_rows(pair, count, sched["rate"]),
+        f"J6 sender journal plan differs from the sealed workload: {where}",
+    )
+    require(
+        seal["event"] == "precommit"
+        and seal["count"] == count
+        and seal["sha256"] == sha(b"".join(lines[: count + 1])),
+        f"J6 sender journal precommit does not seal its plan: {where}",
+    )
+    require(
+        plan_record["precommit"] == seal,
+        f"J6 plan record precommit differs from the retained journal: {where}",
+    )
 
 
 def envelope(pairs, key):
