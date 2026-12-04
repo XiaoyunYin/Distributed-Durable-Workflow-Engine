@@ -25,6 +25,45 @@ type PromotionState struct {
 	Claim          *restoreledger.ClaimRef `json:"claim,omitempty"`
 	ResultRecorded bool                    `json:"result_recorded"`
 	RowsSHA        string                  `json:"scope_rows_sha256"`
+	WorkerRows     *WorkerRows             `json:"worker_rows,omitempty"`
+}
+
+// WorkerRows fingerprints all attempt and result evidence rows tied to claims
+// in the scoped workflow and node, including retired claims.
+type WorkerRows struct {
+	Attempts []WorkerRow `json:"attempts"`
+	Results  []WorkerRow `json:"results"`
+}
+
+type WorkerRow struct {
+	Claim          restoreledger.ClaimRef `json:"claim"`
+	RowsSHA        string                 `json:"row_sha256"`
+	ResultRecorded bool                   `json:"result_recorded,omitempty"`
+}
+
+func promotionWorkerRows(s sample) (*WorkerRows, error) {
+	out := &WorkerRows{Attempts: []WorkerRow{}, Results: []WorkerRow{}}
+	for _, relation := range []struct {
+		name string
+		rows *[]WorkerRow
+	}{{"attempts", &out.Attempts}, {"result_evidence", &out.Results}} {
+		var rows []json.RawMessage
+		if err := json.Unmarshal(s.Rows[relation.name], &rows); err != nil {
+			return nil, err
+		}
+		for _, raw := range rows {
+			var a Attempt
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			if a.Node != s.Scope.Node || a.Iteration != s.Scope.Iteration || a.TokenSHA == "" {
+				continue
+			}
+			*relation.rows = append(*relation.rows, WorkerRow{Claim: a.ref(), RowsSHA: restoreledger.SHA256(raw),
+				ResultRecorded: a.State == state.AttemptSucceeded && hasResult(a.Result)})
+		}
+	}
+	return out, nil
 }
 
 // ObservePromotion reads through the same independent SQL snapshot as J7.
@@ -48,6 +87,10 @@ func (p *Probe) ObservePromotion(ctx context.Context, scope Scope, db Database) 
 	}
 	out = PromotionState{Scope: scope, Database: db, StartedNS: s.StartedNS, CompletedNS: s.CompletedNS,
 		DBTime: s.DBTime, Lease: l.ref(scope.Partition), Expires: l.Expires, Revision: w.Revision, RowsSHA: restoreledger.SHA256(rows)}
+	out.WorkerRows, err = promotionWorkerRows(s)
+	if err != nil {
+		return out, err
+	}
 	attempts, err := s.attempts()
 	if err != nil || len(attempts) == 0 {
 		return out, err
@@ -124,7 +167,7 @@ func (p *Probe) AcquirePromotionLeaseUsing(ctx context.Context, scope Scope, aut
 		return none, errors.Join(errors.New("promotion lease still held"),
 			op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Rejected, Code: "LEASE_HELD"}, l))
 	}
-	ref := restoreledger.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
+	ref := restoreledger.LeaseRef(l.Ref())
 	return l, op.repositoryOutcome(restoreledger.Outcome{Disposition: restoreledger.Acknowledged, DurableID: scope.Workflow, Lease: &ref}, l)
 }
 

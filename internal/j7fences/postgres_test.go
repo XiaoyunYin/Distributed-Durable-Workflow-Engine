@@ -51,7 +51,7 @@ func TestPostgresFenceScopeSnapshots(t *testing.T) {
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		ref := state.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
+		ref := l.Ref()
 		if err := store.ReleaseLease(cleanup, ref); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
 			t.Errorf("release PostgreSQL fixture lease: %v", err)
 		}

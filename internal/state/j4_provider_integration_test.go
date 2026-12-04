@@ -26,8 +26,8 @@ func TestPostgresJ4ProviderBudgetAcrossClaims(t *testing.T) {
 	defer store.Close()
 	var empty bool
 	requireJ4DB(t, store.pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM engine.workflow_executions)
-		AND NOT EXISTS(SELECT 1 FROM engine.schema_migrations WHERE version >= 25)
-		AND EXISTS(SELECT 1 FROM engine.schema_migrations WHERE version = 23)`).Scan(&empty))
+		AND NOT EXISTS(SELECT 1 FROM engine.schema_migrations WHERE version IN (24, 25, 26))
+		AND EXISTS(SELECT 1 FROM engine.schema_migrations WHERE version = 27)`).Scan(&empty))
 	if !empty {
 		t.Fatal("J4 integration requires an empty base-profile database")
 	}

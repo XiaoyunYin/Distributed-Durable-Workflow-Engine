@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"durable-agent-execution-engine/internal/restoreledger"
 )
 
 type LifecycleIdentity struct {
@@ -84,6 +86,7 @@ type LifecycleHistory struct {
 	Receipt        string            `json:"receipt"`
 	Partition      int               `json:"partition"`
 	Owner          string            `json:"owner"`
+	LeaseNonce     string            `json:"lease_nonce,omitempty"`
 	Epoch          int64             `json:"epoch"`
 	Revision       int64             `json:"revision"`
 }
@@ -144,6 +147,7 @@ type LifecycleLease struct {
 	Kind        string  `json:"kind"`
 	Partition   int     `json:"partition"`
 	Owner       string  `json:"owner"`
+	LeaseNonce  string  `json:"lease_nonce,omitempty"`
 	Epoch       int64   `json:"epoch"`
 	Session     string  `json:"session"`
 	Transaction string  `json:"transaction"`
@@ -191,19 +195,23 @@ func DecodeLifecycle(data []byte, target any) error {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return fmt.Errorf("lifecycle trailing JSON")
 	}
-	if err := lifecycleShape(raw, reflect.TypeOf(target).Elem()); err != nil {
+	var nonce bool
+	if obj, ok := raw.(map[string]any); ok {
+		nonce = obj["schema"] == "dur053.k4-timeline.v2" || obj["schema"] == "dur053.k4-lease-audit.v2"
+	}
+	if err := lifecycleShape(raw, reflect.TypeOf(target).Elem(), nonce); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	return dec.Decode(target)
 }
-func lifecycleShape(raw any, typ reflect.Type) error {
+func lifecycleShape(raw any, typ reflect.Type, nonce bool) error {
 	if typ.Kind() == reflect.Pointer {
 		if raw == nil {
 			return nil
 		}
-		return lifecycleShape(raw, typ.Elem())
+		return lifecycleShape(raw, typ.Elem(), nonce)
 	}
 	if raw == nil {
 		return fmt.Errorf("lifecycle null required field")
@@ -214,17 +222,29 @@ func lifecycleShape(raw any, typ reflect.Type) error {
 		if !ok {
 			return fmt.Errorf("lifecycle object required")
 		}
-		if len(obj) != typ.NumField() {
+		fields := typ.NumField()
+		history := typ == reflect.TypeFor[LifecycleHistory]()
+		lease := typ == reflect.TypeFor[LifecycleLease]()
+		if !nonce && (history || lease) {
+			fields--
+		}
+		if len(obj) != fields {
 			return fmt.Errorf("lifecycle unknown or missing fields")
 		}
 		for i := 0; i < typ.NumField(); i++ {
 			f := typ.Field(i)
-			name := f.Tag.Get("json")
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "lease_nonce" && !nonce && (history || lease) {
+				continue
+			}
 			v, ok := obj[name]
 			if !ok {
 				return fmt.Errorf("lifecycle missing %s", name)
 			}
-			if err := lifecycleShape(v, f.Type); err != nil {
+			if nonce && name == "lease_nonce" && history && v == nil {
+				continue
+			}
+			if err := lifecycleShape(v, f.Type, nonce); err != nil {
 				return err
 			}
 		}
@@ -234,7 +254,7 @@ func lifecycleShape(raw any, typ reflect.Type) error {
 			return fmt.Errorf("lifecycle array required")
 		}
 		for _, r := range rows {
-			if err := lifecycleShape(r, typ.Elem()); err != nil {
+			if err := lifecycleShape(r, typ.Elem(), nonce); err != nil {
 				return err
 			}
 		}
@@ -261,7 +281,9 @@ func CheckLifecycle(t LifecycleTimeline, audit LifecycleLeaseAudit) LifecycleRep
 	r := LifecycleReport{Schema: "dur053.k4-checker.v1", Complete: true, Violations: []string{}, Intervals: []LifecycleInterval{}}
 	fail := func(s string) { r.Violations = append(r.Violations, s) }
 	missing := func(s string) { r.Complete = false; fail(s) }
-	if t.Schema != "dur053.k4-timeline.v1" || audit.Schema != "dur053.k4-lease-audit.v1" || audit.Episode != t.Episode || t.Namespace == "" {
+	nonce := t.Schema == "dur053.k4-timeline.v2" && audit.Schema == "dur053.k4-lease-audit.v2"
+	legacy := t.Schema == "dur053.k4-timeline.v1" && audit.Schema == "dur053.k4-lease-audit.v1"
+	if (!nonce && !legacy) || audit.Episode != t.Episode || t.Namespace == "" {
 		missing("lifecycle schema or episode mismatch")
 	}
 	if len(t.Sessions) == 0 {
@@ -487,7 +509,7 @@ func CheckLifecycle(t LifecycleTimeline, audit LifecycleLeaseAudit) LifecycleRep
 	sort.Slice(leases, func(i, j int) bool { return leases[i].Order < leases[j].Order })
 	leaseOrders := map[int64]bool{}
 	for _, l := range leases {
-		if l.Order <= 0 || leaseOrders[l.Order] || l.Owner == "" || l.Epoch <= 0 || l.Transaction == "" {
+		if l.Order <= 0 || leaseOrders[l.Order] || l.Owner == "" || l.Epoch <= 0 || l.Transaction == "" || nonce && !restoreledger.IsLeaseNonce(l.LeaseNonce) || legacy && l.LeaseNonce != "" {
 			missing("lifecycle lease order incomplete")
 		}
 		leaseOrders[l.Order] = true
@@ -499,6 +521,10 @@ func CheckLifecycle(t LifecycleTimeline, audit LifecycleLeaseAudit) LifecycleRep
 		}
 	}
 	for _, h := range history {
+		if nonce && h.Owner != "" && !restoreledger.IsLeaseNonce(h.LeaseNonce) ||
+			(legacy || h.Owner == "") && h.LeaseNonce != "" {
+			missing("lifecycle history lease nonce invalid")
+		}
 		if h.Owner == "" {
 			if h.Kind == "transition" || h.Kind == "terminal" {
 				missing("lifecycle owner-authorized transition lacks owner")
@@ -510,7 +536,7 @@ func CheckLifecycle(t LifecycleTimeline, audit LifecycleLeaseAudit) LifecycleRep
 		var release *LifecycleLease
 		for j := range leases {
 			l := &leases[j]
-			if l.Partition == h.Partition && l.Order <= h.Order && l.Owner == h.Owner && l.Epoch == h.Epoch {
+			if l.Partition == h.Partition && l.Order <= h.Order && l.Owner == h.Owner && l.Epoch == h.Epoch && l.LeaseNonce == h.LeaseNonce {
 				if l.Kind == "acquire" {
 					matching = l
 				} else if l.Kind == "release" {
@@ -526,7 +552,7 @@ func CheckLifecycle(t LifecycleTimeline, audit LifecycleLeaseAudit) LifecycleRep
 		if matching == nil || (newest != nil && h.Epoch > newest.Epoch) {
 			missing("lifecycle owner acquisition missing")
 		}
-		if newest != nil && (h.Epoch < newest.Epoch || h.Owner != newest.Owner) {
+		if newest != nil && (h.Epoch < newest.Epoch || h.Owner != newest.Owner || h.LeaseNonce != newest.LeaseNonce) {
 			r.SupersededTransitions++
 		} else if release != nil && (matching == nil || release.Order > matching.Order) {
 			r.SupersededTransitions++

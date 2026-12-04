@@ -26,6 +26,11 @@ import (
 
 func k6TestDatabase(t *testing.T) (*pgx.Conn, string) {
 	t.Helper()
+	return k6TestDatabaseWithMigrations(t, migrations.SQL)
+}
+
+func k6TestDatabaseWithMigrations(t *testing.T, schema fs.FS) (*pgx.Conn, string) {
+	t.Helper()
 	if os.Getenv("DURABLE_RUN_INTEGRATION") != "1" && os.Getenv("DURABLE_REQUIRE_DATABASE") != "1" {
 		t.Skip("PostgreSQL integration requires DURABLE_RUN_INTEGRATION=1 or service CI")
 	}
@@ -46,7 +51,7 @@ func k6TestDatabase(t *testing.T) (*pgx.Conn, string) {
 			Host: "127.0.0.1:" + port, Path: "/" + values["POSTGRES_DB"], RawQuery: "sslmode=disable",
 		}).String()
 	}
-	return isolatedK6Database(t, raw, migrations.SQL)
+	return isolatedK6Database(t, raw, schema)
 }
 
 func isolatedK6Database(t *testing.T, raw string, migrations fs.FS) (*pgx.Conn, string) {
@@ -132,9 +137,10 @@ func seedK6Postgres(t *testing.T, conn *pgx.Conn) {
 		       CASE WHEN i>1 THEN 'RUNNABLE' END, CASE WHEN i=1001 THEN 'SUCCEEDED' ELSE 'RUNNABLE' END,
 		       CASE WHEN i=1 THEN 'WORKFLOW_CREATED' ELSE 'WORKFLOW_ADVANCED' END, CASE WHEN i>1 THEN 1 END
 		FROM generate_series(1,1001) i;
-		INSERT INTO engine.k4_audit(kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at)
+		INSERT INTO engine.k4_audit(kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at,lease_nonce)
 		SELECT 'history',created_at,0,CASE WHEN scheduler_epoch IS NULL THEN '' ELSE 'owner' END,COALESCE(scheduler_epoch,0),
-		       'session','uid','container',(revision+10)::text,transition_id,clock_timestamp()
+		       'session','uid','container',(revision+10)::text,transition_id,clock_timestamp(),
+		       CASE WHEN scheduler_epoch IS NOT NULL THEN '57fff958-feda-4c33-83aa-7b5daa7d90cb'::uuid END
 		FROM engine.transition_history ORDER BY revision;
 		INSERT INTO engine.outbox(event_id,workflow_id,aggregate_revision,event_type,payload)
 		VALUES (md5('outbox1')::uuid,'dur053-fixture-warmup-530001-000000',1,'workflow.created','{}');

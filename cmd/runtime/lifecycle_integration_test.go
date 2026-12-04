@@ -136,12 +136,12 @@ func TestK1RuntimeSignalCompetingAcquisition(t *testing.T) {
 					t.Fatalf("runtime exited before acquisition: %v %s", err, output.String())
 				default:
 				}
-				var owner *string
-				if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text,epoch FROM engine.partition_leases WHERE partition_id=$1`, int16(part)).Scan(&owner, &epoch); err != nil {
+				var owner, nonce *string
+				if err := store.Pool().QueryRow(ctx, `SELECT owner_id::text,epoch,lease_nonce::text FROM engine.partition_leases WHERE partition_id=$1`, int16(part)).Scan(&owner, &epoch, &nonce); err != nil {
 					t.Fatal(err)
 				}
-				if owner != nil {
-					childLease = state.LeaseRef{PartitionID: int16(part), OwnerID: *owner, Epoch: epoch}
+				if owner != nil && nonce != nil {
+					childLease = state.LeaseRef{PartitionID: int16(part), OwnerID: *owner, Epoch: epoch, LeaseNonce: *nonce}
 					break
 				}
 				if time.Now().After(deadline) {
@@ -198,7 +198,7 @@ func TestK1RuntimeSignalCompetingAcquisition(t *testing.T) {
 					if next.Epoch <= epoch {
 						t.Fatal("competing acquisition did not advance epoch")
 					}
-					_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: next.PartitionID, OwnerID: next.OwnerID, Epoch: next.Epoch})
+					_ = store.ReleaseLease(ctx, next.Ref())
 					position := -1
 					for _, phase := range []string{"readiness_503", "scheduler", "relay_and_listener", "ingestor", "http_drain", "store_close"} {
 						next := strings.Index(output.String(), "phase="+phase)

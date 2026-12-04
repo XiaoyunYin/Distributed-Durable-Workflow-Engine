@@ -250,7 +250,8 @@ func writeConfirmationFixture(t *testing.T, cfg k6live.Config, arrivals *k6v1.Ar
 }
 
 const fixtureAuthorityOwner = `SET LOCAL durable.k4_owner = '` + captureOwnerID + `';
-	SET LOCAL durable.k6_owner_partition = '0'; SET LOCAL durable.k6_owner_epoch = '1';`
+	SET LOCAL durable.k6_owner_partition = '0'; SET LOCAL durable.k6_owner_epoch = '1';
+		SELECT set_config('durable.k4_lease_nonce', lease_nonce::text, true) FROM engine.partition_leases WHERE partition_id=0;`
 
 func seedConfirmationDispatch(t *testing.T, db *pgx.Conn) *k6v1.BrokerCopy {
 	t.Helper()
@@ -386,9 +387,9 @@ func seedAuthorityClaim(t *testing.T, db *pgx.Conn, item k6v1.Submission, propos
 		SET durable.k4_campaign='on'; SET durable.k4_session='session'; SET durable.k4_pod_uid='uid';
 		SET durable.k4_container_id='container'; SET durable.k6_capture='on';
 		BEGIN;
-		UPDATE engine.partition_leases SET owner_id='`+captureOwnerID+`',epoch=1,lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
-		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id)
-		VALUES ('acquire',0,'`+captureOwnerID+`',1,'session','uid','container'); COMMIT;`)
+		UPDATE engine.partition_leases SET owner_id='`+captureOwnerID+`', lease_nonce = gen_random_uuid(),epoch=1,lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
+		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id,lease_nonce)
+		VALUES ('acquire',0,'`+captureOwnerID+`',1,'session','uid','container',(SELECT lease_nonce FROM engine.partition_leases WHERE partition_id=0)); COMMIT;`)
 	execK6SQL(t, db, `BEGIN; INSERT INTO engine.workflow_executions
 		(workflow_id,namespace,submission_key,submission_payload_hash,definition_id,definition_version,partition_id,state,revision)
 		VALUES ($1,'episode',$1,$2,'definition',1,0,'RUNNABLE',1);

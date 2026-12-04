@@ -87,9 +87,11 @@ type dryPlan struct {
 	Admission             string                      `json:"admission"`
 	QualificationForecast int                         `json:"qualification_forecast_min"`
 	MeasurementForecast   int                         `json:"measurement_forecast_min"`
+	LostTakeoverForecast  int                         `json:"lost_takeover_forecast_min"`
 	Cap                   int                         `json:"job_cap_min"`
 	Qualification         []j10promotion.TopologyPlan `json:"qualification"`
 	Measurement           []j10promotion.TopologyPlan `json:"measurement"`
+	LostTakeover          []j10promotion.TopologyPlan `json:"lost_takeover"`
 }
 
 func dryRun(root string, admission error, out io.Writer) error {
@@ -104,23 +106,27 @@ func dryRun(root string, admission error, out io.Writer) error {
 	if admission != nil {
 		report.Admission = admission.Error()
 	}
-	for _, qualification := range []bool{true, false} {
-		n, err := j10promotion.Forecast(qualification, false, 0, 0, j10promotion.Minutes{})
+	for _, mode := range []string{j10promotion.ModeQualification, j10promotion.ModeMeasurement, j10promotion.ModeLostTakeover} {
+		cells := j10promotion.CampaignCells(mode)
+		n, err := j10promotion.Forecast(cells, false, 0, 0, j10promotion.Minutes{})
 		if err != nil {
 			return err
 		}
 		var plans []j10promotion.TopologyPlan
-		for _, c := range j10promotion.Cells(qualification) {
+		for _, c := range cells {
 			p, err := j10promotion.PlanTopology(t, c, "/run/j10/private")
 			if err != nil {
 				return err
 			}
 			plans = append(plans, p)
 		}
-		if qualification {
+		switch mode {
+		case j10promotion.ModeQualification:
 			report.QualificationForecast, report.Qualification = n, plans
-		} else {
+		case j10promotion.ModeMeasurement:
 			report.MeasurementForecast, report.Measurement = n, plans
+		case j10promotion.ModeLostTakeover:
+			report.LostTakeoverForecast, report.LostTakeover = n, plans
 		}
 	}
 	enc := json.NewEncoder(out)

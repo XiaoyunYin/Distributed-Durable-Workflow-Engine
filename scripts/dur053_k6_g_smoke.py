@@ -518,7 +518,7 @@ class Episode(Matrix):
         component_list = components(objects, self.database)
         self.manifest = {
             **self.binding,
-            "schema": "dur053.k6-evidence.v1",
+            "schema": "dur053.k6-evidence.v2",
             "campaign": "g2c-engineering",
             "job": "k6-phase-g-smoke",
             "run_id": os.environ["GITHUB_RUN_ID"],

@@ -84,7 +84,7 @@ func main() {
 		panic(fmt.Sprintf("acquire fixture lease: acquired=%v err=%v", acquired, err))
 	}
 	defer func() {
-		_ = store.ReleaseLease(context.Background(), state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(context.Background(), lease.Ref())
 	}()
 
 	fields := map[string]any{
@@ -129,7 +129,7 @@ func main() {
 	}
 	if *caseID == "F10-timer-join" {
 		if _, err := store.ScheduleTimer(ctx, state.ScheduleTimerInput{
-			Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflowID, NodeID: "root", Iteration: 0, ExpectedRevision: 1,
 			Delay: -time.Second, Purpose: "WORKFLOW_TIMER", ActorID: "m5-campaign",
 		}); err != nil {
@@ -141,7 +141,7 @@ func main() {
 		}
 		nodeState := state.StateRunnable
 		if err := store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{
-			Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflowID, ExpectedRevision: workflow.Revision, NewState: state.StateRunnable,
 			ActorID: "m5-campaign", Reason: "TIMER_DUE", NodeID: "root", Iteration: 0, NodeState: &nodeState,
 		}); err != nil {
@@ -184,7 +184,7 @@ func main() {
 				panic(err)
 			}
 			if _, err := store.ApplyCancellationRequest(ctx,
-				state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+				lease.Ref(),
 				request.RequestID, "m5-campaign"); err != nil {
 				panic(err)
 			}
@@ -207,7 +207,7 @@ func main() {
 		return
 	}
 	if err := store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{
-		Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		Lease:      lease.Ref(),
 		WorkflowID: workflowID, ExpectedRevision: 1, NewState: state.StateWaitingActivity,
 		ActorID: "m5-campaign", Reason: "M5_FIXTURE_ACTIVITY", NodeID: "root", Iteration: 0,
 		NodeState: func() *state.WorkflowState { value := state.StateWaitingActivity; return &value }(),
@@ -219,7 +219,7 @@ func main() {
 		panic(err)
 	}
 	_, err = store.CreateAttempt(ctx, state.AttemptInput{
-		Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		Lease:      lease.Ref(),
 		WorkflowID: workflowID, NodeID: "root", Iteration: 0, ExpectedRevision: workflow.Revision,
 		EffectClass: effectClass, LogicalEffectKey: func() string {
 			if effectClass != state.EffectPure {
@@ -238,7 +238,7 @@ func main() {
 	}
 	fields["durable_attempt_number"] = claim.AttemptNumber
 	if *caseID == "F08-lease-fence" {
-		if err := store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil {
+		if err := store.ReleaseLease(ctx, lease.Ref()); err != nil {
 			panic(err)
 		}
 		takeover, tookOver, err := store.AcquireLease(ctx, lease.PartitionID, state.NewID(), time.Minute)
@@ -246,7 +246,7 @@ func main() {
 			panic(fmt.Sprintf("take over fixture lease: acquired=%v err=%v", tookOver, err))
 		}
 		defer func() {
-			_ = store.ReleaseLease(context.Background(), state.LeaseRef{PartitionID: takeover.PartitionID, OwnerID: takeover.OwnerID, Epoch: takeover.Epoch})
+			_ = store.ReleaseLease(context.Background(), takeover.Ref())
 		}()
 		fields["durable_lease_epoch"] = takeover.Epoch
 		hit()
@@ -260,7 +260,7 @@ func main() {
 		if _, err := store.Pool().Exec(ctx, `UPDATE engine.activity_attempts SET heartbeat_deadline = clock_timestamp() - interval '1 second' WHERE workflow_id = $1 AND node_id = 'root' AND iteration = 0 AND attempt_number = 1`, workflowID); err != nil {
 			panic(err)
 		}
-		if _, err := store.TimeoutAttempt(ctx, state.TimeoutInput{Lease: state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+		if _, err := store.TimeoutAttempt(ctx, state.TimeoutInput{Lease: lease.Ref(),
 			WorkflowID: workflowID, NodeID: "root", Iteration: 0, AttemptNumber: 1, ExpectedRevision: workflow.Revision,
 			ActorID: "m5-campaign", DispatchLease: time.Minute}); err != nil {
 			panic(err)
@@ -277,7 +277,7 @@ func main() {
 			panic(err)
 		}
 		if _, err := store.TimeoutAttempt(ctx, state.TimeoutInput{
-			Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflowID, NodeID: "root", Iteration: 0, AttemptNumber: 1, ExpectedRevision: workflow.Revision,
 			ActorID: "m5-campaign", DispatchLease: time.Minute,
 		}); err != nil {
@@ -308,7 +308,7 @@ func main() {
 			panic(err)
 		}
 		if _, err := store.ApplyCancellationRequest(ctx,
-			state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			lease.Ref(),
 			request.RequestID, "m5-campaign"); err != nil {
 			panic(err)
 		}
@@ -354,7 +354,7 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			if _, err := store.ConsumeResult(ctx, state.ConsumeResultInput{Lease: state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			if _, err := store.ConsumeResult(ctx, state.ConsumeResultInput{Lease: lease.Ref(),
 				WorkflowID: workflowID, NodeID: "root", Iteration: 0, AttemptNumber: claim.AttemptNumber,
 				ExpectedRevision: workflow.Revision, NewWorkflowState: state.StateSucceeded, ActorID: "m5-campaign"}); err != nil {
 				panic(err)
@@ -384,7 +384,7 @@ func payloadHash(payload json.RawMessage) string {
 }
 
 func createFixtureGrant(ctx context.Context, store *state.Store, workflowID string, lease state.Lease, logicalKey string) state.ApprovalGrant {
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	arguments := json.RawMessage(`{"action":"restore","value":1}`)
 	intent, err := store.CreateApprovalIntent(ctx, state.ApprovalIntentInput{
 		Lease: ref, WorkflowID: workflowID, NodeID: "root", Iteration: 0, ExpectedRevision: 1,

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"durable-agent-execution-engine/internal/restoreledger"
 	"durable-agent-execution-engine/internal/state"
 )
 
@@ -78,7 +79,12 @@ func startSchedulerAgent(ctx context.Context) (*schedulerAgent, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &schedulerAgent{proc: exec.CommandContext(ctx, binary, "j10-scheduler-agent")}
+	return openSchedulerAgent(exec.CommandContext(ctx, binary, "j10-scheduler-agent"))
+}
+
+func openSchedulerAgent(proc *exec.Cmd) (*schedulerAgent, error) {
+	var err error
+	p := &schedulerAgent{proc: proc}
 	p.input, err = p.proc.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -116,6 +122,11 @@ func (p *schedulerAgent) acquire(dsn string, partition int16, owner string, ttl 
 	}
 	if err := p.dec.Decode(&response); err != nil || response.Error {
 		return response.Lease, false, errors.New("scheduler did not observe its lease acquisition")
+	}
+	if response.Lease.PartitionID != partition ||
+		(response.Acquired && (response.Lease.OwnerID != owner || !restoreledger.IsLeaseNonce(response.Lease.LeaseNonce))) ||
+		(!response.Acquired && response.Lease.LeaseNonce != "") {
+		return state.Lease{}, false, errors.New("scheduler returned an invalid lease reference")
 	}
 	return response.Lease, response.Acquired, nil
 }

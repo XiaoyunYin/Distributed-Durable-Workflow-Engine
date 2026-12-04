@@ -22,6 +22,9 @@ try {
             Write-Host "Skipping already applied $($migration.Name)"
             continue
         }
+        if ($version -eq 27) {
+            Write-Host "Installing lease fencing after all lease-bearing writers have been quiesced."
+        }
         Write-Host "Applying $($migration.Name)"
         Get-Content -LiteralPath $migration.FullName -Raw |
             & docker @config exec -T postgres psql -v ON_ERROR_STOP=1 -U $databaseUser -d $databaseName

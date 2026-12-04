@@ -552,7 +552,7 @@ func cleanupM4Fixture(t *testing.T, ctx context.Context, store *Store, workflowI
 }
 
 func leaseRef(lease Lease) LeaseRef {
-	return LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	return lease.Ref()
 }
 
 func ptrState(state WorkflowState) *WorkflowState { return &state }

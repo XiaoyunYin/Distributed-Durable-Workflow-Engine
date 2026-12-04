@@ -22,7 +22,7 @@ func TestM3ReconcilerRecoversExpiredAttempt(t *testing.T) {
 	definitionID := "dur014-reconcile-test-" + state.NewID()
 	workflowID, lease := createReconciliationWorkflow(t, ctx, store, definitionID)
 	defer cleanupReconciliationWorkflow(t, ctx, store, workflowID, definitionID, lease)
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 
 	workflow, err := store.GetWorkflow(ctx, workflowID)
 	if err != nil {
@@ -225,7 +225,7 @@ func cleanupReconciliationWorkflow(t *testing.T, ctx context.Context, store *sta
 	if _, err := store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID); err != nil {
 		t.Errorf("cleanup definition: %v", err)
 	}
-	if err := store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
+	if err := store.ReleaseLease(ctx, lease.Ref()); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
 		t.Errorf("cleanup lease: %v", err)
 	}
 }

@@ -29,9 +29,9 @@ func TestK6SchedulerRenewalDefersFencedReleaseAfterTakeover(t *testing.T) {
 	var successor state.Lease
 	defer func() {
 		if successor.Epoch != 0 {
-			_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: successor.PartitionID, OwnerID: peer, Epoch: successor.Epoch})
+			_ = store.ReleaseLease(ctx, successor.Ref())
 		}
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: initial.PartitionID, OwnerID: initial.OwnerID, Epoch: initial.Epoch})
+		_ = store.ReleaseLease(ctx, initial.Ref())
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflow)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definition)
 	}()

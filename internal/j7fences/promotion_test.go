@@ -14,10 +14,10 @@ import (
 func TestPromotionOwnerKeepsDeniedAndAliasedReferences(t *testing.T) {
 	j := journalFixture()
 	scope := Scope{Namespace: "j10", Workflow: "fence", Node: "pure.echo", Partition: 3}
-	f := &fakeOwner{t: t, j: j, reads: 2, lease: Lease{"original-owner", 3, utcFixture.Add(-time.Second)},
+	f := &fakeOwner{t: t, j: j, reads: 2, lease: Lease{Owner: "original-owner", Epoch: 3, Expires: utcFixture.Add(-time.Second)},
 		workflow: Workflow{scope.Workflow, scope.Namespace, scope.Partition, state.StateRunnable, 1}}
 	p := &Probe{journal: j, save: j.save, repo: f, read: func(_ context.Context, got Scope, _ bool) (sample, error) {
-		return newSample(j, got, map[string]any{"workflow": f.workflow, "lease": f.lease, "attempts": []Attempt{}, "history": f.history}), nil
+		return newSample(j, got, map[string]any{"workflow": f.workflow, "lease": f.lease, "attempts": []Attempt{}, "result_evidence": []json.RawMessage{}, "history": f.history}), nil
 	}}
 	base := f.lease.ref(scope.Partition)
 	acquire, err := p.AcquirePromotionLease(t.Context(), scope, j.header.Target, "reissue", "restored-owner", probeLease)

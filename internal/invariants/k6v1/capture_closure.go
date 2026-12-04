@@ -147,7 +147,9 @@ func captureMatchesEndpoint(subject string, image, endpoint Row) bool {
 	if image == nil {
 		return false
 	}
-	for _, col := range captureProjections[subject].fields {
+	_, leaseNonce := endpoint["lease_nonce"]
+	_, wakeupNonce := endpoint["claim_nonce"]
+	for _, col := range captureFields(subject, leaseNonce || wakeupNonce) {
 		value, exists := endpoint[col.Name]
 		if !exists {
 			continue // A capture-only digest or physical Kafka key.
@@ -291,7 +293,7 @@ func (c captureClosure) checkOwnerWrite(row, a Row, authority map[any]Row, acqui
 		}
 		if kind == "acquire" || kind == "release" {
 			audit := acquired[[3]any{row["transaction_id"], partition, kind}]
-			if audit["owner_id"] != a["owner_id"] || audit["epoch"] != a["epoch"] {
+			if audit["owner_id"] != a["owner_id"] || audit["epoch"] != a["epoch"] || audit["lease_nonce"] != a["lease_nonce"] {
 				c.violate(predicate, "OWNER_LEASE_AUDIT_BINDING", OwnerWrites, a)
 			}
 			if kind == "acquire" {
@@ -301,7 +303,7 @@ func (c captureClosure) checkOwnerWrite(row, a Row, authority map[any]Row, acqui
 		}
 	}
 	prior := authority[partition]
-	if prior["owner_id"] != a["owner_id"] || prior["epoch"] != a["epoch"] {
+	if prior["owner_id"] != a["owner_id"] || prior["epoch"] != a["epoch"] || prior["lease_nonce"] != a["lease_nonce"] {
 		c.violate(predicate, "OWNER_INVENTORY_STALE_EPOCH", OwnerWrites, a)
 	}
 	if row["operation"] == "release" {

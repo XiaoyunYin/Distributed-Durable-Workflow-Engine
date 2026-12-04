@@ -94,7 +94,7 @@ func (d *promotionCell) topologySteps() []promotionStep {
 			return d.topo.Validate()
 		}},
 		{j10.CellMigrations, "verify the primary has the 23 registered migrations", func(ctx context.Context) error {
-			return checkEngineMigrations(ctx, d.primary, 23)
+			return checkEngineMigrations(ctx, d.primary)
 		}},
 		{j10.CellImage, "inspect the pinned PostgreSQL image ID", func(ctx context.Context) error {
 			raw, err := h.docker(ctx, "image", "inspect", "--format", "{{.ID}}", h.plan.Lock.Postgres)

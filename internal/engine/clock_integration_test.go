@@ -180,7 +180,7 @@ func TestK2SchedulerSkew(t *testing.T) {
 					if !claimed {
 						checkTimerConsumption(t, id)
 					}
-					ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+					ref := lease.Ref()
 					if err := store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{Lease: ref, WorkflowID: id, ActorID: "old", Reason: "STALE", NewState: state.StateRunnable}); !errors.Is(err, state.ErrLeaseNotOwned) {
 						t.Fatalf("skew changed outcome: stale owner %v", err)
 					}

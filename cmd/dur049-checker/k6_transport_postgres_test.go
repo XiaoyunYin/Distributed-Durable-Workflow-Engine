@@ -74,9 +74,10 @@ func TestK6SourceTransportParity(t *testing.T) {
 			// Keep the audit consistently bound when the fault changes the
 			// actor of the underlying state-changing result write.
 			execK6SQL(t, engine, `INSERT INTO engine.k4_audit
-				(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at)
+				(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,transition_id,finalized_at,lease_nonce)
 				SELECT 10*revision,'history',created_at,0,CASE WHEN scheduler_epoch IS NULL THEN '' ELSE 'owner' END,
-				       COALESCE(scheduler_epoch,0),'session','uid','container',revision::text,transition_id,clock_timestamp()
+				       COALESCE(scheduler_epoch,0),'session','uid','container',revision::text,transition_id,clock_timestamp(),
+		       CASE WHEN scheduler_epoch IS NOT NULL THEN '57fff958-feda-4c33-83aa-7b5daa7d90cb'::uuid END
 				FROM engine.transition_history;
 				INSERT INTO engine.k4_audit
 				(event_order,kind,at,partition_id,owner_id,epoch,session_id,pod_uid,container_id,transaction_id,claim_identity,finalized_at)

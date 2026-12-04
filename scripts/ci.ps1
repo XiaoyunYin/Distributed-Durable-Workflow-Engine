@@ -33,10 +33,6 @@ if ($WithServices) {
 Push-Location $RepoRoot
 try {
     if ($WithServices) {
-        Write-Host "Applying numbered migrations before database-backed checks."
-        & $PSScriptRoot/migrate.ps1
-        if ($LASTEXITCODE -ne 0) { throw "Database migrations failed." }
-
         # Database-backed package tests create claimable outbox rows. Keep
         # live relays/workers from consuming those fixtures while the shared
         # and race suites run; restore them before smoke and campaign checks.
@@ -44,6 +40,9 @@ try {
         & docker compose @composeArgs stop runtime-a runtime-b worker-a worker-b
         if ($LASTEXITCODE -ne 0) { throw "Could not isolate runtime/worker relays." }
         $ciRelaysStopped = $true
+        Write-Host "Applying numbered migrations before database-backed checks."
+        & $PSScriptRoot/migrate.ps1
+        if ($LASTEXITCODE -ne 0) { throw "Database migrations failed." }
     }
 
     if (-not $RaceOnly) {
@@ -107,6 +106,19 @@ try {
             foreach ($testName in $promotionTests) {
                 if (-not ($promotionResults -cmatch "^--- PASS: $testName \(")) {
                     throw "Required PostgreSQL promotion test did not pass ($testName)."
+                }
+            }
+
+            $leaseTests = @(
+                @{ Package = './internal/state'; Name = 'TestR511LeaseLifecyclePostgres' },
+                @{ Package = './cmd/dur053-migrate'; Name = 'TestR511MigrationCutoverPostgres' }
+            )
+            foreach ($case in $leaseTests) {
+                $results = & go @serviceTestArgs $case.Package -run ('^' + $case.Name + '$')
+                $testExit = $LASTEXITCODE
+                $results | Write-Host
+                if ($testExit -ne 0 -or -not ($results -cmatch ('^--- PASS: ' + $case.Name + ' \('))) {
+                    throw "Required lease nonce PostgreSQL test did not pass ($($case.Name))."
                 }
             }
 

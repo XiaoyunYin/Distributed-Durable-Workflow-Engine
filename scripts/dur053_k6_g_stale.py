@@ -205,6 +205,7 @@ class StaleDriver:
         raw = self.g.db(f"""
             SELECT jsonb_build_object(
                 'db_time', clock_timestamp(), 'owner', l.owner_id, 'epoch', l.epoch,
+                'lease_nonce', l.lease_nonce,
                 'updated', l.updated_at, 'expiry', l.lease_expires_at, 'revision', w.revision,
                 'attempts', (SELECT count(*) FROM engine.activity_attempts
                              WHERE workflow_id=w.workflow_id),
@@ -315,7 +316,7 @@ class StaleDriver:
         self.g.wait_for(lambda: self.state(True, "done"), "G_STALE_PEER_RELEASE", seconds=8)
         journal = self.path.read_text()
         return {
-            "schema": "dur053.k6-stale-challenge.v1",
+            "schema": "dur053.k6-stale-challenge.v2",
             "binding": self.g.binding,
             "journal": journal,
             "before": before,

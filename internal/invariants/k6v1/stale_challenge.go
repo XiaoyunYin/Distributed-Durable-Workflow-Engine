@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	StalePath    = "fault/stale-challenge.json"
-	StaleVersion = "dur053.k6-stale-challenge.v1"
-	staleProof   = "DeployedStaleChallenge"
+	StalePath         = "fault/stale-challenge.json"
+	StaleVersion      = "dur053.k6-stale-challenge.v1"
+	NonceStaleVersion = "dur053.k6-stale-challenge.v2"
+	staleProof        = "DeployedStaleChallenge"
 )
 
 func (m Manifest) staleChallenge() bool {
@@ -43,16 +44,17 @@ type StaleProcess struct {
 }
 
 type StaleSample struct {
-	StartNS  int64          `json:"start_ns"`
-	EndNS    int64          `json:"end_ns"`
-	DBTime   string         `json:"db_time"`
-	Owner    string         `json:"owner"`
-	Epoch    int64          `json:"epoch"`
-	Updated  string         `json:"updated"`
-	Expiry   string         `json:"expiry"`
-	Revision int64          `json:"revision"`
-	Attempts int64          `json:"attempts"`
-	Backends []StaleBackend `json:"backends"`
+	StartNS    int64          `json:"start_ns"`
+	EndNS      int64          `json:"end_ns"`
+	DBTime     string         `json:"db_time"`
+	Owner      string         `json:"owner"`
+	Epoch      int64          `json:"epoch"`
+	LeaseNonce string         `json:"lease_nonce,omitempty"`
+	Updated    string         `json:"updated"`
+	Expiry     string         `json:"expiry"`
+	Revision   int64          `json:"revision"`
+	Attempts   int64          `json:"attempts"`
+	Backends   []StaleBackend `json:"backends"`
 }
 
 type StaleBackend struct {
@@ -245,8 +247,8 @@ func (e engineOrder) staleChallenge(m Manifest, plan Plan, arrivals Arrivals, s 
 		return "required_proof_missing:stale_challenge_backend"
 	}
 	partition, oldEpoch, newEpoch := staleObject(x, "partition"), staleObject(x, "epoch"), staleObject(y, "epoch")
-	oldCommit := e.staleAcquisition(s.Before, partition, oldEpoch, x["owner"], "")
-	peerCommit := e.staleAcquisition(s.Peer, partition, newEpoch, y["owner"], y["transaction"])
+	oldCommit := e.staleAcquisition(s.Before, partition, oldEpoch, x["owner"], "", s.Hold.LeaseNonce)
+	peerCommit := e.staleAcquisition(s.Peer, partition, newEpoch, y["owner"], y["transaction"], s.Takeover.LeaseNonce)
 	if oldCommit == nil || peerCommit == nil {
 		return "required_proof_missing:stale_challenge_acquisition"
 	}
@@ -276,6 +278,7 @@ func (e engineOrder) staleChallenge(m Manifest, plan Plan, arrivals Arrivals, s 
 			s.Progress != "" && a["transaction_id"] == s.Progress && evidenceTime(a["finalized_at"]) > *arrivals.RemovalUTC &&
 			number(a["event_order"]) > number(peerCommit["event_order"]) &&
 			a["epoch"] == peerCommit["epoch"] && a["owner_id"] == peerCommit["owner_id"] &&
+			a["lease_nonce"] == peerCommit["lease_nonce"] &&
 			a["session_id"] == s.Peer.Session && a["pod_uid"] == s.Peer.PodUID &&
 			wf["state"] == "SUCCEEDED" && number(wf["partition_id"]) == partition {
 			return ""
@@ -301,12 +304,12 @@ func staleOffer(plan Plan, arrivals Arrivals, workflow, node string, armNS, held
 	return false
 }
 
-func (e engineOrder) staleAcquisition(p StaleProcess, partition, epoch int64, owner, xid string) Row {
+func (e engineOrder) staleAcquisition(p StaleProcess, partition, epoch int64, owner, xid, nonce string) Row {
 	for _, a := range e.rows[commitAudit] {
 		if a["kind"] == "acquire" && committed(a) && a["session_id"] == p.Session && a["pod_uid"] == p.PodUID &&
 			a["container_id"] == p.PodUID && // the G audit uses the downward API pod UID
 			number(a["partition_id"]) == partition && a["owner_id"] == owner && number(a["epoch"]) == epoch &&
-			(xid == "" || a["transaction_id"] == xid) {
+			(nonce == "" || a["lease_nonce"] == nonce) && (xid == "" || a["transaction_id"] == xid) {
 			return a
 		}
 	}
@@ -319,6 +322,12 @@ func staleOrder(m Manifest, plan Plan, arrivals Arrivals, s StaleObservation, ro
 	for _, sample := range []StaleSample{boot, held, rejected} {
 		if sample.StartNS <= 0 || sample.StartNS > sample.EndNS || !validTime(sample.DBTime) ||
 			!validTime(sample.Updated) || !validTime(sample.Expiry) {
+			return false
+		}
+	}
+	if m.Schema == NonceEvidenceVersion {
+		if boot.LeaseNonce != x["lease_nonce"] || held.LeaseNonce != y["lease_nonce"] ||
+			boot.LeaseNonce == held.LeaseNonce || rejected.LeaseNonce != held.LeaseNonce {
 			return false
 		}
 	}
@@ -346,5 +355,12 @@ func staleOrder(m Manifest, plan Plan, arrivals Arrivals, s StaleObservation, ro
 }
 
 func (s StaleObservation) valid(m Manifest) bool {
-	return s.Schema == StaleVersion && s.Binding == Binding(m)
+	if s.Binding != Binding(m) {
+		return false
+	}
+	if m.Schema == NonceEvidenceVersion {
+		return s.Schema == NonceStaleVersion && validValue(LeaseNonce, s.Hold.LeaseNonce) &&
+			validValue(LeaseNonce, s.Takeover.LeaseNonce) && validValue(LeaseNonce, s.Rejected.LeaseNonce)
+	}
+	return s.Schema == StaleVersion && s.Hold.LeaseNonce == "" && s.Takeover.LeaseNonce == "" && s.Rejected.LeaseNonce == ""
 }

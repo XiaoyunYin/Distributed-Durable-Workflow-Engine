@@ -12,7 +12,9 @@ import (
 	"durable-agent-execution-engine/internal/effects/k6sink"
 	"durable-agent-execution-engine/internal/invariants"
 	"durable-agent-execution-engine/internal/k6receipt"
+	"durable-agent-execution-engine/internal/restoreledger"
 	"durable-agent-execution-engine/internal/state"
+	"durable-agent-execution-engine/migrations"
 )
 
 type attemptAtCut struct {
@@ -43,6 +45,7 @@ type ownerAtCut struct {
 	Partition  int       `json:"partition_id"`
 	Owner      string    `json:"owner_id"`
 	Epoch      int64     `json:"epoch"`
+	LeaseNonce string    `json:"lease_nonce,omitempty"`
 	Expires    time.Time `json:"lease_expires_at"`
 }
 
@@ -213,7 +216,7 @@ func rawTable[T any](t invariants.Trace, name string) ([]T, error) {
 }
 
 func verifyPrewrite(t invariants.Trace, markers []markerExpected, c cohortsAtCut, proof k6receipt.Proof,
-	sink k6sink.Snapshot) (prewriteVerdict, error) {
+	sink k6sink.Snapshot, ledgerSchema string) (prewriteVerdict, error) {
 	var v prewriteVerdict
 	if len(markers) != 15 || c.Schema != "j7.cohorts-at-cut.v1" {
 		return v, errors.New("pre-write verification requires the sealed 15 markers and held cohorts")
@@ -239,7 +242,7 @@ func verifyPrewrite(t invariants.Trace, markers []markerExpected, c cohortsAtCut
 	if err := checkPrewritePopulation(t, workflows, want, markers[0].Namespace); err != nil {
 		return v, err
 	}
-	if err := checkPrewriteMigrations(t); err != nil {
+	if err := checkPrewriteMigrations(t, ledgerSchema); err != nil {
 		return v, err
 	}
 	attempts, err := rawTable[attemptAtRestore](t, "engine.activity_attempts")
@@ -254,7 +257,7 @@ func verifyPrewrite(t invariants.Trace, markers []markerExpected, c cohortsAtCut
 	if _, err := checkHeldAttempt(attempts, c.F1, "CLAIMED", "PURE_ACTIVITY"); err != nil {
 		return v, err
 	}
-	if err := checkHeldOwner(t, workflows, c.L1); err != nil {
+	if err := checkHeldOwner(t, workflows, c.L1, ledgerSchema); err != nil {
 		return v, err
 	}
 	v.Orphan, err = checkPrewriteOrphan(t, nodes, attempts, c.E1, proof, sink)
@@ -341,7 +344,7 @@ func checkPrewritePopulation(t invariants.Trace, rows []workflowAtRestore, ids [
 	return nil
 }
 
-func checkPrewriteMigrations(t invariants.Trace) error {
+func checkPrewriteMigrations(t invariants.Trace, ledgerSchema string) error {
 	type version struct {
 		Number int `json:"version"`
 	}
@@ -349,13 +352,17 @@ func checkPrewriteMigrations(t invariants.Trace) error {
 	if err != nil {
 		return err
 	}
-	if len(versions) != 23 {
-		return errors.New("restored engine migration inventory must contain exactly 000001 through 000023")
+	want := migrations.BaseVersions()
+	if ledgerSchema == restoreledger.Schema {
+		want = want[:23]
+	}
+	if len(versions) != len(want) {
+		return errors.New("restored engine migration inventory does not match its evidence version")
 	}
 	slices.SortFunc(versions, func(a, b version) int { return a.Number - b.Number })
 	for i, v := range versions {
-		if v.Number != i+1 {
-			return fmt.Errorf("restored engine migration inventory mismatch at %06d", i+1)
+		if v.Number != want[i] {
+			return fmt.Errorf("restored engine migration inventory mismatch at %06d", want[i])
 		}
 	}
 	return nil
@@ -427,21 +434,24 @@ func checkHeldDispatch(t invariants.Trace, attempts []attemptAtRestore, d dispat
 	return nil
 }
 
-func checkHeldOwner(t invariants.Trace, workflows []workflowAtRestore, want ownerAtCut) error {
+func checkHeldOwner(t invariants.Trace, workflows []workflowAtRestore, want ownerAtCut, ledgerSchema string) error {
 	type lease struct {
-		Partition int       `json:"partition_id"`
-		Owner     string    `json:"owner_id"`
-		Epoch     int64     `json:"epoch"`
-		Expires   time.Time `json:"lease_expires_at"`
+		Partition  int       `json:"partition_id"`
+		Owner      string    `json:"owner_id"`
+		Epoch      int64     `json:"epoch"`
+		LeaseNonce string    `json:"lease_nonce,omitempty"`
+		Expires    time.Time `json:"lease_expires_at"`
 	}
 	rows, err := rawTable[lease](t, "engine.partition_leases")
 	if err != nil {
 		return err
 	}
 	if want.Owner == "" || want.Epoch <= 0 || want.Expires.IsZero() ||
+		ledgerSchema == restoreledger.NonceSchema && !restoreledger.IsLeaseNonce(want.LeaseNonce) ||
+		ledgerSchema == restoreledger.Schema && want.LeaseNonce != "" ||
 		!slices.ContainsFunc(workflows, func(w workflowAtRestore) bool { return w.ID == want.WorkflowID && w.Partition == want.Partition }) ||
 		!slices.ContainsFunc(rows, func(l lease) bool {
-			return l.Partition == want.Partition && l.Owner == want.Owner && l.Epoch == want.Epoch && !l.Expires.Before(want.Expires)
+			return l.Partition == want.Partition && l.Owner == want.Owner && l.Epoch == want.Epoch && l.LeaseNonce == want.LeaseNonce && !l.Expires.Before(want.Expires)
 		}) {
 		return errors.New("restored partition lease differs from L1's archived owner")
 	}

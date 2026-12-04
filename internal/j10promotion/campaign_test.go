@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,11 +135,63 @@ func TestQualificationCampaignPassesAndSealsReceipt(t *testing.T) {
 	if err = json.Unmarshal(raw, &q); err != nil || q.Schema != "j10.qualification.v1" || q.Identity != id || len(q.Cells) != 2 {
 		t.Fatal(q, err)
 	}
-	// A measurement run must accept the receipt only for another run id.
-	measure := id
-	measure.Mode, measure.Run = "measurement", "123457"
-	if err = CheckQualification(filepath.Join(dir, "qualification.json"), id.Run, measure); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{ModeMeasurement, ModeLostTakeover} {
+		measure := id
+		measure.Mode, measure.Run = mode, "123457"
+		if err = CheckQualification(filepath.Join(dir, "qualification.json"), id.Run, measure); err != nil {
+			t.Fatalf("%s rejected the exact candidate's qualification: %v", mode, err)
+		}
+	}
+}
+
+func TestLostTakeoverCampaignCells(t *testing.T) {
+	want := []Cell{{"lost-different", Async, LostDifferent}, {"lost-same", Async, LostSame}}
+	if got := CampaignCells(ModeLostTakeover); !slices.Equal(got, want) {
+		t.Fatalf("lost-takeover cells = %v, want %v", got, want)
+	}
+}
+
+func TestLostTakeoverCampaign(t *testing.T) {
+	for _, tc := range []struct {
+		name, failedCell, status, fencing string
+		used                              int
+		calls, cells                      []string
+		forecasts                         []int
+	}{
+		{"pass", "", "PASS", "D15_REVIEW", 0,
+			[]string{"bootstrap", "cell:lost-different", "between", "cell:lost-same", "teardown"},
+			[]string{"PASS", "PASS"}, []int{80, 55}},
+		{"cell stop", "lost-different", "STOPPED", "UNTESTED_OPEN", 0,
+			[]string{"bootstrap", "cell:lost-different", "teardown"},
+			[]string{"STOPPED", "UNPERFORMED"}, []int{80, 0}},
+		{"forecast stop", "", "STOPPED", "UNTESTED_OPEN", 236,
+			[]string{"teardown"}, []string{"UNPERFORMED", "UNPERFORMED"}, []int{0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			start := int64(time.Minute)
+			clock := &campaignClock{at: start}
+			clock.advance(tc.used)
+			b := &fakeBackend{clock: clock, bootstrap: 10, cellMin: 12, betweenM: 2, failCell: tc.failedCell}
+			err := RunCampaign(t.Context(), clock.now, start, campaignIdentity(ModeLostTakeover), dir, b)
+			if (err == nil) != (tc.status == "PASS") || !slices.Equal(b.calls, tc.calls) {
+				t.Fatalf("campaign calls = %v, want %v, error = %v", b.calls, tc.calls, err)
+			}
+			r := readCampaign(t, dir)
+			if r.Status != tc.status || r.Fencing != tc.fencing || r.InitialForecast != 115 || r.JobCap != 350 ||
+				!r.Cleanup || len(r.Cells) != 2 {
+				t.Fatal(r)
+			}
+			for i, id := range []string{"lost-different", "lost-same"} {
+				c := r.Cells[i]
+				if c.ID != id || c.Status != tc.cells[i] || c.Forecast != tc.forecasts[i] {
+					t.Fatalf("cell %d = %+v, want %s %s with forecast %d", i, c, id, tc.cells[i], tc.forecasts[i])
+				}
+			}
+			if _, err = os.Stat(filepath.Join(dir, "qualification.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("lost-takeover produced a qualification receipt")
+			}
+		})
 	}
 }
 
@@ -156,7 +209,7 @@ func TestCheckQualificationRejectsEveryUnboundInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	measure := id
-	measure.Mode, measure.Run = "measurement", "123457"
+	measure.Mode, measure.Run = ModeLostTakeover, "123457"
 	if err = CheckQualification(path, id.Run, measure); err != nil {
 		t.Fatal(err)
 	}
@@ -362,22 +415,24 @@ func TestMeasurementForecastUsesObservedCellTimeBeforeEachCell(t *testing.T) {
 }
 
 func TestForecastMatchesRegisteredAllowances(t *testing.T) {
-	q, err := Forecast(true, false, 0, 0, Minutes{})
+	qualification, measurement := Cells(true), Cells(false)
+	q, err := Forecast(qualification, false, 0, 0, Minutes{})
 	if err != nil || q != 115 {
 		t.Fatal(q, err)
 	}
-	m, err := Forecast(false, false, 0, 0, Minutes{})
+	m, err := Forecast(measurement, false, 0, 0, Minutes{})
 	if err != nil || m != 315 {
 		t.Fatal(m, err)
 	}
-	if _, err = Forecast(false, true, 40, 3, Minutes{Cell: 60}); err == nil {
+	if _, err = Forecast(measurement, true, 40, 3, Minutes{Cell: 60}); err == nil {
 		t.Fatal("observed times above the allowances did not tighten the forecast")
 	}
 	for name, call := range map[string]func() (int, error){
-		"negative elapsed": func() (int, error) { return Forecast(true, false, -1, 0, Minutes{}) },
-		"over cap":         func() (int, error) { return Forecast(true, false, 351, 0, Minutes{}) },
-		"too many cells":   func() (int, error) { return Forecast(true, true, 0, 3, Minutes{}) },
-		"unbooted cells":   func() (int, error) { return Forecast(true, false, 0, 1, Minutes{}) },
+		"empty roster":     func() (int, error) { return Forecast(nil, false, 0, 0, Minutes{}) },
+		"negative elapsed": func() (int, error) { return Forecast(qualification, false, -1, 0, Minutes{}) },
+		"over cap":         func() (int, error) { return Forecast(qualification, false, 351, 0, Minutes{}) },
+		"too many cells":   func() (int, error) { return Forecast(qualification, true, 0, 3, Minutes{}) },
+		"unbooted cells":   func() (int, error) { return Forecast(qualification, false, 0, 1, Minutes{}) },
 	} {
 		if _, err := call(); err == nil {
 			t.Fatalf("%s was accepted", name)

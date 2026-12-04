@@ -154,9 +154,9 @@ func staleFixtureFor(t *testing.T, cell string) (Manifest, Plan, Arrivals, Stale
 		return []StaleBackend{{pid, start, "dur053-e2-" + process.Session, "idle", false}}
 	}
 	s := StaleObservation{Schema: StaleVersion, Binding: Binding(m), Journal: journal.String(), Before: start, After: start, Peer: peer, Progress: "3",
-		Hold:     StaleSample{at(4).UnixNano(), at(4).UnixNano(), stamp(4), "old-owner", 1, stamp(1), stamp(16), 2, 0, backend(5, 100, start)},
-		Takeover: StaleSample{at(19).UnixNano(), at(20).UnixNano(), stamp(19), "new-owner", 2, stamp(16), stamp(31), 2, 0, backend(6, 110, peer)},
-		Rejected: StaleSample{at(25).UnixNano(), at(26).UnixNano(), stamp(25), "new-owner", 2, stamp(16), stamp(31), 2, 0, backend(5, 100, start)},
+		Hold:     StaleSample{at(4).UnixNano(), at(4).UnixNano(), stamp(4), "old-owner", 1, "", stamp(1), stamp(16), 2, 0, backend(5, 100, start)},
+		Takeover: StaleSample{at(19).UnixNano(), at(20).UnixNano(), stamp(19), "new-owner", 2, "", stamp(16), stamp(31), 2, 0, backend(6, 110, peer)},
+		Rejected: StaleSample{at(25).UnixNano(), at(26).UnixNano(), stamp(25), "new-owner", 2, "", stamp(16), stamp(31), 2, 0, backend(5, 100, start)},
 		Call:     &StaleCall{start, at(24).UnixNano(), "CreateAttempt", "ErrLeaseNotOwned", "wf", "call", x},
 	}
 	audit := func(kind, order, epoch, owner string, proc StaleProcess, second int) Row {

@@ -71,7 +71,7 @@ func (s *Store) AcknowledgeWorkflowWakeups(ctx context.Context, lease LeaseRef, 
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE engine.scheduler_wakeups w SET state = 'CONSUMED',
-		claim_owner = NULL, claim_epoch = NULL, claim_expires_at = NULL, consumed_at = clock_timestamp()
+		claim_owner = NULL, claim_epoch = NULL, claim_nonce = NULL, claim_expires_at = NULL, consumed_at = clock_timestamp()
 		FROM engine.outbox o WHERE w.event_id = o.event_id AND w.workflow_id = $1
 		AND w.partition_id = $2 AND o.aggregate_revision <= $3 AND w.state <> 'CONSUMED'`,
 		workflowID, lease.PartitionID, revision)

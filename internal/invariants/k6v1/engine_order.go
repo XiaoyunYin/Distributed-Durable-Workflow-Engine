@@ -192,10 +192,11 @@ func (e engineOrder) checkOwnerAtCommit() {
 	type owner struct {
 		id       any
 		epoch    int64
+		nonce    any
 		released bool
 	}
 	owners := map[any]owner{}
-	type acquisition struct{ partition, owner, epoch any }
+	type acquisition struct{ partition, owner, epoch, nonce any }
 	unmatched := map[acquisition]int{}
 	required := e.result.Labels[2].Registered
 	for _, a := range e.rows[commitAudit] {
@@ -211,14 +212,14 @@ func (e engineOrder) checkOwnerAtCommit() {
 		}
 		partition, epoch := a["partition_id"], number(a["epoch"])
 		prior := owners[partition]
-		matches := prior.epoch == epoch && prior.id == a["owner_id"] && !prior.released
+		matches := prior.epoch == epoch && prior.id == a["owner_id"] && prior.nonce == a["lease_nonce"] && !prior.released
 		if kind == "acquire" {
 			if epoch <= 0 || a["owner_id"] == "" || epoch < prior.epoch || epoch == prior.epoch && !matches {
 				e.violate(predicate, "OWNER_ACQUISITION_ORDER", commitAudit, a)
 				continue
 			}
-			owners[partition] = owner{id: a["owner_id"], epoch: epoch}
-			unmatched[acquisition{partition, a["owner_id"], a["epoch"]}]++
+			owners[partition] = owner{id: a["owner_id"], epoch: epoch, nonce: a["lease_nonce"]}
+			unmatched[acquisition{partition, a["owner_id"], a["epoch"], a["lease_nonce"]}]++
 			continue
 		}
 		if prior.epoch < epoch {
@@ -236,7 +237,7 @@ func (e engineOrder) checkOwnerAtCommit() {
 	}
 	if required {
 		for _, row := range e.rows["engine.lease_acquisitions"] {
-			key := acquisition{row["partition_id"], row["owner_id"], row["epoch"]}
+			key := acquisition{row["partition_id"], row["owner_id"], row["epoch"], row["lease_nonce"]}
 			if unmatched[key] == 0 {
 				e.require(predicate, RelationPath(commitAudit), "engine.lease_acquisitions", row)
 			} else {

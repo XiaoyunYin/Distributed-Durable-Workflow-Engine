@@ -527,9 +527,9 @@ func seedCapture(t *testing.T, conn *pgx.Conn, item k6v1.Submission, variant str
 		SET durable.k4_container_id = 'container';
 		SET durable.k6_capture = 'on';
 		BEGIN;
-		UPDATE engine.partition_leases SET owner_id='`+captureOwnerID+`', epoch=1, lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
-		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id)
-			VALUES ('acquire',0,'`+captureOwnerID+`',1,'session','uid','container');
+		UPDATE engine.partition_leases SET owner_id='`+captureOwnerID+`', lease_nonce = gen_random_uuid(), epoch=1, lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
+		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id,lease_nonce)
+			VALUES ('acquire',0,'`+captureOwnerID+`',1,'session','uid','container',(SELECT lease_nonce FROM engine.partition_leases WHERE partition_id=0));
 		COMMIT;`)
 	inTx := func(stmt string, args ...any) {
 		t.Helper()
@@ -560,7 +560,8 @@ func seedCapture(t *testing.T, conn *pgx.Conn, item k6v1.Submission, variant str
 		VALUES (md5('o1')::uuid,$1,1,'workflow.created','{}')`, item.Key, "sub-v1:"+item.BodySHA256)
 	const fence = `SET LOCAL durable.k4_owner = '` + captureOwnerID + `';
 		SET LOCAL durable.k6_owner_partition = '0';
-		SET LOCAL durable.k6_owner_epoch = '1';`
+		SET LOCAL durable.k6_owner_epoch = '1';
+		SELECT set_config('durable.k4_lease_nonce', lease_nonce::text, true) FROM engine.partition_leases WHERE partition_id=0;`
 	effectClass := "PURE_ACTIVITY"
 	if variant == "UnresolvedEffect" {
 		effectClass = "NON_COOPERATING_EFFECT"
@@ -654,10 +655,11 @@ func seedCapture(t *testing.T, conn *pgx.Conn, item k6v1.Submission, variant str
 			INSERT INTO engine.outbox(event_id,workflow_id,aggregate_revision,event_type,payload)
 			VALUES (md5('o'||$2::int::text)::uuid,$1,$2,'graph.advanced',jsonb_build_object('workflow_id',$1::text,'from_node_id','pure.echo','next',NULL))`, item.Key, resultRevision+2)
 	}
-	inTx(`UPDATE engine.partition_leases SET owner_id='` + takeoverOwnerID + `', epoch=2, lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
-		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id)
-		VALUES ('acquire',0,'` + takeoverOwnerID + `',2,'session','uid','container')`)
+	inTx(`UPDATE engine.partition_leases SET owner_id='` + takeoverOwnerID + `', lease_nonce = gen_random_uuid(), epoch=2, lease_expires_at=now()+interval '1 hour' WHERE partition_id=0;
+		INSERT INTO engine.k4_audit_queue(kind,partition_id,owner_id,epoch,session_id,pod_uid,container_id,lease_nonce)
+		VALUES ('acquire',0,'` + takeoverOwnerID + `',2,'session','uid','container',(SELECT lease_nonce FROM engine.partition_leases WHERE partition_id=0))`)
 	inTx(`SET LOCAL durable.k4_owner = '` + takeoverOwnerID + `';
 		SET LOCAL durable.k6_owner_partition = '0'; SET LOCAL durable.k6_owner_epoch = '2';
+		SELECT set_config('durable.k4_lease_nonce', lease_nonce::text, true) FROM engine.partition_leases WHERE partition_id=0;
 		UPDATE engine.timers SET consumed_at=clock_timestamp()`)
 }

@@ -49,7 +49,7 @@ func TestM8SchedulerSpanLinksDurableWorkflow(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
 	runner := New(store, ActivityDriverFunc(func(context.Context, Activity) (ActivityResult, error) {
 		return ActivityResult{Payload: []byte(`{"ok":true}`)}, nil
@@ -86,7 +86,7 @@ func TestM1CrashResumeWithinNode(t *testing.T) {
 			defer func() {
 				_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 				_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-				_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+				_ = store.ReleaseLease(ctx, lease.Ref())
 			}()
 			calls := 0
 			driver := ActivityDriverFunc(func(_ context.Context, _ Activity) (ActivityResult, error) {
@@ -162,7 +162,7 @@ func TestM4CheckpointSurvivesCrashBeforeResult(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch + 1})
+		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch + 1, LeaseNonce: lease.LeaseNonce})
 	}()
 	driver := &checkpointResumeDriver{}
 	first := New(store, driver)
@@ -201,7 +201,7 @@ func TestM1RunRequiresPartitionLease(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
 	other := New(store, ActivityDriverFunc(func(context.Context, Activity) (ActivityResult, error) {
 		return ActivityResult{Payload: []byte(`{}`)}, nil
@@ -228,7 +228,7 @@ func TestM1InterpreterTimersAndRestart(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
 
 	var mu sync.Mutex
@@ -307,9 +307,9 @@ func TestM1FanoutCancellationPreservesEffectEvidence(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	workflow, err := store.GetWorkflow(ctx, workflowID)
 	if err != nil {
 		t.Fatal(err)
@@ -400,9 +400,9 @@ func TestM1FanoutCancellationRace(t *testing.T) {
 			defer func() {
 				_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 				_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-				_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+				_ = store.ReleaseLease(ctx, lease.Ref())
 			}()
-			ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+			ref := lease.Ref()
 			wf, err := store.GetWorkflow(ctx, workflowID)
 			if err != nil {
 				t.Fatal(err)
@@ -489,7 +489,7 @@ func TestM1InterpreterFanoutJoin(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
 	e := New(store, ActivityDriverFunc(func(_ context.Context, _ Activity) (ActivityResult, error) {
 		return ActivityResult{Payload: []byte(`{"branch":"done"}`)}, nil
@@ -528,9 +528,9 @@ func TestM1ConcurrentBranchCompletionCreatesJoinOnce(t *testing.T) {
 	defer func() {
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_executions WHERE workflow_id = $1`, workflowID)
 		_, _ = store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
-		_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+		_ = store.ReleaseLease(ctx, lease.Ref())
 	}()
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	wf, err := store.GetWorkflow(ctx, workflowID)
 	if err != nil {
 		t.Fatal(err)

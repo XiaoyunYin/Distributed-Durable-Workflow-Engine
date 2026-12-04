@@ -102,7 +102,7 @@ func TestPostgresStateRepository(t *testing.T) {
 				t.Errorf("cleanup definition %s: %v", definitionID, cleanupErr)
 			}
 		}
-		if cleanupErr := store.ReleaseLease(cleanupCtx, LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch}); cleanupErr != nil && !errors.Is(cleanupErr, ErrLeaseNotOwned) {
+		if cleanupErr := store.ReleaseLease(cleanupCtx, lease.Ref()); cleanupErr != nil && !errors.Is(cleanupErr, ErrLeaseNotOwned) {
 			t.Errorf("cleanup lease: %v", cleanupErr)
 		}
 	})
@@ -140,14 +140,14 @@ func TestPostgresStateRepository(t *testing.T) {
 		t.Helper()
 		workflow := newWorkflow(t, definitionIDs[class])
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_ACTIVITY", NodeID: "root",
 		}); err != nil {
 			t.Fatalf("schedule activity: %v", err)
 		}
 		attempt, err := store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", ExpectedRevision: 2,
 			EffectClass: class, LogicalEffectKey: effectKey, GrantScopeHash: "grant-1",
 			DispatchLease: deadline, ActorID: "scheduler-test",
@@ -164,7 +164,7 @@ func TestPostgresStateRepository(t *testing.T) {
 	t.Run("timeout branches and late evidence", func(t *testing.T) {
 		unclaimedWorkflow, unclaimed := prepare(t, EffectPure, "")
 		unclaimedTimeout, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: unclaimedWorkflow.WorkflowID, NodeID: "root", AttemptNumber: unclaimed.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test",
 		})
@@ -179,7 +179,7 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 		pureTimeout, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: pureWorkflow.WorkflowID, NodeID: "root", AttemptNumber: pure.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test",
 		})
@@ -201,7 +201,7 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 		coopTimeout, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: cooperatingWorkflow.WorkflowID, NodeID: "root", AttemptNumber: cooperating.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test",
 		})
@@ -220,7 +220,7 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 		nonCoopTimeout, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingWorkflow.WorkflowID, NodeID: "root", AttemptNumber: nonCooperating.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test",
 		})
@@ -252,7 +252,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("late evidence changed workflow = %+v, err = %v", unchanged, err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingWorkflow.WorkflowID, ExpectedRevision: current.Revision,
 			NewState: StateCanceled, ActorID: "scheduler-test", Reason: "CANCEL_RECONCILIATION",
 			NodeID: "root",
@@ -284,7 +284,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, ExpectedRevision: 1, NewState: StateAbandoned,
 			ActorID: "scheduler-test", Reason: "INVALID_TEST",
 		})
@@ -313,7 +313,7 @@ func TestPostgresStateRepository(t *testing.T) {
 				defer group.Done()
 				<-start
 				results <- store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-					Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+					Lease:      lease.Ref(),
 					WorkflowID: concurrent.WorkflowID, ExpectedRevision: 1, NewState: nextState,
 					ActorID: "scheduler-test", Reason: "CONCURRENT_TEST",
 				})
@@ -387,7 +387,7 @@ func TestPostgresStateRepository(t *testing.T) {
 
 		createWorkflow := createRollbackWorkflow(t, definitionIDs[EffectPure])
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: createWorkflow.WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_ACTIVITY", NodeID: "root",
 		}); err != nil {
@@ -399,7 +399,7 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		installOutboxFailure(t)
 		_, err = store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: createWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 2,
 			EffectClass: EffectPure, DispatchLease: time.Minute, ActorID: "scheduler-test",
 		})
@@ -428,14 +428,14 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		timeoutWorkflow := createRollbackWorkflow(t, definitionIDs[EffectPure])
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: timeoutWorkflow.WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_ACTIVITY", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		timeoutAttempt, err := store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: timeoutWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 2,
 			EffectClass: EffectPure, DispatchLease: -time.Second, ActorID: "scheduler-test",
 		})
@@ -456,7 +456,7 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		installOutboxFailure(t)
 		_, err = store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: timeoutWorkflow.WorkflowID, NodeID: "root", AttemptNumber: timeoutAttempt.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test", DispatchLease: time.Minute,
 		})
@@ -501,14 +501,14 @@ func TestPostgresStateRepository(t *testing.T) {
 
 		wrongClassWorkflow := newWorkflow(t, definitionIDs[EffectPure])
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: wrongClassWorkflow.WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_ACTIVITY", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		_, err = store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: wrongClassWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 2,
 			EffectClass: EffectNonCooperating, DispatchLease: time.Minute, ActorID: "scheduler-test",
 		})
@@ -529,7 +529,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("claim deadline was not re-armed: %v", claim.HeartbeatDeadline)
 		}
 		if _, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test",
 		}); err == nil {
@@ -539,7 +539,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			time.Sleep(remaining + 25*time.Millisecond)
 		}
 		timeout, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test", DispatchLease: time.Minute,
 		})
@@ -551,7 +551,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("replacement deadline = %+v, err=%v", replacement, err)
 		}
 		if _, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: *timeout.ReplacementNumber,
 			ExpectedRevision: 4, ActorID: "scheduler-test",
 		}); err == nil {
@@ -573,7 +573,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("cross-workflow request reuse error = %v", err)
 		}
 		if _, err := store.TimeoutAttempt(ctx, TimeoutInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: currentWorkflow.WorkflowID, NodeID: "root", AttemptNumber: currentAttempt.AttemptNumber,
 			ExpectedRevision: 3, ActorID: "scheduler-test", DispatchLease: time.Minute,
 		}); err == nil {
@@ -643,7 +643,7 @@ func TestPostgresStateRepository(t *testing.T) {
 				defer raceGroup.Done()
 				<-start
 				_, timeoutErr := store.TimeoutAttempt(ctx, TimeoutInput{
-					Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+					Lease:      lease.Ref(),
 					WorkflowID: raceWorkflow.WorkflowID, NodeID: "root", AttemptNumber: raceAttempt.AttemptNumber,
 					ExpectedRevision: 3, ActorID: "scheduler-test", DispatchLease: time.Minute,
 				})
@@ -730,7 +730,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("conflicting result retry error = %v", err)
 		}
 		if _, err := store.ConsumeResult(ctx, ConsumeResultInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 			ExpectedRevision: 4, NewWorkflowState: StateFailed, ActorID: "scheduler-test",
 		}); !errors.Is(err, ErrInvalidTransition) {
@@ -744,7 +744,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("invalid result consumption partially committed: %+v", unchangedWorkflow)
 		}
 		consumed, err := store.ConsumeResult(ctx, ConsumeResultInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 			ExpectedRevision: 4, NewWorkflowState: StateSucceeded, ActorID: "scheduler-test",
 		})
@@ -762,7 +762,7 @@ func TestPostgresStateRepository(t *testing.T) {
 
 		unvalidated, unvalidatedAttempt := prepareAt(t, EffectPure, "", time.Minute)
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: unvalidated.WorkflowID, ExpectedRevision: 3, NewState: StateSucceeded,
 			ActorID: "scheduler-test", Reason: "UNVALIDATED_ADVANCE", NodeID: "root", AttemptNumber: &unvalidatedAttempt.AttemptNumber,
 		}); !errors.Is(err, ErrInvalidTransition) {
@@ -782,14 +782,14 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		due := time.Minute
 		if _, err := store.ConsumeResult(ctx, ConsumeResultInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: retryWorkflow.WorkflowID, NodeID: "root", AttemptNumber: retryAttempt.AttemptNumber,
 			ExpectedRevision: 4, NewWorkflowState: StateWaitingTimer, RetryAfter: &due, ActorID: "scheduler-test",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: retryWorkflow.WorkflowID, ExpectedRevision: 5, NewState: StateRunnable,
 			ActorID: "scheduler-test", Reason: "EARLY_RETRY_TIMER", NodeID: "root",
 		}); !errors.Is(err, ErrInvalidTransition) {
@@ -803,7 +803,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: retryWorkflow.WorkflowID, ExpectedRevision: 5, NewState: StateRunnable,
 			ActorID: "scheduler-test", Reason: "RETRY_TIMER_DUE", NodeID: "root",
 		}); err != nil {
@@ -820,14 +820,14 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatal("due retry timer was not consumed")
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: retryWorkflow.WorkflowID, ExpectedRevision: 6, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_RETRY", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		replacement, err := store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: retryWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 7,
 			EffectClass: EffectPure, DispatchLease: time.Minute, ActorID: "scheduler-test",
 		})
@@ -851,28 +851,28 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		cooperatingDue := -time.Second
 		if _, err := store.ConsumeResult(ctx, ConsumeResultInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: cooperatingRetryWorkflow.WorkflowID, NodeID: "root", AttemptNumber: cooperatingRetryAttempt.AttemptNumber,
 			ExpectedRevision: 4, NewWorkflowState: StateWaitingTimer, RetryAfter: &cooperatingDue, ActorID: "scheduler-test",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: cooperatingRetryWorkflow.WorkflowID, ExpectedRevision: 5, NewState: StateRunnable,
 			ActorID: "scheduler-test", Reason: "RETRY_TIMER_DUE", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: cooperatingRetryWorkflow.WorkflowID, ExpectedRevision: 6, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_RETRY", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		_, err = store.CreateAttempt(ctx, AttemptInput{
-			Lease:            LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:            lease.Ref(),
 			WorkflowID:       cooperatingRetryWorkflow.WorkflowID,
 			NodeID:           "root",
 			ExpectedRevision: 7,
@@ -892,7 +892,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("cooperating retry mismatch partially committed: %+v", unchangedRetry)
 		}
 		cooperatingReplacement, err := store.CreateAttempt(ctx, AttemptInput{
-			Lease:            LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:            lease.Ref(),
 			WorkflowID:       cooperatingRetryWorkflow.WorkflowID,
 			NodeID:           "root",
 			ExpectedRevision: 7,
@@ -919,28 +919,28 @@ func TestPostgresStateRepository(t *testing.T) {
 		}
 		nonCooperatingDue := -time.Second
 		if _, err := store.ConsumeResult(ctx, ConsumeResultInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingRetryWorkflow.WorkflowID, NodeID: "root", AttemptNumber: nonCooperatingRetryAttempt.AttemptNumber,
 			ExpectedRevision: 4, NewWorkflowState: StateWaitingTimer, RetryAfter: &nonCooperatingDue, ActorID: "scheduler-test",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingRetryWorkflow.WorkflowID, ExpectedRevision: 5, NewState: StateRunnable,
 			ActorID: "scheduler-test", Reason: "RETRY_TIMER_DUE", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingRetryWorkflow.WorkflowID, ExpectedRevision: 6, NewState: StateWaitingActivity,
 			ActorID: "scheduler-test", Reason: "SCHEDULE_RETRY", NodeID: "root",
 		}); err != nil {
 			t.Fatal(err)
 		}
 		_, err = store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingRetryWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 7,
 			EffectClass: EffectNonCooperating, GrantScopeHash: "grant-new", ActorID: "scheduler-test",
 		})
@@ -948,7 +948,7 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("non-cooperating retry grant identity error = %v", err)
 		}
 		nonCooperatingReplacement, err := store.CreateAttempt(ctx, AttemptInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: nonCooperatingRetryWorkflow.WorkflowID, NodeID: "root", ExpectedRevision: 7,
 			EffectClass: EffectNonCooperating, ActorID: "scheduler-test",
 		})
@@ -975,7 +975,7 @@ func TestPostgresStateRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-				Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+				Lease:      lease.Ref(),
 				WorkflowID: workflow.WorkflowID, ExpectedRevision: 3, NewState: StateCanceled,
 				ActorID: "scheduler-test", Reason: "CANCEL_WORKFLOW", NodeID: "root",
 			}); err != nil {
@@ -1016,7 +1016,7 @@ func TestPostgresStateRepository(t *testing.T) {
 				t.Fatalf("canceled heartbeat error = %v", err)
 			}
 			if _, err := store.TimeoutAttempt(ctx, TimeoutInput{
-				Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+				Lease:      lease.Ref(),
 				WorkflowID: workflow.WorkflowID, NodeID: "root", AttemptNumber: attempt.AttemptNumber,
 				ExpectedRevision: canceled.Revision, ActorID: "scheduler-test",
 			}); !errors.Is(err, ErrAttemptNotCurrent) {
@@ -1075,7 +1075,7 @@ func TestPostgresStateRepository(t *testing.T) {
 
 		unclaimedWorkflow, unclaimedAttempt := prepareAt(t, EffectPure, "", time.Minute)
 		if err := store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: unclaimedWorkflow.WorkflowID, ExpectedRevision: 3, NewState: StateCanceled,
 			ActorID: "scheduler-test", Reason: "CANCEL_UNCLAIMED", NodeID: "root",
 		}); err != nil {
@@ -1104,10 +1104,10 @@ func TestPostgresStateRepository(t *testing.T) {
 			t.Fatalf("takeover lease = %+v, acquired=%v, err=%v", newLease, acquired, err)
 		}
 		defer func() {
-			_ = store.ReleaseLease(context.Background(), LeaseRef{PartitionID: newLease.PartitionID, OwnerID: newOwner, Epoch: newLease.Epoch})
+			_ = store.ReleaseLease(context.Background(), newLease.Ref())
 		}()
 		err = store.ApplyOwnerTransition(ctx, OwnerTransitionInput{
-			Lease:      LeaseRef{PartitionID: lease.PartitionID, OwnerID: ownerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflow.WorkflowID, ExpectedRevision: 1, NewState: StateWaitingActivity,
 			ActorID: "stale-scheduler", Reason: "STALE_TRANSITION", NodeID: "root",
 		})
