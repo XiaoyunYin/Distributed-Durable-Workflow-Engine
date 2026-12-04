@@ -1,0 +1,45 @@
+{
+  "schema": "j10.campaign.v1",
+  "identity": {
+    "Mode": "lost-takeover",
+    "Campaign": "j10-lt1-2c5e0e17",
+    "Run": "47266567441",
+    "Revision": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b",
+    "Candidate": "8602de4d278f3a46987c6a8b893b002fadcfc7a09a0153182da8a1b7d0fd6476",
+    "Main": "2c5e0e17cc4bf240d92cc608d6b2e0a926a0f43b"
+  },
+  "status": "PASS",
+  "stage": "complete",
+  "cells": [
+    {
+      "id": "lost-different",
+      "status": "PASS",
+      "stage": "complete",
+      "forecast_minutes": 80,
+      "verdict_sha256": "2c9eb94d792045933ab03422cfb36b039087535587b8e8038b5b6fc359051276",
+      "index_sha256": "7560a38171b3ef67b3d7c79ec953dbc2d5ed50b0fc1396e2fc92654f732ef6e9",
+      "resource_sha256": "844a99e9eb888227280601f2a466bd22155377e4c95b62169cc04d996f197034",
+      "cleanup_verified": true,
+      "broker_sha256": "53c2307ddb18b54116476950370d06fd85cfac7af36f29521c4b68c05631f0ba",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "b6b06ce31e85ea4e01b83cbc737701cdb08a1e8f8b91733cee66a8ec5b21735f"
+    },
+    {
+      "id": "lost-same",
+      "status": "PASS",
+      "stage": "complete",
+      "forecast_minutes": 55,
+      "verdict_sha256": "b31070583d426eccf0ef2d345f2bfc79eba5a873d6cd4aaae37a7b23e6cbd675",
+      "index_sha256": "ba2738f846a164580753b49daa1bb5efeaa986887dcde56546600d483655b472",
+      "resource_sha256": "3b2cfbef232851de3428f5c9bf425351c95ac8a89d3c407b840fcd5558855430",
+      "cleanup_verified": true,
+      "broker_sha256": "ef0b52f890e49b048fc0f5cd9e7611c7fdf62f6dc1769ff6c7249fd699f53771",
+      "cleanup_sha256": "a4934e7546aecc325cbd664c2de72c673d19ccdbfa95172cd31795573d650095",
+      "marker_diagnostics_sha256": "c88a848a207667493c77194c2f6d24d3eebcae76b6853ca0099870979560683c"
+    }
+  ],
+  "fencing": "D15_REVIEW",
+  "initial_forecast_minutes": 115,
+  "job_cap_minutes": 350,
+  "cleanup_verified": true
+}
