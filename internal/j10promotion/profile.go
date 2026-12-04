@@ -30,6 +30,12 @@ const (
 	JobCapMinutes     = 350
 )
 
+const (
+	ModeQualification = "qualification"
+	ModeMeasurement   = "measurement"
+	ModeLostTakeover  = "lost-takeover"
+)
+
 type Cell struct {
 	ID  string `json:"id"`
 	Arm Arm    `json:"arm"`
@@ -38,10 +44,24 @@ type Cell struct {
 
 func Cells(qualification bool) []Cell {
 	if qualification {
-		return []Cell{{"q-sync", Sync, Plain}, {"q-async", Async, Stall}}
+		return CampaignCells(ModeQualification)
 	}
-	return []Cell{{"s1", Sync, Plain}, {"a1", Async, Plain}, {"s2", Sync, Plain}, {"a2", Async, Plain}, {"s3", Sync, Plain}, {"a3", Async, Plain},
-		{"stall-s", Sync, Stall}, {"stall-a", Async, Stall}, {"lost-different", Async, LostDifferent}, {"lost-same", Async, LostSame}}
+	return CampaignCells(ModeMeasurement)
+}
+
+func CampaignCells(mode string) []Cell {
+	lost := []Cell{{"lost-different", Async, LostDifferent}, {"lost-same", Async, LostSame}}
+	switch mode {
+	case ModeQualification:
+		return []Cell{{"q-sync", Sync, Plain}, {"q-async", Async, Stall}}
+	case ModeMeasurement:
+		return append([]Cell{{"s1", Sync, Plain}, {"a1", Async, Plain}, {"s2", Sync, Plain}, {"a2", Async, Plain}, {"s3", Sync, Plain}, {"a3", Async, Plain},
+			{"stall-s", Sync, Stall}, {"stall-a", Async, Stall}}, lost...)
+	case ModeLostTakeover:
+		return lost
+	default:
+		return nil
+	}
 }
 
 func (c Cell) Valid() bool {
@@ -82,9 +102,9 @@ type Minutes struct {
 	Final     int `json:"final"`
 }
 
-func Forecast(qualification, bootstrapped bool, elapsed, completed int, observed Minutes) (int, error) {
-	total := len(Cells(qualification))
-	if min(observed.Bootstrap, observed.Cell, observed.Between, observed.Final, elapsed, completed) < 0 ||
+func Forecast(cells []Cell, bootstrapped bool, elapsed, completed int, observed Minutes) (int, error) {
+	total := len(cells)
+	if total == 0 || min(observed.Bootstrap, observed.Cell, observed.Between, observed.Final, elapsed, completed) < 0 ||
 		max(observed.Bootstrap, observed.Cell, observed.Between, observed.Final, elapsed) > JobCapMinutes ||
 		completed > total || (!bootstrapped && completed != 0) {
 		return 0, errors.New("invalid J10 forecast input")

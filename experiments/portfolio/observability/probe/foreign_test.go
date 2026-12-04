@@ -55,7 +55,7 @@ func TestForeignDemandAndReconciler(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+		ref := lease.Ref()
 		report, err := reconciler.RunOnce(ctx, ref, "j3-pilot-reconciler")
 		released := store.ReleaseLease(ctx, ref)
 		if err != nil || released != nil || report.ExpiredAttempts != 0 || report.TimedOut != 0 {

@@ -14,7 +14,7 @@ import (
 func k6Manifest(database string, instrumented bool) k6v1.Manifest {
 	d := strings.Repeat("a", 64)
 	m := k6v1.Manifest{
-		Schema: k6v1.EvidenceVersion, Campaign: "test", Job: "fixture", RunID: "1",
+		Schema: k6v1.NonceEvidenceVersion, Campaign: "test", Job: "fixture", RunID: "1",
 		Episode: "hook-0-0", Ordinal: 0, Seed: 530001, Cell: "hook-0", Workload: "PURE",
 		Namespace: "episode", ResetID: "reset-a", BarrierID: "barrier-a", Database: database,
 		EngineInstance: "engine-instance", PlanSHA256: d,

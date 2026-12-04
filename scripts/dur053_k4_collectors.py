@@ -695,6 +695,39 @@ def export_seals(raw, sessions):
     return witnesses, invocations, traces
 
 
+def idle_delivery_times(traces):
+    """Timestamps of witness traces that belong to deliveries carrying no work (R517).
+
+    A Kafka delivery that the runtime disposed of without handing back a task
+    changed no workflow attempt: only the inbox disposition was recorded. The
+    traces of such a delivery are its sealed ``disposed`` row plus its
+    ``http_start``/``http`` pair for ``worker-deliveries``. Everything else
+    stays activity: claims, results, heartbeats, invocation traces, a disposed
+    delivery that carried a task, a QUARANTINED poison record, and any delivery
+    call that failed or never completed.
+    """
+    finished = {
+        (r["session"], r["request"], r["attempt"])
+        for r in traces
+        if r["event"] == "http"
+        and r["operation"] == "worker-deliveries"
+        and r["status"] == 200
+        and not r["error"]
+    }
+    idle = []
+    for r in traces:
+        if r["event"] == "disposed":
+            if not r["workflow"] and r["disposition"] != "QUARANTINED":
+                idle.append(r["at"])
+        elif (
+            r["event"] in {"http", "http_start"}
+            and r["operation"] == "worker-deliveries"
+            and (r["session"], r["request"], r["attempt"]) in finished
+        ):
+            idle.append(r["at"])
+    return sorted(idle)
+
+
 def durable_claims(attempts, traces, namespace, audit):
     """A durable claim remains evidence even when no invocation ever started."""
     claims = []

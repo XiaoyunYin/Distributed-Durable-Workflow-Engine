@@ -28,8 +28,9 @@ type controllerOverlay struct {
 }
 
 type migrationRange struct {
-	First int `json:"first"`
-	Last  int `json:"last"`
+	First      int `json:"first"`
+	Last       int `json:"last"`
+	Additional int `json:"additional,omitempty"`
 }
 
 type controllerTopology struct {
@@ -141,8 +142,8 @@ func validateControllerPlan(p controllerPlan) error {
 	} {
 		v := layer.config
 		if v.Schema != "j7.controller-overlay.v1" || v.Profile != layer.profile ||
-			!maps.Equal(v.Environment, layer.env) || v.EngineMigrations != (migrationRange{1, 23}) ||
-			v.SinkMigrations != (migrationRange{1, 4}) {
+			!maps.Equal(v.Environment, layer.env) || (v.EngineMigrations != (migrationRange{1, 23, 0}) && v.EngineMigrations != (migrationRange{1, 23, 27})) ||
+			v.SinkMigrations != (migrationRange{1, 4, 0}) {
 			return fmt.Errorf("J7_CANDIDATE_ADMISSION: invalid %s overlay", layer.profile)
 		}
 	}

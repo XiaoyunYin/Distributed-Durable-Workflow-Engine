@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"durable-agent-execution-engine/migrations"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -408,11 +409,8 @@ func (h *host) inventory(ctx context.Context, relaySource string) (object, error
 	if err := h.observer.QueryRow(ctx, `SELECT current_user, current_setting('transaction_read_only'), array_agg(version ORDER BY version) FROM engine.schema_migrations`).Scan(&account, &readOnly, &versions); err != nil {
 		return nil, err
 	}
-	var expected []int
-	for i := 1; i <= 23; i++ {
-		expected = append(expected, i)
-	}
-	expected = append(expected, 26)
+	expected := append(migrations.BaseVersions(), 26)
+	slices.Sort(expected)
 	if account != "j12_witness" || readOnly != "on" || !slices.Equal(versions, expected) {
 		return nil, errors.New("running migration or witness identity mismatch")
 	}

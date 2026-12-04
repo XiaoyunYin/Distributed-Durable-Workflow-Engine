@@ -636,14 +636,19 @@ def episode(root: Path, f: dict, checker: Path, *, rules=Derivation.CORRECTED) -
         )
     deadline = max(m["window_end"], c["removed"] or m["reconciliation_end"]) + p["T"]
     need(m["reconciliation_end"] <= deadline + 1e-7, "k4-reconciliation-bound")
+    # R517: deliveries that handed back no task are retained as a subset of the
+    # witness activity. Pre-R517 episodes (None) count every trace.
+    remaining = Counter(m["witness_activity"])
+    idle = Counter(m["witness_idle_deliveries"] or [])
     activity = (
-        m["witness_activity"]
+        list((remaining - idle).elements())
         + [v["start"] for v in t["invocations"]]
         + [v["finish"] for v in t["invocations"] if v["finish"] is not None]
     )
     quiet = max(activity, default=m["warmup_start"])
     need(
         m["witness_available"]
+        and not idle - remaining
         and m["quiet_since"] is not None
         and m["quiet_since"] >= quiet
         and m["reconciliation_end"] - m["quiet_since"] >= QUIET,

@@ -362,7 +362,7 @@ func (d drillInputs) checkPrewrite(v *drillVerdict) (prewriteVerdict, error) {
 	if err := checkProof(d.cohorts.E1, d.proof, "apply", 1, d.cohorts.E1.Fence, d.work.SinkKey); err != nil {
 		return prewriteVerdict{}, err
 	}
-	pre, err := verifyPrewrite(d.pre, ledgerMarkers(d.plan, d.ledger), d.cohorts, d.proof, d.sinkBefore)
+	pre, err := verifyPrewrite(d.pre, ledgerMarkers(d.plan, d.ledger), d.cohorts, d.proof, d.sinkBefore, d.ledger.Header.Schema)
 	if err != nil {
 		return pre, err
 	}

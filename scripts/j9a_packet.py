@@ -206,11 +206,11 @@ def require_campaign_storage(regular: dict[str, Any], observer: dict[str, Any]) 
     increase = max(0, measured_arm - base["workflow_1_compressed_bytes"])
     require(
         base["projected_pair_compressed_bytes"] + increase <= MEASUREMENT_LIMIT,
-        "q7 projected pair with the larger observer arm exceeds the 80% limit",
+        "candidate campaign projected pair with the larger observer arm exceeds the 80% limit",
     )
     require(
         base["compressed_bytes"] + full["compressed_bytes"] + 4 * CAP <= TOTAL_CAP,
-        "q7 total storage reservation exceeds its cap",
+        "candidate campaign total storage reservation exceeds its cap",
     )
 
 

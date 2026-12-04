@@ -83,12 +83,12 @@ func TestTopologyStagesAndForecast(t *testing.T) {
 		t.Fatal("unclean mount allowed")
 	}
 	for qualification, want := range map[bool]int{true: 115, false: 315} {
-		got, err := Forecast(qualification, false, 0, 0, Minutes{})
+		got, err := Forecast(Cells(qualification), false, 0, 0, Minutes{})
 		if err != nil || got != want {
 			t.Fatal(got, err)
 		}
 	}
-	if n, err := Forecast(false, true, 60, 1, Minutes{Cell: 30}); err == nil || n+60 <= JobCapMinutes {
+	if n, err := Forecast(Cells(false), true, 60, 1, Minutes{Cell: 30}); err == nil || n+60 <= JobCapMinutes {
 		t.Fatal(n, err)
 	}
 }

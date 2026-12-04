@@ -235,7 +235,7 @@ func (d *liveDrill) captureCohorts(ctx context.Context, store *state.Store) erro
 	w, l := d.workerSource, d.ownerSource
 	q.F1 = attemptAtCut{WorkflowID: w.Scope.Workflow, NodeID: w.Scope.Node, Iteration: w.Scope.Iteration,
 		Attempt: 1, ClaimSHA: w.Attempt.TokenSHA, Deadline: w.Attempt.Deadline}
-	q.L1 = ownerAtCut{WorkflowID: l.Scope.Workflow, Partition: int(l.Scope.Partition), Owner: l.Lease.Owner, Epoch: l.Lease.Epoch, Expires: l.Lease.Expires}
+	q.L1 = ownerAtCut{WorkflowID: l.Scope.Workflow, Partition: int(l.Scope.Partition), Owner: l.Lease.Owner, Epoch: l.Lease.Epoch, LeaseNonce: l.Lease.LeaseNonce, Expires: l.Lease.Expires}
 	e := d.e1.Dispatch
 	if e == nil || e.Attempt != 1 {
 		return errors.New("source E1 has no authenticated allocation")

@@ -157,7 +157,7 @@ func create(ctx context.Context, store *state.Store, action string, in input) (a
 	if err != nil || !acquired {
 		return nil, stage("FIXTURE_LEASE", err)
 	}
-	in.Lease = state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	in.Lease = lease.Ref()
 	if err := store.CreateDefinition(ctx, state.DefinitionInput{
 		DefinitionID: p.WorkflowID, Version: 1, DefinitionHash: p.WorkflowID,
 		Graph:            []byte(`{"entry":"root","nodes":[{"id":"root","kind":"activity"}]}`),

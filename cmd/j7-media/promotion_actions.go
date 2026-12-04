@@ -67,7 +67,7 @@ func (d *promotionCell) startWorkload(ctx context.Context) error {
 		return err
 	}
 	run, _ := strconv.ParseUint(d.h.runID, 10, 64)
-	d.ledger, err = j10.StartLedger(d.p.evidence, restoreledger.Header{Schema: restoreledger.Schema, Campaign: d.h.campaign, Drill: d.cell.ID,
+	d.ledger, err = j10.StartLedger(d.p.evidence, restoreledger.Header{Schema: restoreledger.NonceSchema, Campaign: d.h.campaign, Drill: d.cell.ID,
 		RunID: run, RunAttempt: 1, BootID: d.h.boot, Revision: d.h.id.Revision, Source: d.topo.Primary.Name, Target: d.topo.Standby.Name},
 		j10.CellPolicy(d.cell), d.topo, d.work.markers)
 	if err != nil {
@@ -151,7 +151,7 @@ func (d *promotionCell) holdBaseline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	d.fences = j10.Fences{Schema: "j10.fences.v1"}
+	d.fences = j10.Fences{Schema: j10.NonceFencesSchema}
 	d.fences.Source, err = src.ObservePromotion(ctx, d.scope, d.old)
 	if err != nil {
 		return err
@@ -317,7 +317,7 @@ func (d *promotionCell) loseTakeover(ctx context.Context) error {
 	return d.createProbeAttempt(ctx, d.sourceStore, lease)
 }
 func leaseRef(l state.Lease) state.LeaseRef {
-	return state.LeaseRef{PartitionID: l.PartitionID, OwnerID: l.OwnerID, Epoch: l.Epoch}
+	return l.Ref()
 }
 
 func (d *promotionCell) captureLostClaim(ctx context.Context) error {
@@ -337,6 +337,9 @@ func (d *promotionCell) captureLostClaim(ctx context.Context) error {
 	l.Source, err = p.ObservePromotion(ctx, d.scope, d.old)
 	if err != nil {
 		return err
+	}
+	if l.Source.Lease != restoreledger.LeaseRef(d.lostLease.Ref()) {
+		return errors.New("captured source state differs from the acknowledged lost lease")
 	}
 	return d.primary.QueryRow(ctx, "SELECT pg_current_wal_flush_lsn()::text").Scan(&l.AfterLSN)
 }
@@ -500,6 +503,21 @@ func (d *promotionCell) prepareEffect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return d.retireSourceEffect(ctx)
+}
+
+func (d *promotionCell) retireSourceEffect(ctx context.Context) error {
+	raw, err := d.h.kubectl(ctx, "-n", d.apps.ns, "get", "pod", "source-effect", "-o", "jsonpath={.metadata.uid}")
+	if err != nil {
+		return err
+	}
+	uid := strings.TrimSpace(string(raw))
+	if uid == "" || strings.ContainsAny(uid, " \r\n\t") {
+		return errors.New("could not identify the retiring source effect pod")
+	}
+	// Keep this UID for the cell so a sample that listed the pod before
+	// deletion can still recognize it after the delete has returned.
+	d.resourceProbe.retiringEffectPod.Store(&uid)
 	_, err = d.h.kubectl(ctx, "-n", d.apps.ns, "delete", "pod/source-effect", "--wait=true", "--timeout=20s")
 	return err
 }

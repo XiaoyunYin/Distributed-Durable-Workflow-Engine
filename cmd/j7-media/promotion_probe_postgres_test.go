@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 	"durable-agent-execution-engine/internal/partition"
 	"durable-agent-execution-engine/internal/restoreledger"
 	"durable-agent-execution-engine/internal/state"
+	"durable-agent-execution-engine/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -169,26 +172,30 @@ func TestPromotionResumesScheduledL1Postgres(t *testing.T) {
 func TestPromotionLostL1Postgres(t *testing.T) {
 	dsn := promotionPostgresURL(t)
 	admin := openPromotionTestStore(t, dsn)
-	source, target := openPromotionAuthority(t, admin, dsn), openPromotionAuthority(t, admin, dsn)
 	for _, cut := range []j10.Cut{j10.LostDifferent, j10.LostSame} {
 		t.Run(string(cut), func(t *testing.T) {
 			ctx := t.Context()
-			ns, id, baseOwner, lostOwner := "r507-"+state.NewID(), state.NewID(), state.NewID(), state.NewID()
+			source, sourceDSN := openPromotionAuthority(t, admin, dsn)
+			target, targetDSN := openPromotionAuthority(t, admin, dsn)
+			agent := startTestSchedulerAgent(t)
+			ns, id, baseOwner, lostOwner := "r507-"+state.NewID(), state.NewID(), state.NewID(), agent.id.Owner
 			scope, sourceBase := seedPromotionL1(t, source, ns, id, baseOwner, 250*time.Millisecond)
 			_, targetBase := seedPromotionL1(t, target, ns, id, baseOwner, 250*time.Millisecond)
-			if leaseRef(sourceBase) != leaseRef(targetBase) {
-				t.Fatal("source and target fixtures do not share a baseline lease reference")
-			}
-			ledger, path := promotionTestLedger(t)
-			dir := t.TempDir()
-			if err := os.Chmod(dir, 0o700); err != nil {
+			// Copy the baseline identity and deadline to represent the replayed prefix.
+			if _, err := target.Pool().Exec(ctx, `UPDATE engine.partition_leases SET lease_nonce=$2, lease_expires_at=$3
+				WHERE partition_id=$1`, scope.Partition, sourceBase.LeaseNonce, sourceBase.LeaseExpiresAt); err != nil {
 				t.Fatal(err)
 			}
-			d := promotionCell{cell: j10.Cell{Cut: cut}, scope: scope, ledger: ledger, p: drillPaths{secret: dir},
+			targetBase.LeaseNonce, targetBase.LeaseExpiresAt = sourceBase.LeaseNonce, sourceBase.LeaseExpiresAt
+			if sourceBase.Ref() != targetBase.Ref() {
+				t.Fatal("source and target fixtures do not share a baseline lease reference")
+			}
+			ledger := newPromotionTestJournal()
+			d := promotionCell{cell: j10.Cell{Cut: cut}, scope: scope,
 				sourceStore: source, targetStore: target, old: promotionTestDatabase(t, source), newDB: promotionTestDatabase(t, target)}
 			d.topo.Primary.Name, d.topo.Standby.Name = ledger.Header().Source, ledger.Header().Target
 			d.fences.Lost = &j10.LostTakeover{Acquire: "lost-acquire", Claim: "lost-claim"}
-			src, err := d.probe(source)
+			src, err := j7fences.New(source, ledger, discardPromotionEvidence)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +208,10 @@ func TestPromotionLostL1Postgres(t *testing.T) {
 			if err := d.waitLeaseExpiry(ctx, d.primary, sourceBase.LeaseExpiresAt); err != nil {
 				t.Fatal(err)
 			}
-			d.lostLease, err = src.AcquirePromotionLease(ctx, scope, d.topo.Primary.Name, "lost-acquire", lostOwner, time.Minute)
+			d.lostLease, err = src.AcquirePromotionLeaseUsing(ctx, scope, d.topo.Primary.Name, "lost-acquire", lostOwner, time.Minute,
+				func(_ context.Context, part int16, owner string, ttl time.Duration) (state.Lease, bool, error) {
+					return agent.acquire(sourceDSN, part, owner, ttl)
+				})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,13 +220,18 @@ func TestPromotionLostL1Postgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			d.apps.control, d.apps.workerIdentity, d.apps.workerToken = promotionTestWorker(t, ns, source)
-			if err := d.captureLostClaim(ctx); err != nil {
+			d.lostClaim, err = src.ClaimPromotionWorker(ctx, scope, d.workerControl(), ledger.Header().Source, "lost-claim", 1)
+			if err != nil {
 				t.Fatal(err)
 			}
-			assertPromotionExchange(t, path, "lost-claim", restoreledger.Acknowledged, "", http.StatusOK)
+			d.fences.Lost.Source, err = src.ObservePromotion(ctx, scope, d.old)
+			if err != nil || d.fences.Lost.Source.Lease != restoreledger.LeaseRef(d.lostLease.Ref()) {
+				t.Fatalf("captured source lease differs from original agent reply: %v", err)
+			}
+			ledger.assertOutcome(t, "lost-claim", restoreledger.Acknowledged, "", http.StatusOK)
 			assertPromotionSchedule(t, source, scope)
 
-			dst, err := d.probe(target)
+			dst, err := j7fences.New(target, ledger, discardPromotionEvidence)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,44 +243,72 @@ func TestPromotionLostL1Postgres(t *testing.T) {
 			if err := d.waitLeaseExpiry(ctx, targetConn.Conn(), targetBase.LeaseExpiresAt); err != nil {
 				t.Fatal(err)
 			}
-			reissuedOwner := lostOwner
+			targetAgent := agent
 			if cut == j10.LostDifferent {
-				reissuedOwner = state.NewID()
+				targetAgent = startTestSchedulerAgent(t)
 			}
-			d.freshLease, err = dst.AcquirePromotionLease(ctx, scope, d.topo.Standby.Name, "reissue-owner", reissuedOwner, time.Minute)
+			d.freshLease, err = dst.AcquirePromotionLeaseUsing(ctx, scope, d.topo.Standby.Name, "reissue-owner", targetAgent.id.Owner, time.Minute,
+				func(_ context.Context, part int16, owner string, ttl time.Duration) (state.Lease, bool, error) {
+					return targetAgent.acquire(targetDSN, part, owner, ttl)
+				})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = target.ReleaseLease(context.Background(), leaseRef(d.freshLease)) })
 			before, err := dst.ObservePromotion(ctx, scope, d.newDB)
-			if err != nil || before.Claim != nil || before.Revision >= d.fences.Lost.Source.Revision || d.freshLease.Epoch != d.lostLease.Epoch {
+			if err != nil || before.Claim != nil || before.Revision >= d.fences.Lost.Source.Revision || d.freshLease.Epoch != d.lostLease.Epoch || d.freshLease.LeaseNonce == d.lostLease.LeaseNonce {
 				t.Fatalf("fixture did not lose the original takeover and claim: %v", err)
 			}
-			if err := d.challengeOwnerWrites(ctx, dst, d.fences.Lost.Source.Lease); err != nil {
+			assertStalePromotionLease(t, &d, dst, before)
+			if err := d.challengeOwnerWrites(ctx, dst, restoreledger.LeaseRef(d.lostLease.Ref())); err != nil {
 				t.Fatal(err)
 			}
 			stale := d.fences.Stale
-			if cut == j10.LostSame {
-				assertPromotionExchange(t, path, "stale-owner", restoreledger.Acknowledged, "", 0)
-				if stale.Before.Lease != d.fences.Lost.Source.Lease || stale.After.Revision != stale.Before.Revision+1 {
-					t.Fatal("unsafe same-owner alias was not retained")
-				}
-			} else {
-				assertPromotionExchange(t, path, "stale-owner", restoreledger.Rejected, "LEASE_NOT_OWNED", 0)
-				if stale.Before.RowsSHA != stale.After.RowsSHA {
-					t.Fatal("different-owner denial changed scoped rows")
-				}
+			ledger.assertOutcome(t, "stale-owner", restoreledger.Rejected, "LEASE_NOT_OWNED", 0)
+			if stale.Before.RowsSHA != stale.After.RowsSHA || stale.Before.Revision != stale.After.Revision {
+				t.Fatal("stale owner changed scoped rows")
 			}
-			assertPromotionExchange(t, path, "fresh-owner", restoreledger.Acknowledged, "", 0)
+			if (stale.Before.Lease.OwnerID == d.fences.Lost.Source.Lease.OwnerID) != (cut == j10.LostSame) {
+				t.Fatal("controller did not exercise the requested owner relationship")
+			}
+			ledger.assertOutcome(t, "fresh-owner", restoreledger.Acknowledged, "", 0)
 
 			d.apps.control, d.apps.workerIdentity, d.apps.workerToken = promotionTestWorker(t, ns, target)
-			if err := d.challengeWorker(ctx); err != nil {
+			lost := d.fences.Lost
+			if err := d.createProbeAttempt(ctx, target, d.freshLease); err != nil {
 				t.Fatal(err)
 			}
-			lost := d.fences.Lost
-			assertPromotionExchange(t, path, "replacement-claim", restoreledger.Acknowledged, "", http.StatusOK)
-			assertPromotionExchange(t, path, "stale-worker", restoreledger.Rejected, "STALE_ATTEMPT", http.StatusConflict)
-			assertPromotionExchange(t, path, "fresh-worker", restoreledger.Acknowledged, "", http.StatusOK)
+			lost.Replacement = "replacement-claim"
+			worker := d.workerControl()
+			claim, err := dst.ClaimPromotionWorker(ctx, scope, worker, ledger.Header().Target, lost.Replacement, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = target.HeartbeatAttempt(ctx, state.HeartbeatInput{WorkflowID: scope.Workflow, NodeID: scope.Node,
+				AttemptNumber: 1, ClaimToken: d.lostClaim.Token, Extension: time.Minute})
+			if !errors.Is(err, state.ErrStaleClaim) {
+				t.Fatalf("late heartbeat carrying the lost token: %v", err)
+			}
+			lost.Stale, err = dst.ChallengePromotionWorker(ctx, scope, d.newDB, worker, d.lostClaim, json.RawMessage(`{"result":"old"}`), "stale-worker")
+			if err != nil {
+				t.Fatalf("lost worker result was not fenced: %v", err)
+			}
+			ledger.assertOutcome(t, "stale-worker", restoreledger.Rejected, "STALE_ATTEMPT", http.StatusConflict)
+			payload := json.RawMessage(`{"result":"fresh"}`)
+			lost.Fresh, err = dst.ChallengePromotionWorker(ctx, scope, d.newDB, worker, claim, payload, "fresh-worker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := submitFixtureResult(ctx, d.apps.control, scope.Workflow, scope.Node, scope.Iteration,
+				fixtureClaim{Attempt: claim.Ref.Attempt, Token: claim.Token}, payload); err != nil {
+				t.Fatalf("fresh worker result replay: %v", err)
+			}
+			replayed, err := dst.ObservePromotion(ctx, scope, d.newDB)
+			if err != nil || replayed.RowsSHA != lost.Fresh.After.RowsSHA {
+				t.Fatalf("result replay changed durable rows: %v", err)
+			}
+			ledger.assertOutcome(t, "replacement-claim", restoreledger.Acknowledged, "", http.StatusOK)
+			ledger.assertOutcome(t, "fresh-worker", restoreledger.Acknowledged, "", http.StatusOK)
 			if lost.Stale.Before.Claim == nil || lost.Stale.Before.Claim.TokenSHA256 == d.lostClaim.Ref.TokenSHA256 ||
 				lost.Stale.Before.RowsSHA != lost.Stale.After.RowsSHA || lost.Fresh.Before.ResultRecorded || !lost.Fresh.After.ResultRecorded ||
 				lost.Fresh.After.Claim == nil || *lost.Fresh.After.Claim != *lost.Stale.Before.Claim ||
@@ -280,9 +323,91 @@ func TestPromotionLostL1Postgres(t *testing.T) {
 	}
 }
 
+func assertStalePromotionLease(t *testing.T, d *promotionCell, probe *j7fences.Probe, before j7fences.PromotionState) {
+	t.Helper()
+	db, ctx := d.targetStore, t.Context()
+	stale, fresh := d.lostLease.Ref(), d.freshLease.Ref()
+	for _, ref := range []state.LeaseRef{stale, {PartitionID: fresh.PartitionID, OwnerID: fresh.OwnerID,
+		Epoch: fresh.Epoch + 1, LeaseNonce: fresh.LeaseNonce}} {
+		if _, err := db.RenewLease(ctx, ref, time.Minute); !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale renewal = %v", err)
+		}
+		if err := db.ReleaseLease(ctx, ref); !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale release = %v", err)
+		}
+		if _, err := db.ClaimWakeups(ctx, ref, fresh.OwnerID, 1, time.Minute); !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale wakeup claim = %v", err)
+		}
+		_, err := db.CreateAttempt(ctx, state.AttemptInput{Lease: ref, WorkflowID: d.scope.Workflow,
+			NodeID: d.scope.Node, Iteration: d.scope.Iteration, ExpectedRevision: before.Revision,
+			EffectClass: state.EffectPure, DispatchLease: time.Minute, ActorID: "r511-scheduler"})
+		if !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale dispatch = %v", err)
+		}
+		_, err = db.ConsumeResult(ctx, state.ConsumeResultInput{Lease: ref, WorkflowID: d.scope.Workflow,
+			NodeID: d.scope.Node, AttemptNumber: 1, ExpectedRevision: before.Revision, ActorID: "r511-scheduler"})
+		if !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale result consumption = %v", err)
+		}
+		_, err = db.TimeoutAttempt(ctx, state.TimeoutInput{Lease: ref, WorkflowID: d.scope.Workflow,
+			NodeID: d.scope.Node, AttemptNumber: 1, ExpectedRevision: before.Revision, ActorID: "r511-scheduler"})
+		if !errors.Is(err, state.ErrLeaseNotOwned) {
+			t.Fatalf("stale timeout = %v", err)
+		}
+	}
+	handler := api.NewServer(db).Handler()
+	for _, tc := range []struct {
+		field  string
+		status int
+		code   string
+	}{
+		{"", http.StatusBadRequest, "INVALID_REQUEST"},
+		{`,"lease_nonce":"invalid"`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{fmt.Sprintf(`,"lease_nonce":%q`, stale.LeaseNonce), http.StatusConflict, "STALE_LEASE"},
+	} {
+		body := fmt.Sprintf(`{"actor_id":"r511","partition_id":%d,"owner_id":%q,"epoch":%d%s}`,
+			stale.PartitionID, stale.OwnerID, stale.Epoch, tc.field)
+		req := httptest.NewRequest("POST", "/v1/cancellations/"+state.NewID()+"/apply", strings.NewReader(body))
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.code) {
+			t.Fatalf("stale cancellation response = %d %s", res.Code, res.Body.String())
+		}
+	}
+	after, err := probe.ObservePromotion(ctx, d.scope, d.newDB)
+	if err != nil || before.RowsSHA != after.RowsSHA || before.Revision != after.Revision {
+		t.Fatalf("rejected lease operations changed scoped durable rows: %v", err)
+	}
+
+	wakeup := state.NewID()
+	if _, err := db.Pool().Exec(ctx, `INSERT INTO engine.scheduler_wakeups
+		(wakeup_id, workflow_id, partition_id, event_id, reason, state, claim_owner, claim_epoch, claim_nonce, claim_expires_at)
+		SELECT $1, workflow_id, $3, event_id, 'replayed claim', 'CLAIMED', $4, $5, $6, clock_timestamp()+interval '1 minute'
+		FROM engine.outbox WHERE workflow_id=$2 ORDER BY aggregate_revision LIMIT 1`,
+		wakeup, d.scope.Workflow, fresh.PartitionID, fresh.OwnerID, fresh.Epoch, stale.LeaseNonce); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ConsumeWakeup(ctx, fresh, wakeup, fresh.OwnerID); !errors.Is(err, state.ErrWakeupClaimLost) {
+		t.Fatalf("fresh lease accepted an earlier lifetime's wakeup: %v", err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE engine.scheduler_wakeups SET claim_expires_at=clock_timestamp()
+		WHERE wakeup_id=$1`, wakeup); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := db.ClaimWakeups(ctx, fresh, fresh.OwnerID, 1, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].WakeupID != wakeup || claims[0].ClaimNonce != fresh.LeaseNonce {
+		t.Fatalf("wakeup was not reclaimable after TTL: %+v %v", claims, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := db.ConsumeWakeup(ctx, fresh, wakeup, fresh.OwnerID); err != nil {
+			t.Fatalf("wakeup consumption or retry: %v", err)
+		}
+	}
+}
+
 // Two independently migrated databases model the pre-takeover baseline and
 // the source-only write. This gate uses no physical replication or failover.
-func openPromotionAuthority(t *testing.T, admin *state.Store, dsn string) *state.Store {
+func openPromotionAuthority(t *testing.T, admin *state.Store, dsn string) (*state.Store, string) {
 	t.Helper()
 	name := "r507_" + strings.ReplaceAll(state.NewID(), "-", "")
 	quoted := pgx.Identifier{name}.Sanitize()
@@ -307,8 +432,8 @@ func openPromotionAuthority(t *testing.T, admin *state.Store, dsn string) *state
 	}
 	t.Cleanup(pool.Close)
 	paths, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.up.sql"))
-	if err != nil || len(paths) != 23 {
-		t.Fatalf("want 23 engine migrations, got %d: %v", len(paths), err)
+	if err != nil || len(paths) != len(migrations.BaseVersions()) {
+		t.Fatalf("want %d engine migrations, got %d: %v", len(migrations.BaseVersions()), len(paths), err)
 	}
 	for _, path := range paths {
 		sql, err := os.ReadFile(path)
@@ -319,7 +444,12 @@ func openPromotionAuthority(t *testing.T, admin *state.Store, dsn string) *state
 			t.Fatalf("migrate %s: %v", filepath.Base(path), err)
 		}
 	}
-	return state.New(pool)
+	target, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Path, target.RawPath = "/"+name, ""
+	return state.New(pool), target.String()
 }
 
 type promotionAfterSnapshotFault struct {
@@ -364,8 +494,8 @@ func TestPromotionFreshAfterSnapshotStopPostgres(t *testing.T) {
 	}
 	h, _ := newBootstrapTestHost(t, "", nil)
 	execute := func(d *promotionCell, ctx context.Context) error {
-		d.stage, d.scope, d.newDB = "challenge-old-owner", scope, dbID
-		return d.challengeOwnerWrites(ctx, probe, restoreledger.LeaseRef{PartitionID: stale.PartitionID, OwnerID: stale.OwnerID, Epoch: stale.Epoch})
+		d.stage, d.scope, d.newDB, d.freshLease = "challenge-old-owner", scope, dbID, fresh
+		return d.challengeOwnerWrites(ctx, probe, restoreledger.LeaseRef(stale.Ref()))
 	}
 	h.assertCellStop(t, execute, "challenge-old-owner", "fresh-after-snapshot",
 		"held probe owner challenge failed at fresh-after-snapshot", secret, cause, true)
@@ -463,7 +593,7 @@ func promotionTestLedger(t *testing.T) (*restoreledger.Writer, string) {
 	hash := strings.Repeat("a", 64)
 	path := filepath.Join(t.TempDir(), "ack.jsonl")
 	ledger, err := restoreledger.Create(path, restoreledger.Header{
-		Schema: restoreledger.Schema, Campaign: "r507", Drill: "probe", RunID: 1, RunAttempt: 1, BootID: boot,
+		Schema: restoreledger.NonceSchema, Campaign: "r507", Drill: "probe", RunID: 1, RunAttempt: 1, BootID: boot,
 		Revision: strings.Repeat("a", 40), Source: "primary", Target: "standby",
 		WorkloadSHA256: hash, TopologySHA256: hash, PolicySHA256: hash,
 	})

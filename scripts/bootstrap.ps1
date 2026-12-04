@@ -31,9 +31,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration is invalid." }
 
     if ($StartServices) {
+        & docker compose --env-file .env -f deploy/local/compose.yaml up -d --wait postgres
+        if ($LASTEXITCODE -ne 0) { throw "Local PostgreSQL failed to start." }
+        & docker compose --env-file .env -f deploy/local/compose.yaml stop runtime-a runtime-b
+        if ($LASTEXITCODE -ne 0) { throw "Could not quiesce local lease writers." }
+        & $PSScriptRoot/migrate.ps1
         & docker compose --env-file .env -f deploy/local/compose.yaml up -d --build --wait
         if ($LASTEXITCODE -ne 0) { throw "Local services failed to start." }
-        & $PSScriptRoot/migrate.ps1
         & $PSScriptRoot/smoke.ps1
     }
 } finally {

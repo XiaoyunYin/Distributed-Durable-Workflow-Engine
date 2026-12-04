@@ -87,7 +87,7 @@ func (d drillInputs) checkControls(source invariants.Trace, archive, scratch str
 		if err != nil {
 			return nil, err
 		}
-		_, err = verifyPrewrite(copy, want, d.cohorts, d.proof, d.sinkBefore)
+		_, err = verifyPrewrite(copy, want, d.cohorts, d.proof, d.sinkBefore, d.ledger.Header.Schema)
 		if err := checkControlCode(err, qualificationControls[i]); err != nil {
 			return nil, err
 		}

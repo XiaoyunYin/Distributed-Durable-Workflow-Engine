@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	j10 "durable-agent-execution-engine/internal/j10promotion"
 )
 
 func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
@@ -24,19 +27,25 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 		presentScope                                 bool
 	}{
 		{name: "terminated_writer", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "terminated", allowed: true, wantRechecks: 1},
-		{name: "before_freeze", pod: "source-worker-1", role: "worker-1", recheck: "running", outcome: cgroupUnarmed},
-		{name: "non_writer", pod: "source-api", role: "api", freezing: true, recheck: "terminated", outcome: cgroupUnarmed},
+		{name: "unarmed_status_catches_up", pod: "source-worker-1", role: "worker-1", recheck: "then_terminated", outcome: cgroupUnarmed, wantRechecks: 2},
+		{name: "unarmed_scope_recovers", pod: "source-worker-1", role: "worker-1", recheck: "recovers", wantRechecks: 2},
+		{name: "unarmed_remains_running", pod: "source-worker-1", role: "worker-1", recheck: "running", outcome: cgroupStatusLagExhausted, wantRechecks: 15},
+		{name: "non_writer", pod: "source-api", role: "api", freezing: true, recheck: "terminated", outcome: cgroupUnarmed, wantRechecks: 1},
 		{name: "retired_api", pod: "source-api", role: "api", retiringAPI: true, recheck: "then_terminated", allowed: true, wantRechecks: 2},
 		{name: "retired_writer", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "then_terminated", allowed: true, wantRechecks: 2},
-		{name: "target_writer", pod: "target-worker-1", role: "worker-1", freezing: true, recheck: "terminated", outcome: cgroupUnarmed},
+		{name: "target_writer", pod: "target-worker-1", role: "worker-1", freezing: true, recheck: "terminated", outcome: cgroupUnarmed, wantRechecks: 1},
 		{name: "still_running_at_bound", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "running", outcome: cgroupStatusLagExhausted, wantRechecks: 15},
-		{name: "oom", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "oom", outcome: cgroupOOM, wantRechecks: 1},
+		{name: "oom", pod: "source-worker-1", role: "worker-1", recheck: "then_oom", outcome: cgroupOOM, wantRechecks: 2},
 		{name: "restarted", pod: "source-api", role: "api", retiringAPI: true, recheck: "restarted", outcome: cgroupRestarted, wantRechecks: 1},
 		{name: "different_uid", pod: "source-api", role: "api", retiringAPI: true, recheck: "different_uid", outcome: cgroupDifferentObject, wantRechecks: 1},
+		{name: "different_id", pod: "source-worker-1", role: "worker-1", recheck: "different_id", outcome: cgroupDifferentObject, wantRechecks: 1},
+		{name: "different_label", pod: "source-worker-1", role: "worker-1", recheck: "different_label", outcome: cgroupDifferentObject, wantRechecks: 1},
 		{name: "sink_clean_exit", pod: "j7-sink", role: "sink", retiringSink: true, recheck: "clean_exit", allowed: true, wantRechecks: 1},
+		{name: "unarmed_sink_clean_exit", pod: "j7-sink", role: "sink", recheck: "clean_exit", outcome: cgroupUnarmed, wantRechecks: 1},
 		{name: "sink_failed_exit", pod: "j7-sink", role: "sink", retiringSink: true, recheck: "terminated", outcome: cgroupUnexpectedExit, wantRechecks: 1},
 		{name: "no_termination_state", pod: "source-api", role: "api", retiringAPI: true, recheck: "waiting", outcome: cgroupUnexpectedExit, wantRechecks: 1},
 		{name: "absent_writer", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "absent", allowed: true, wantRechecks: 1},
+		{name: "unarmed_absent_writer", pod: "source-worker-1", role: "worker-1", recheck: "absent", outcome: cgroupUnarmed, wantRechecks: 1},
 		{name: "writer_disappears", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "then_absent", allowed: true, wantRechecks: 2},
 		{name: "counter_disappears", pod: "source-worker-1", role: "worker-1", freezing: true, recheck: "terminated", allowed: true, presentScope: true, wantRechecks: 1},
 		{name: "intact_scope", pod: "source-worker-1", role: "worker-1", presentScope: true},
@@ -74,6 +83,9 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 						if status == "absent" {
 							return nil, nil
 						}
+						if status == "recovers" && rechecks == 2 {
+							writeSampleScope(t, root, "cri-containerd-"+id+".scope", true)
+						}
 						return samplePodJSON(tc.pod, tc.role, id, status), nil
 					default:
 						t.Fatalf("unexpected Kubernetes invocation: %v", args)
@@ -87,8 +99,10 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 				}
 				begin := time.Now()
 				err := d.sampleCgroups(t.Context(), root, active, &sample)
-				if tc.recheck == "" {
-					if err != nil || listCalls != 1 || rechecks != 0 || len(sample.EndedDuringSample) != 0 || sample.CPUUsageNS != 2000 {
+				if tc.recheck == "" || tc.recheck == "recovers" {
+					if err != nil || listCalls != 1 || rechecks != tc.wantRechecks || len(sample.EndedDuringSample) != 0 ||
+						len(active) != 1 || sample.CPUUsageNS != 2000 || sample.WorkingSetBytes != 45 ||
+						sample.IOReadBytes != 10 || sample.IOWrittenBytes != 11 {
 						t.Fatalf("intact scope was not sampled: %+v (%v)", sample, err)
 					}
 					return
@@ -99,9 +113,6 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 				}
 				if tc.outcome == cgroupStatusLagExhausted && time.Since(begin) != podStatusLagLimit {
 					t.Fatalf("status lag took %v, want %v", time.Since(begin), podStatusLagLimit)
-				}
-				if !tc.allowed && tc.outcome == cgroupUnarmed && time.Since(begin) != 0 {
-					t.Fatal("unarmed resource waited for status")
 				}
 				if listCalls != 1 || rechecks != tc.wantRechecks {
 					t.Fatalf("inventory calls=%d, rechecks=%d", listCalls, rechecks)
@@ -114,13 +125,124 @@ func TestSampleCgroupRechecksSourceWriter(t *testing.T) {
 	}
 }
 
+func TestSampleCgroupRechecksSourceEffectRetirement(t *testing.T) {
+	for _, tc := range []struct {
+		name, previousUID string
+		ended             bool
+	}{
+		{name: "armed", ended: true},
+		{name: "unarmed"},
+		{name: "recreated", previousUID: "old-uid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := strings.Repeat("a", 64)
+			root := t.TempDir()
+			writeSampleScope(t, root, "cri-containerd-"+id+".scope", true)
+			d := promotionCell{apps: liveApps{ns: "j7-q1"}}
+			deleted := false
+			h := fixtureHost{plan: controllerPlan{Work: controllerWorkload{Roles: j7RoleLimits}}}
+			h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				switch {
+				case slices.Equal(args[4:], []string{"get", "pods", "-A", "--field-selector=metadata.namespace=j7-q1", "-o", "json"}):
+					pod := samplePodJSON("source-effect", "scheduler", id, "running")
+					return json.Marshal(map[string][]json.RawMessage{"items": {pod}})
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "get", "pod", "source-effect", "-o", "jsonpath={.metadata.uid}"}):
+					return []byte("fixture-uid"), nil
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "delete", "pod/source-effect", "--wait=true", "--timeout=20s"}):
+					if uid := d.resourceProbe.retiringEffectPod.Load(); uid == nil || *uid != "fixture-uid" {
+						t.Fatal("source-effect delete ran without the API UID armed")
+					}
+					deleted = true
+					return nil, nil
+				case slices.Equal(args[4:], []string{"-n", "j7-q1", "get", "pod", "source-effect", "--ignore-not-found=true", "-o", "json"}):
+					return nil, nil
+				default:
+					t.Fatalf("unexpected Kubernetes invocation: %v", args)
+					return nil, nil
+				}
+			}
+			d.h = &promotionHost{fixtureHost: h}
+			d.resourceProbe.h, d.resourceProbe.id = h, "q1"
+			if tc.previousUID != "" {
+				d.resourceProbe.retiringEffectPod.Store(&tc.previousUID)
+			}
+			var sample resourceSample
+			active := map[string]sampledResource{}
+			if err := d.resourceProbe.samplePods(t.Context(), active, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ended {
+				if err := d.retireSourceEffect(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !deleted {
+					t.Fatal("source-effect delete did not run")
+				}
+			}
+			err := d.resourceProbe.sampleCgroupsWithReader(t.Context(), root, active, &sample, func(path string) ([]byte, error) {
+				if filepath.Base(path) != "cpu.stat" {
+					t.Fatalf("unexpected cgroup read: %s", path)
+				}
+				return nil, &os.PathError{Op: "read", Path: path, Err: syscall.ENOENT}
+			})
+			assertEndedSample(t, sample, err, "scheduler", tc.ended)
+			if tc.ended && len(active) != 0 {
+				t.Fatalf("retired pod is still active: %v", active)
+			}
+			if !tc.ended {
+				assertCgroupOutcome(t, err, id, "role: scheduler pod: source-effect", cgroupUnarmed)
+				if !errors.Is(err, syscall.ENOENT) {
+					t.Fatalf("missing cpu.stat cause was lost: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSamplePodsCountsUnexpectedEffectExit(t *testing.T) {
+	for _, tc := range []struct {
+		name, pod, role, retiringUID string
+		kills                        int
+	}{
+		{name: "armed", pod: "source-effect", role: "scheduler", retiringUID: "fixture-uid"},
+		{name: "unarmed", pod: "source-effect", role: "scheduler", kills: 1},
+		{name: "recreated", pod: "source-effect", role: "scheduler", retiringUID: "old-uid", kills: 1},
+		{name: "wrong_role", pod: "source-effect", role: "api", retiringUID: "fixture-uid", kills: 1},
+		{name: "target", pod: "target-effect", role: "scheduler", retiringUID: "fixture-uid", kills: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := liveDrill{id: "q1", h: fixtureHost{plan: controllerPlan{Work: controllerWorkload{Roles: j7RoleLimits}}}}
+			if tc.retiringUID != "" {
+				d.retiringEffectPod.Store(&tc.retiringUID)
+			}
+			d.h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if !slices.Equal(args[4:], []string{"get", "pods", "-A", "--field-selector=metadata.namespace=j7-q1", "-o", "json"}) {
+					t.Fatalf("unexpected Kubernetes invocation: %v", args)
+				}
+				pod := samplePodJSON(tc.pod, tc.role, strings.Repeat("a", 64), "terminated")
+				return json.Marshal(map[string][]json.RawMessage{"items": {pod}})
+			}
+			var sample resourceSample
+			if err := d.samplePods(t.Context(), map[string]sampledResource{}, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if sample.UnexpectedKills != tc.kills {
+				t.Fatalf("SIGTERM exit counted as %d unexpected kills, want %d", sample.UnexpectedKills, tc.kills)
+			}
+		})
+	}
+}
+
 func samplePodJSON(name, role, id, status string) json.RawMessage {
 	cpu, memory := "500m", "512Mi"
 	if role == "api" {
 		cpu, memory = "250m", "128Mi"
 	}
+	if role == "scheduler" {
+		memory = "256Mi"
+	}
 	state := `{"running":{}}`
-	uid, restarts := "fixture-uid", 0
+	uid, app, restarts := "fixture-uid", name, 0
 	switch status {
 	case "terminated":
 		state = `{"terminated":{"exitCode":143,"reason":"Error"}}`
@@ -132,12 +254,16 @@ func samplePodJSON(name, role, id, status string) json.RawMessage {
 		restarts = 1
 	case "different_uid":
 		uid = "replacement-uid"
+	case "different_id":
+		id = strings.Repeat("f", 64)
+	case "different_label":
+		app = "other-pod"
 	case "waiting":
 		state = `{"waiting":{}}`
 	}
-	return json.RawMessage(fmt.Sprintf(`{"metadata":{"name":%q,"uid":%q,"labels":{"j7-role":%q}},
+	return json.RawMessage(fmt.Sprintf(`{"metadata":{"name":%q,"uid":%q,"labels":{"j7-role":%q,"app":%q}},
 		"spec":{"containers":[{"resources":{"limits":{"cpu":%q,"memory":%q}}}]},
-		"status":{"containerStatuses":[{"containerID":"containerd://%s","restartCount":%d,"state":%s}]}}`, name, uid, role, cpu, memory, id, restarts, state))
+		"status":{"containerStatuses":[{"containerID":"containerd://%s","restartCount":%d,"state":%s}]}}`, name, uid, role, app, cpu, memory, id, restarts, state))
 }
 
 func assertEndedSample(t *testing.T, sample resourceSample, err error, role string, allowed bool) {
@@ -154,10 +280,11 @@ func assertEndedSample(t *testing.T, sample resourceSample, err error, role stri
 
 func assertCgroupOutcome(t *testing.T, err error, id, subject string, outcome cgroupExitOutcome) {
 	t.Helper()
-	want := "J7_CAPACITY: missing owned container cgroup accounting: " + subject + " outcome: " + string(outcome)
-	if !errors.Is(err, errMissingCgroup) || !strings.HasPrefix(err.Error(), want) ||
-		strings.Contains(err.Error(), id) || strings.Contains(err.Error(), "-uid") || !diagnosticLineSafe(want) {
-		t.Fatalf("got %v, want safe cgroup detail %q", err, want)
+	var detail *cgroupSampleError
+	if !errors.Is(err, errMissingCgroup) || !errors.As(err, &detail) || detail.outcome != outcome ||
+		!strings.Contains(err.Error(), subject) || strings.Contains(err.Error(), id) ||
+		strings.Contains(err.Error(), "-uid") || !diagnosticLineSafe(err.Error()) {
+		t.Fatalf("got %v, want safe cgroup detail for %q with outcome %s", err, subject, outcome)
 	}
 }
 
@@ -194,7 +321,6 @@ func TestSampleCgroupRechecksDockerRetirement(t *testing.T) {
 		{name: "database_after_kill_request", role: sourceRole, recheckCode: 137, requested: true, allowed: true},
 		{name: "database_removed_after_kill_request", role: sourceRole, requested: true, gone: true, allowed: true},
 		{name: "database_wrong_exit", role: sourceRole, requested: true, recheckCode: 1, outcome: cgroupUnexpectedExit},
-		{name: "docker_still_running", role: sourceKafkaRole, requested: true, outcome: cgroupStillRunning},
 		{name: "kafka_before_kill_request", role: sourceKafkaRole, recheckCode: 143},
 		{name: "kafka_after_kill_request", role: sourceKafkaRole, recheckCode: 143, requested: true, allowed: true},
 		{name: "sink_disappears", role: "sink-db", requested: true, gone: true},
@@ -249,9 +375,7 @@ func TestSampleCgroupRechecksDockerRetirement(t *testing.T) {
 						if tc.gone {
 							return nil, errors.New("no such container")
 						}
-						if tc.outcome != cgroupStillRunning {
-							c.State = containerState{Status: "exited", ExitCode: tc.recheckCode}
-						}
+						c.State = containerState{Status: "exited", ExitCode: tc.recheckCode}
 					}
 					return json.Marshal([]sampledContainer{c})
 				default:
@@ -297,6 +421,206 @@ func TestSampleCgroupBindsSinkReplacementToRetiringUID(t *testing.T) {
 			var sample resourceSample
 			err := d.sampleCgroups(t.Context(), t.TempDir(), active, &sample)
 			assertEndedSample(t, sample, err, ref.role, uid == ref.podUID)
+		})
+	}
+}
+
+func TestPromotionSampleBindsPrimaryExit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome cgroupExitOutcome
+	}{
+		{name: "already-exited"}, {name: "kill-during-read"},
+		{name: "wrong-id", outcome: cgroupDifferentObject},
+		{name: "wrong-label", outcome: cgroupDifferentObject},
+		{name: "wrong-exit", outcome: cgroupUnexpectedExit},
+		{name: "restart-policy", outcome: cgroupUnexpectedExit},
+		{name: "oom", outcome: cgroupOOM},
+		{name: "restarted", outcome: cgroupRestarted},
+		{name: "wrong-primary", outcome: cgroupUnarmed},
+		{name: "primary-absent", outcome: cgroupUnexpectedExit},
+		{name: "kafka-exit", outcome: cgroupUnarmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, otherID := strings.Repeat("a", 64), strings.Repeat("b", 64)
+			h, _ := newBootstrapTestHost(t, "", nil)
+			d, err := h.newCell(j10.Cells(true)[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			role, limit := sourceRole, "engine-db"
+			if tc.name == "kafka-exit" {
+				role, limit = sourceKafkaRole, "kafka"
+			}
+			c := sampledContainer{ID: id, State: containerState{Status: "running", Running: true, Pid: 123}}
+			c.Config.Labels = h.dependencyLabels(d.cell.ID, role)
+			q := h.plan.Work.Roles[limit]
+			c.HostConfig.Memory, c.HostConfig.NanoCpus = q.Bytes, int64(q.MilliCPU)*1_000_000
+			c.HostConfig.RestartPolicy.Name = "no"
+			primaryID := id
+			if tc.name == "wrong-primary" || tc.name == "kafka-exit" {
+				primaryID = otherID
+			}
+			d.resourceProbe.promotionPrimaryID.Store(&primaryID)
+			d.resourceProbe.sourceKillRequestedNS.Store(1)
+			if tc.name == "already-exited" {
+				c.State = containerState{Status: "exited", ExitCode: 137}
+			}
+			inspections := 0
+			inspectErr := errors.New("private inspect output")
+			h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if args[2] == "ls" {
+					if inspections == 0 {
+						return []byte(id), nil
+					}
+					if tc.name != "primary-absent" || !slices.Contains(args, "id="+id) {
+						t.Fatalf("unexpected absence check %v", args)
+					}
+					return nil, nil
+				}
+				if args[2] != "inspect" || !slices.Equal(args[3:], []string{id}) {
+					t.Fatalf("unexpected inspect %v", args)
+				}
+				inspections++
+				if tc.name == "primary-absent" && inspections == 2 {
+					return nil, inspectErr
+				}
+				return json.Marshal([]sampledContainer{c})
+			}
+			d.resourceProbe.h.run = h.run
+			root := t.TempDir()
+			writeSampleScope(t, root, "docker-"+id+".scope", true)
+			active := map[string]sampledResource{}
+			var sample resourceSample
+			if err := d.sampleContainers(t.Context(), active, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "already-exited" {
+				if err := d.resourceProbe.sampleCgroups(t.Context(), root, active, &sample); err != nil ||
+					len(active) != 0 || inspections != 1 || sample.UnexpectedKills != 0 || sample.CPUUsageNS != 0 {
+					t.Fatalf("fresh sample included stopped primary: %+v, %v", sample, err)
+				}
+				return
+			}
+			err = d.resourceProbe.sampleCgroupsWithReader(t.Context(), root, active, &sample, func(path string) ([]byte, error) {
+				if filepath.Base(path) != "io.stat" {
+					return os.ReadFile(path)
+				}
+				c.State = containerState{Status: "exited", ExitCode: 137}
+				switch tc.name {
+				case "wrong-id":
+					c.ID = otherID
+				case "wrong-label":
+					c.Config.Labels[roleLabel] = "other-role"
+				case "wrong-exit":
+					c.State.ExitCode = 1
+				case "restart-policy":
+					c.HostConfig.RestartPolicy.Name = "always"
+				case "oom":
+					c.State.OOMKilled = true
+				case "restarted":
+					c.RestartCount = 1
+				case "kafka-exit":
+					c.State.ExitCode = 143
+				}
+				return nil, &os.PathError{Op: "read", Path: path, Err: syscall.ENODEV}
+			})
+			assertEndedSample(t, sample, err, role, tc.outcome == cgroupEnded)
+			if tc.outcome != cgroupEnded {
+				assertCgroupOutcome(t, err, id, "docker role: "+role, tc.outcome)
+				if !errors.Is(err, syscall.ENODEV) || (tc.name == "primary-absent" && !errors.Is(err, inspectErr)) {
+					t.Fatalf("disappearance or inspection cause lost: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSampleCgroupRetriesCompleteCounters(t *testing.T) {
+	for _, cause := range []syscall.Errno{syscall.ENOENT, syscall.ENODEV, syscall.EBUSY, syscall.EACCES} {
+		for _, persistent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/persistent=%t", cgroupCauseClass(cause), persistent), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					id := strings.Repeat("a", 64)
+					d := liveDrill{id: "q1"}
+					c := sampledContainer{ID: id, State: containerState{Status: "running", Running: true}}
+					c.Config.Labels = d.h.dependencyLabels(d.id, sourceKafkaRole)
+					d.h.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+						if !slices.Equal(args[1:], []string{"container", "inspect", id}) {
+							t.Fatalf("unexpected check %v", args)
+						}
+						return json.Marshal([]sampledContainer{c})
+					}
+					root := t.TempDir()
+					writeSampleScope(t, root, "docker-"+id+".scope", true)
+					ctx, cancel := context.WithTimeout(t.Context(), 450*time.Millisecond)
+					defer cancel()
+					begin := time.Now()
+					var sample resourceSample
+					var cpuReads, ioReads int
+					active := map[string]sampledResource{id: {role: sourceKafkaRole}}
+					err := d.sampleCgroupsWithReader(ctx, root, active, &sample, func(path string) ([]byte, error) {
+						switch filepath.Base(path) {
+						case "cpu.stat":
+							cpuReads++
+						case "io.stat":
+							ioReads++
+							if persistent || ioReads == 1 {
+								return nil, &os.PathError{Op: "read", Path: path, Err: cause}
+							}
+						}
+						return os.ReadFile(path)
+					})
+					if cause == syscall.EACCES || persistent {
+						var detail *cgroupSampleError
+						wantReads, wantDuration := 1, time.Duration(0)
+						if cause != syscall.EACCES {
+							wantReads, wantDuration = 3, 450*time.Millisecond
+						}
+						if !errors.As(err, &detail) || !errors.Is(err, cause) || detail.counter != "io.stat" ||
+							sample.CPUUsageNS != 0 || sample.IOReadBytes != 0 || sample.WorkingSetBytes != 0 ||
+							cpuReads != wantReads || ioReads != wantReads || time.Since(begin) != wantDuration {
+							t.Fatalf("failure accepted or accumulated counters, sample=%+v reads=%d/%d time=%v err=%v",
+								sample, cpuReads, ioReads, time.Since(begin), err)
+						}
+						return
+					}
+					if err != nil || cpuReads != 2 || ioReads != 2 || sample.CPUUsageNS != 2000 ||
+						sample.CPUThrottledNS != 1000 || sample.IOReadBytes != 10 || sample.IOWrittenBytes != 11 || sample.WorkingSetBytes != 45 {
+						t.Fatalf("incomplete reread, sample=%+v reads=%d/%d err=%v", sample, cpuReads, ioReads, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestSampleCgroupRejectsDuplicateAndMalformedCounters(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		op      cgroupOperation
+		outcome cgroupExitOutcome
+	}{
+		{"duplicate", cgroupWalk, cgroupDuplicateScope},
+		{"malformed", cgroupParse, cgroupInvalidCounter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, id := t.TempDir(), strings.Repeat("a", 64)
+			name := "docker-" + id + ".scope"
+			writeSampleScope(t, root, name, true)
+			if tc.name == "duplicate" {
+				writeSampleScope(t, root, id, true)
+			} else if err := os.WriteFile(filepath.Join(root, name, "io.stat"), []byte("0:1 rbytes=10 wbytes=bad"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			d := liveDrill{}
+			sample := resourceSample{CPUUsageNS: 11, IOReadBytes: 22}
+			err := d.sampleCgroups(t.Context(), root, map[string]sampledResource{id: {role: sourceRole}}, &sample)
+			var detail *cgroupSampleError
+			if !errors.As(err, &detail) || detail.operation != tc.op || detail.outcome != tc.outcome ||
+				sample.CPUUsageNS != 11 || sample.IOReadBytes != 22 {
+				t.Fatalf("bad cgroup accepted or accumulated partial counters: %+v, %v", sample, err)
+			}
 		})
 	}
 }

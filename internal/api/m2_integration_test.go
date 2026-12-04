@@ -45,7 +45,7 @@ func TestM2WorkerAPIConcurrencyRetriesAndStaleResult(t *testing.T) {
 		}
 		for index := range leases {
 			lease := leases[index]
-			_ = store.ReleaseLease(cleanupCtx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch})
+			_ = store.ReleaseLease(cleanupCtx, lease.Ref())
 		}
 		_, _ = store.Pool().Exec(cleanupCtx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID)
 	}
@@ -89,14 +89,14 @@ func TestM2WorkerAPIConcurrencyRetriesAndStaleResult(t *testing.T) {
 		workflow := created.Workflow
 		nodeState := state.StateWaitingActivity
 		if err := store.ApplyOwnerTransition(ctx, state.OwnerTransitionInput{
-			Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflowID, ExpectedRevision: 1, NewState: state.StateWaitingActivity,
 			ActorID: "scheduler", Reason: "SCHEDULE_ACTIVITY", NodeID: "root", NodeState: &nodeState,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.CreateAttempt(ctx, state.AttemptInput{
-			Lease:      state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch},
+			Lease:      lease.Ref(),
 			WorkflowID: workflowID, NodeID: "root", Iteration: 0, ExpectedRevision: 2,
 			EffectClass: state.EffectPure, DispatchLease: time.Minute, ActorID: "scheduler",
 		}); err != nil {
@@ -210,7 +210,7 @@ func TestM2WorkerAPIConcurrencyRetriesAndStaleResult(t *testing.T) {
 		t.Fatalf("stale fixture takeover = %+v acquired=%v err=%v", taken, takenOK, err)
 	}
 	_, err = store.TimeoutAttempt(ctx, state.TimeoutInput{
-		Lease:      state.LeaseRef{PartitionID: taken.PartitionID, OwnerID: taken.OwnerID, Epoch: taken.Epoch},
+		Lease:      taken.Ref(),
 		WorkflowID: staleWorkflow.WorkflowID, NodeID: "root", Iteration: 0, AttemptNumber: oldClaim.AttemptNumber,
 		ExpectedRevision: 3, ActorID: "new-scheduler", DispatchLease: time.Minute,
 	})
@@ -223,7 +223,7 @@ func TestM2WorkerAPIConcurrencyRetriesAndStaleResult(t *testing.T) {
 	if lateResponse.StatusCode != http.StatusConflict || !bytes.Contains(lateBody, []byte("STALE_ATTEMPT")) {
 		t.Fatalf("stale API result = %d %s", lateResponse.StatusCode, lateBody)
 	}
-	_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: taken.PartitionID, OwnerID: taken.OwnerID, Epoch: taken.Epoch})
+	_ = store.ReleaseLease(ctx, taken.Ref())
 }
 
 func postJSON(t *testing.T, client *http.Client, url, body string) (*http.Response, []byte) {

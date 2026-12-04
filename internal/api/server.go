@@ -176,6 +176,7 @@ func (s *Server) approvalRepository(w http.ResponseWriter) (ApprovalRepository, 
 }
 
 type leaseRequest struct {
+	LeaseNonce  string `json:"lease_nonce"`
 	PartitionID int16  `json:"partition_id"`
 	OwnerID     string `json:"owner_id"`
 	Epoch       int64  `json:"epoch"`
@@ -442,7 +443,7 @@ func (s *Server) stageK6Result(w http.ResponseWriter, r *http.Request, input sta
 }
 
 func decodeLease(request leaseRequest) state.LeaseRef {
-	return state.LeaseRef{PartitionID: request.PartitionID, OwnerID: request.OwnerID, Epoch: request.Epoch}
+	return state.LeaseRef{PartitionID: request.PartitionID, OwnerID: request.OwnerID, Epoch: request.Epoch, LeaseNonce: request.LeaseNonce}
 }
 
 func (s *Server) createApproval(w http.ResponseWriter, r *http.Request) {
@@ -463,7 +464,7 @@ func (s *Server) createApproval(w http.ResponseWriter, r *http.Request) {
 	if identity := authenticatedIdentity(r.Context()); identity != "" {
 		request.ActorID = identity
 	}
-	if request.OwnerID == "" || request.Epoch <= 0 || request.ActorID == "" {
+	if request.OwnerID == "" || request.Epoch <= 0 || !state.ValidLeaseNonce(request.LeaseNonce) || request.ActorID == "" {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "lease and actor identity are required", nil)
 		return
 	}
@@ -560,7 +561,7 @@ func (s *Server) applyApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		request.IntentID, request.WorkflowID, request.NodeID, request.Iteration = intent.IntentID, intent.WorkflowID, intent.NodeID, intent.Iteration
 	}
-	if request.WorkflowID == "" || request.NodeID == "" || request.OwnerID == "" || request.Epoch <= 0 || request.IntentID == "" || request.ActorID == "" {
+	if request.WorkflowID == "" || request.NodeID == "" || request.OwnerID == "" || request.Epoch <= 0 || !state.ValidLeaseNonce(request.LeaseNonce) || request.IntentID == "" || request.ActorID == "" {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "workflow, node, intent, lease, and actor identity are required", nil)
 		return
 	}
@@ -618,7 +619,7 @@ func (s *Server) applyCancellation(w http.ResponseWriter, r *http.Request) {
 	if identity := authenticatedIdentity(r.Context()); identity != "" {
 		request.ActorID = identity
 	}
-	if request.OwnerID == "" || request.Epoch <= 0 || request.ActorID == "" {
+	if request.OwnerID == "" || request.Epoch <= 0 || !state.ValidLeaseNonce(request.LeaseNonce) || request.ActorID == "" {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "lease and actor identity are required", nil)
 		return
 	}

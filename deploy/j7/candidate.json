@@ -7,11 +7,11 @@
     "cmd/runtime/relay_mode.go": "b91f05618f5c39ae1c8e7b51ee13e704024829e50693f501828a24ddbe275137",
     "deploy/j7/controller": "2bd8c3511990f997c48e3b996cd5ece59d28935feeed26b95dde6e96647ef7d8",
     "deploy/j7/kind.json": "5166c557be03c681782c0371d0c40f9e02042a115aad41844ed788b4c4eca51f",
-    "deploy/j7/source-overlay.json": "be7b05fda881ba58d2c1cfd080d22883a2a02c76771f3cbc510a49f9db25b012",
-    "deploy/j7/target-overlay.json": "299782ff9848a4c82f396855dc57a1a5591add692adaeb769490ff2a0bfb2ce5",
+    "deploy/j7/source-overlay.json": "e4f8a6af10c6fd1271f403b9073a6c0629c1f21a8113368eaeb37b3d32ca8481",
+    "deploy/j7/target-overlay.json": "af4bf203ade688d39ea23c66d73537a697a8c91e430290a23613ac2b6c9d0114",
     "deploy/j7/workload.json": "6e3c6709275f71e019396cb3392e1a0e87437d7e10361cd6adf0e80436658fd2",
     "deploy/k8s/tools.lock.json": "ce7e411fa11f25bcf966f9f41710d30b69eb496f2876e901ae5c3d0008c69450",
-    "deploy/runtime-switches.json": "882c128119596b458c79a231b5b6492c9368719746963f240853bb3e52895fef",
+    "deploy/runtime-switches.json": "0601deefb7c3e34459007551d2f2e8100f1ea4573e1fde7264637c96dc8826e0",
     "experiments/portfolio/postgres-restore/protocol.md": "9f2666eacde2a5573043a29c5636c20042348cf2a6b19f79421604c357c35d14",
     "scripts/j7_hosted.sh": "693ffce23bff8a931ff9fd6ae3ea03d320a1de7c41971bf5eba4ae2ddd15090c"
   }

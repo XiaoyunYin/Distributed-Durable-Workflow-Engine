@@ -19,7 +19,7 @@ func TestK6RenewalIdleTimeoutTerminatesRealTransaction(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %v %v", ok, err)
 	}
-	ref := LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	monitor, err := store.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)

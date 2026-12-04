@@ -30,7 +30,7 @@ function Remove-FixtureRows {
     # fails, so evidence runs do not contaminate the developer database.
 $sql = @"
 UPDATE engine.partition_leases
-SET owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+SET owner_id = NULL, lease_nonce = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 WHERE partition_id IN (
     SELECT DISTINCT partition_id FROM engine.workflow_executions WHERE workflow_id LIKE 'm5-fixture-%'
 );

@@ -175,6 +175,7 @@ type SchedulerWakeup struct {
 	State          WakeupState
 	ClaimOwner     string
 	ClaimEpoch     int64
+	ClaimNonce     string
 	ClaimExpiresAt *time.Time
 	CreatedAt      time.Time
 	ConsumedAt     *time.Time
@@ -949,7 +950,7 @@ func (s *Store) ClaimWakeups(ctx context.Context, lease LeaseRef, ownerID string
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT wakeup_id::text, workflow_id, partition_id, event_id::text, reason,
-			state, claim_owner::text, claim_epoch, claim_expires_at, created_at, consumed_at
+			state, claim_owner::text, claim_epoch, claim_nonce::text, claim_expires_at, created_at, consumed_at
 		FROM engine.scheduler_wakeups
 		WHERE partition_id = $1 AND (state = 'PENDING' OR (state = 'CLAIMED' AND claim_expires_at <= clock_timestamp()))
 		ORDER BY created_at, wakeup_id FOR UPDATE SKIP LOCKED LIMIT $2`, lease.PartitionID, limit)
@@ -959,10 +960,10 @@ func (s *Store) ClaimWakeups(ctx context.Context, lease LeaseRef, ownerID string
 	var wakeups []SchedulerWakeup
 	for rows.Next() {
 		var wakeup SchedulerWakeup
-		var claimOwner *string
+		var claimOwner, claimNonce *string
 		var claimEpoch *int64
 		if err := rows.Scan(&wakeup.WakeupID, &wakeup.WorkflowID, &wakeup.PartitionID, &wakeup.EventID,
-			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &wakeup.ClaimExpiresAt,
+			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &claimNonce, &wakeup.ClaimExpiresAt,
 			&wakeup.CreatedAt, &wakeup.ConsumedAt); err != nil {
 			return nil, err
 		}
@@ -971,6 +972,9 @@ func (s *Store) ClaimWakeups(ctx context.Context, lease LeaseRef, ownerID string
 		}
 		if claimEpoch != nil {
 			wakeup.ClaimEpoch = *claimEpoch
+		}
+		if claimNonce != nil {
+			wakeup.ClaimNonce = *claimNonce
 		}
 		wakeups = append(wakeups, wakeup)
 	}
@@ -983,15 +987,16 @@ func (s *Store) ClaimWakeups(ctx context.Context, lease LeaseRef, ownerID string
 		var claimExpiresAt time.Time
 		if err := tx.QueryRow(ctx, `
 			UPDATE engine.scheduler_wakeups
-			SET state = 'CLAIMED', claim_owner = $2::uuid, claim_epoch = $3,
+			SET state = 'CLAIMED', claim_owner = $2::uuid, claim_epoch = $3, claim_nonce = $5::uuid,
 				claim_expires_at = clock_timestamp() + ($4::double precision * interval '1 second')
 			WHERE wakeup_id = $1
-			RETURNING claim_expires_at`, wakeup.WakeupID, ownerID, lease.Epoch, durationSeconds(claimLease)).Scan(&claimExpiresAt); err != nil {
+			RETURNING claim_expires_at`, wakeup.WakeupID, ownerID, lease.Epoch, durationSeconds(claimLease), lease.LeaseNonce).Scan(&claimExpiresAt); err != nil {
 			return nil, err
 		}
 		wakeup.State = WakeupClaimed
 		wakeup.ClaimOwner = ownerID
 		wakeup.ClaimEpoch = lease.Epoch
+		wakeup.ClaimNonce = lease.LeaseNonce
 		wakeup.ClaimExpiresAt = &claimExpiresAt
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1017,12 +1022,12 @@ func (s *Store) ConsumeWakeup(ctx context.Context, lease LeaseRef, wakeupID, own
 	}
 	var partitionID int16
 	var state WakeupState
-	var claimOwner *string
+	var claimOwner, claimNonce *string
 	var claimEpoch *int64
 	if err := tx.QueryRow(ctx, `
-		SELECT partition_id, state, claim_owner::text, claim_epoch
+		SELECT partition_id, state, claim_owner::text, claim_epoch, claim_nonce::text
 		FROM engine.scheduler_wakeups WHERE wakeup_id = $1 FOR UPDATE`, wakeupID).Scan(
-		&partitionID, &state, &claimOwner, &claimEpoch); err != nil {
+		&partitionID, &state, &claimOwner, &claimEpoch, &claimNonce); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrWakeupNotFound
 		}
@@ -1034,12 +1039,13 @@ func (s *Store) ConsumeWakeup(ctx context.Context, lease LeaseRef, wakeupID, own
 	if state == WakeupConsumed {
 		return tx.Commit(ctx)
 	}
-	if state != WakeupClaimed || claimOwner == nil || *claimOwner != ownerID || claimEpoch == nil || *claimEpoch != lease.Epoch {
+	if state != WakeupClaimed || claimOwner == nil || *claimOwner != ownerID || claimEpoch == nil || *claimEpoch != lease.Epoch ||
+		claimNonce == nil || !strings.EqualFold(*claimNonce, lease.LeaseNonce) {
 		return ErrWakeupClaimLost
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE engine.scheduler_wakeups SET state = 'CONSUMED', claim_owner = NULL,
-			claim_epoch = NULL, claim_expires_at = NULL, consumed_at = clock_timestamp()
+			claim_epoch = NULL, claim_nonce = NULL, claim_expires_at = NULL, consumed_at = clock_timestamp()
 		WHERE wakeup_id = $1`, wakeupID); err != nil {
 		return err
 	}
@@ -1060,7 +1066,7 @@ func (s *Store) ListWakeups(ctx context.Context, workflowID string, limit int) (
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT wakeup_id::text, workflow_id, partition_id, event_id::text, reason,
-			state, claim_owner::text, claim_epoch, claim_expires_at, created_at, consumed_at
+			state, claim_owner::text, claim_epoch, claim_nonce::text, claim_expires_at, created_at, consumed_at
 		FROM engine.scheduler_wakeups WHERE workflow_id = $1
 		ORDER BY created_at, wakeup_id LIMIT $2`, workflowID, limit)
 	if err != nil {
@@ -1070,10 +1076,10 @@ func (s *Store) ListWakeups(ctx context.Context, workflowID string, limit int) (
 	var wakeups []SchedulerWakeup
 	for rows.Next() {
 		var wakeup SchedulerWakeup
-		var claimOwner *string
+		var claimOwner, claimNonce *string
 		var claimEpoch *int64
 		if err := rows.Scan(&wakeup.WakeupID, &wakeup.WorkflowID, &wakeup.PartitionID, &wakeup.EventID,
-			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &wakeup.ClaimExpiresAt,
+			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &claimNonce, &wakeup.ClaimExpiresAt,
 			&wakeup.CreatedAt, &wakeup.ConsumedAt); err != nil {
 			return nil, err
 		}
@@ -1082,6 +1088,9 @@ func (s *Store) ListWakeups(ctx context.Context, workflowID string, limit int) (
 		}
 		if claimEpoch != nil {
 			wakeup.ClaimEpoch = *claimEpoch
+		}
+		if claimNonce != nil {
+			wakeup.ClaimNonce = *claimNonce
 		}
 		wakeups = append(wakeups, wakeup)
 	}
@@ -1096,7 +1105,7 @@ func (s *Store) ListPendingWakeups(ctx context.Context, partitionID int16, limit
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT wakeup_id::text, workflow_id, partition_id, event_id::text, reason,
-			state, claim_owner::text, claim_epoch, claim_expires_at, created_at, consumed_at
+			state, claim_owner::text, claim_epoch, claim_nonce::text, claim_expires_at, created_at, consumed_at
 		FROM engine.scheduler_wakeups
 		WHERE partition_id = $1 AND (state = 'PENDING' OR
 			(state = 'CLAIMED' AND claim_expires_at <= clock_timestamp()))
@@ -1108,10 +1117,10 @@ func (s *Store) ListPendingWakeups(ctx context.Context, partitionID int16, limit
 	var wakeups []SchedulerWakeup
 	for rows.Next() {
 		var wakeup SchedulerWakeup
-		var claimOwner *string
+		var claimOwner, claimNonce *string
 		var claimEpoch *int64
 		if err := rows.Scan(&wakeup.WakeupID, &wakeup.WorkflowID, &wakeup.PartitionID, &wakeup.EventID,
-			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &wakeup.ClaimExpiresAt,
+			&wakeup.Reason, &wakeup.State, &claimOwner, &claimEpoch, &claimNonce, &wakeup.ClaimExpiresAt,
 			&wakeup.CreatedAt, &wakeup.ConsumedAt); err != nil {
 			return nil, err
 		}
@@ -1120,6 +1129,9 @@ func (s *Store) ListPendingWakeups(ctx context.Context, partitionID int16, limit
 		}
 		if claimEpoch != nil {
 			wakeup.ClaimEpoch = *claimEpoch
+		}
+		if claimNonce != nil {
+			wakeup.ClaimNonce = *claimNonce
 		}
 		wakeups = append(wakeups, wakeup)
 	}

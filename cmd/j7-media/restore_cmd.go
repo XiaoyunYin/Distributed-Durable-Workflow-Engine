@@ -381,7 +381,7 @@ func restoreIsolated(ctx context.Context, in restoreInputs, source mediaSource, 
 	if err != nil {
 		return r, err
 	}
-	r.Verdict, err = verifyPrewrite(observed.Trace, in.markers, in.cohorts, in.proof, sink)
+	r.Verdict, err = verifyPrewrite(observed.Trace, in.markers, in.cohorts, in.proof, sink, in.header.Schema)
 	if err != nil {
 		return r, err
 	}

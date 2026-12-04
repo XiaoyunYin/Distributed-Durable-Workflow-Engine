@@ -775,11 +775,14 @@ class Matrix(Smoke):
             new["process_start_id"] != target["process_start_id"],
             True,
         )
-        self.previous[target["container_id"]] = (
-            self.role_log(target["pod"], actor, previous=True)
-            if new["restart_count"] == target["restart_count"] + 1
-            else D2bMatrix.old_container_log(self, before, target)
-        )
+        if new["restart_count"] == target["restart_count"] + 1:
+            previous = self.previous_container_log(
+                "E1", "E1_ROLE_LOG", target["pod"], actor, target["container_id"], timeout=8
+            )
+            self.evidence.check(previous)
+        else:
+            previous = D2bMatrix.old_container_log(self, before, target)
+        self.previous[target["container_id"]] = previous
         return {
             "identity": new,
             "termination": {k: term[k] for k in ("exitCode", "signal", "finishedAt") if k in term},

@@ -70,7 +70,7 @@ func TestJ12MigrationIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := migrationInventory(r, base)
-	if err != nil || len(files) != 24 || files[23] != requesterMigration {
+	if err != nil || len(files) != 25 || files[24] != requesterMigration {
 		t.Fatalf("migration inventory %v: %v", files, err)
 	}
 	if _, err := os.Stat(filepath.Join("../..", requesterMigration)); err != nil {
@@ -85,7 +85,7 @@ func TestJ12MigrationIsolation(t *testing.T) {
 	}
 	profile := r.Inventories["J12"]
 	r.Inventories["K6_Phase_G"] = profile
-	if _, err := migrationInventory(r, files[:23]); err == nil {
+	if _, err := migrationInventory(r, base); err == nil {
 		t.Fatal("J-only schema escaped into K6")
 	}
 }

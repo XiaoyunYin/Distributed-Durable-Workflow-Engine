@@ -41,6 +41,12 @@ cases on separately seeded pairs so one probe cannot repair or poison the
 other. The replicated stale-lease challenge belongs to the six plain cells
 and the two stall controls.
 
+The `lost-takeover` dispatch mode reruns only the registered `lost-different`
+and `lost-same` async drills, in that order, after the R511 lease-lifetime
+fencing fix. Keep the original `UNSAFE` measurement on record. The rerun
+uses the R511 v2 evidence and requires a passing qualification seal for
+the exact reviewed revision and candidate.
+
 Reuse the J7 deterministic `pure.echo@v1` marker plan and external fsynced
 ledger. In every cell offer M01 through M06 on the primary once each, five seconds
 apart, with a 100 ms send tolerance, 1 s response bound and 250 ms fsync
@@ -215,7 +221,8 @@ qualify as well as resources.
 Use public GitHub-hosted Actions at $0 and keep J10 jobs outside the K
 ledger. Cap each job at 350 runner minutes. Reserve 35 min for bootstrap,
 20 min per cell, 5 min between cells and 35 min for final export and
-teardown. Qualification forecasts 115 min and measurement 315 min.
+teardown. Qualification and `lost-takeover` each forecast 115 min. Full
+measurement forecasts 315 min.
 Before each cell recalculate with the greater of registered allowances
 and observed comparable times and leave the full final reserve. If
 qualification, clocks, capacity, forecast or evidence fail, stop and
@@ -238,8 +245,8 @@ capacity or production guarantees.
 ## Offline tooling boundary
 
 `go run -p 1 ./cmd/j10-promotion dry-run --root .` prints the command
-plan, cell order, effective settings to verify, admission status, and both
-forecasts without executing runner commands. `admit --root .` returns a
+plan, cell order, effective settings to verify, admission status, and the
+forecast for each mode without executing runner commands. `admit --root .` returns a
 nonzero status until the reviewed J9a registry row and runtime reader are
 present. The hosted workflow also checks the reader and registry at a single pinned
 main revision before creating resources. After integrating the prerequisite,
@@ -257,9 +264,10 @@ observation. Both owner cases must pass under the same campaign and revision
 before D15 review.
 
 The public `j10.yml` workflow runs Docker-free tooling on pull requests and
-accepts qualification and measurement via dispatch on attempt 1.
-Measurement requires the passing qualification seal from the reviewed
-revision and candidate, verified against the upstream run and artifact digest.
+accepts `qualification`, `measurement` and `lost-takeover` via dispatch on
+attempt 1. Both measurement modes require the passing qualification seal
+from the reviewed revision and candidate, verified against the upstream
+run and artifact digest.
 The retained artifact includes the candidate, campaign status, verified
 bundles and verdicts, resource samples, Kafka evidence, and cleanup receipts.
 If a stage stops early, it also retains completed observations and the

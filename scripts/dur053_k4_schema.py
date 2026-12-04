@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import RFC_4122, UUID
 
 from dur053_k3_policy import require
 from dur053_pilot import finite
@@ -32,6 +33,7 @@ def enum(*values):
 NUMBER = "number"
 HASH = "sha256"
 SHA = "sha1"
+LEASE_NONCE = "lease_nonce"
 IDENTITY = obj(namespace=str, workflow=str, node=str, iteration=int, attempt=int, token_hash=HASH)
 MEMBER = obj(at=NUMBER, present=bool, width=NUMBER)
 SESSION = obj(
@@ -289,6 +291,7 @@ EPISODE = obj(
     timeout=bool,
     witness_available=bool,
     witness_activity=array(NUMBER),
+    witness_idle_deliveries=nullable(array(NUMBER)),
     quiet_since=nullable(NUMBER),
     clock_brackets=array(obj(start=NUMBER, end=NUMBER, width=NUMBER)),
     baseline_flags=array(str),
@@ -411,6 +414,17 @@ SCHEMAS = {
     ),
 }
 
+SCHEMAS["dur053.k4-timeline.v2"] = {
+    **SCHEMAS["dur053.k4-timeline.v1"],
+    "schema": enum("dur053.k4-timeline.v2"),
+    "history": array({**HISTORY, "lease_nonce": nullable(LEASE_NONCE)}),
+}
+SCHEMAS["dur053.k4-lease-audit.v2"] = obj(
+    schema=enum("dur053.k4-lease-audit.v2"),
+    episode=str,
+    rows=array({**LEASE, "lease_nonce": LEASE_NONCE}),
+)
+
 
 def validate(value, spec, path="$", *, label="k4-schema"):
     if spec is CONFIRMATION and isinstance(value, dict):
@@ -440,6 +454,14 @@ def validate(value, spec, path="$", *, label="k4-schema"):
             and len(value) == (64 if spec == HASH else 40)
             and all(c in "0123456789abcdef" for c in value)
         )
+    elif spec == LEASE_NONCE:
+        check(type(value) is str)
+        try:
+            nonce = UUID(value)
+        except ValueError:
+            check(False)
+        else:
+            check(str(nonce) == value and nonce.version == 4 and nonce.variant == RFC_4122)
     elif spec == "hashmap":
         check(type(value) is dict)
         for key, digest in value.items():
@@ -464,5 +486,9 @@ def load(path: Path) -> dict:
         value["reaction"] = None  # Retained pre-R301 bytes; never rewrite originals.
     if value["schema"] == "dur053.k4-confirmation.v1":
         value.setdefault("observed_overlap_first_at", None)
+    if value["schema"] == "dur053.k4-episode.v1":
+        # Retained pre-R517 bytes carry no idle-delivery list: every trace was
+        # activity. Never rewrite originals.
+        value.setdefault("witness_idle_deliveries", None)
     validate(value, SCHEMAS[value["schema"]])
     return value

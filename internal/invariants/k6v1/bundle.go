@@ -13,15 +13,17 @@ import (
 )
 
 const (
-	EvidenceVersion     = "dur053.k6-evidence.v1"
-	SnapshotVersion     = "dur053.k6-engine-snapshot.v1"
-	SinkSnapshotVersion = "dur053.k6-sink-snapshot.v1"
-	IndexVersion        = "dur053.k6-index.v1"
-	RegistrySHA256      = "26477acd794a6be9ea3cd1a71741c2b62a9fa2f2a4ab0b53decb60ffb334c7e2"
-	ManifestPath        = "manifest.json"
-	SnapshotPath        = "engine/snapshot.json"
-	SinkSnapshotPath    = "sink/snapshot.json"
-	IndexPath           = "index.json"
+	EvidenceVersion      = "dur053.k6-evidence.v1"
+	NonceEvidenceVersion = "dur053.k6-evidence.v2"
+	NonceSnapshotVersion = "dur053.k6-engine-snapshot.v2"
+	SnapshotVersion      = "dur053.k6-engine-snapshot.v1"
+	SinkSnapshotVersion  = "dur053.k6-sink-snapshot.v1"
+	IndexVersion         = "dur053.k6-index.v1"
+	RegistrySHA256       = "26477acd794a6be9ea3cd1a71741c2b62a9fa2f2a4ab0b53decb60ffb334c7e2"
+	ManifestPath         = "manifest.json"
+	SnapshotPath         = "engine/snapshot.json"
+	SinkSnapshotPath     = "sink/snapshot.json"
+	IndexPath            = "index.json"
 )
 
 type Manifest struct {
@@ -75,7 +77,23 @@ func (m Manifest) Relations(db string) []Relation {
 	if db == "sink" {
 		return SinkRelations()
 	}
-	return EngineRelations(m.Instrumented(), m.CaptureEnabled())
+	relations := EngineRelations(m.Instrumented(), m.CaptureEnabled())
+	if m.Schema == NonceEvidenceVersion {
+		for i := range relations {
+			spec := &relations[i]
+			switch spec.Name {
+			case leases, acquisitions, "engine.k4_audit", "engine.k4_audit_queue":
+				spec.Columns = append(spec.Columns, leaseNonceColumn)
+			case wakeups:
+				spec.Columns = append(spec.Columns, wakeupNonceColumn)
+			case OwnerWrites:
+				spec.Columns = append(spec.Columns, Column{Source: "lease_nonce", Name: "lease_nonce", Kind: LeaseNonce})
+			case WriteCapture, CaptureQueue:
+				spec.captureLeaseNonce = true
+			}
+		}
+	}
+	return relations
 }
 
 func (m Manifest) Instrumented() bool {
@@ -87,7 +105,7 @@ func (m Manifest) CaptureEnabled() bool {
 }
 
 func (m Manifest) Valid() bool {
-	if m.Schema != EvidenceVersion || m.RegistrySHA256 != RegistrySHA256 ||
+	if (m.Schema != EvidenceVersion && m.Schema != NonceEvidenceVersion) || m.RegistrySHA256 != RegistrySHA256 ||
 		m.Ordinal < 0 || m.Ordinal >= 115 || m.Seed != 530001+m.Ordinal {
 		return false
 	}
@@ -222,13 +240,19 @@ func RequiredSources(instrumented, sink bool, capture ...bool) []string {
 	return paths
 }
 
-func verifySnapshot(m Manifest, db string, s Snapshot, manifestHash string) bool {
-	version := SnapshotVersion
+func (m Manifest) SnapshotSchema(db string) string {
 	if db == "sink" {
-		version = SinkSnapshotVersion
+		return SinkSnapshotVersion
 	}
+	if m.Schema == NonceEvidenceVersion {
+		return NonceSnapshotVersion
+	}
+	return SnapshotVersion
+}
+
+func verifySnapshot(m Manifest, db string, s Snapshot, manifestHash string) bool {
 	identity := m.Identity(db)
-	return s.Schema == version && s.ManifestSHA256 == manifestHash &&
+	return s.Schema == m.SnapshotSchema(db) && s.ManifestSHA256 == manifestHash &&
 		s.BarrierID == m.BarrierID && s.ResetID == m.ResetID && s.Database == identity.Database && s.Instance == identity.Instance &&
 		s.Generation > 0 && s.DatabaseOID > 0 && validVisibility(s.Visibility) && validTime(s.TransactionUTC) &&
 		validBracket(s.Open) && validBracket(s.Close) &&

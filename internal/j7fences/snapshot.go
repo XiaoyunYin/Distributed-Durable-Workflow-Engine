@@ -38,13 +38,14 @@ type Workflow struct {
 }
 
 type Lease struct {
-	Owner   string    `json:"owner_id"`
-	Epoch   int64     `json:"epoch"`
-	Expires time.Time `json:"lease_expires_at"`
+	Owner      string    `json:"owner_id"`
+	Epoch      int64     `json:"epoch"`
+	LeaseNonce string    `json:"lease_nonce,omitempty"`
+	Expires    time.Time `json:"lease_expires_at"`
 }
 
 func (l Lease) ref(partition int16) restoreledger.LeaseRef {
-	return restoreledger.LeaseRef{PartitionID: partition, OwnerID: l.Owner, Epoch: l.Epoch}
+	return restoreledger.LeaseRef{PartitionID: partition, OwnerID: l.Owner, Epoch: l.Epoch, LeaseNonce: l.LeaseNonce}
 }
 
 type Attempt struct {

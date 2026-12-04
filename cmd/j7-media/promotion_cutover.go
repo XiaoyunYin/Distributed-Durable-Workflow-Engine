@@ -30,6 +30,7 @@ func (d *promotionCell) KillPrimary(ctx context.Context, n j10.Node) error {
 	if err != nil {
 		return err
 	}
+	d.resourceProbe.promotionPrimaryID.Store(&n.ID)
 	d.resourceProbe.sourceKillRequestedNS.Store(requested)
 	raw, err := d.h.docker(ctx, "container", "kill", "--signal=KILL", n.ID)
 	if err != nil || stringTrim(raw) != n.ID {
@@ -123,7 +124,7 @@ func (d *promotionCell) Promote(ctx context.Context, n j10.Node) (j10.PromotedOb
 	if _, err := d.standby.Exec(ctx, "CHECKPOINT"); err != nil {
 		return p, err
 	}
-	if err := checkEngineMigrations(ctx, d.standby, 23); err != nil {
+	if err := checkEngineMigrations(ctx, d.standby); err != nil {
 		return p, err
 	}
 	var err error
@@ -272,10 +273,10 @@ func (d *promotionCell) challengeOwner(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	old := d.fences.Source.Lease
+	old := restoreledger.LeaseRef(d.baseLease.Ref())
 	d.fences.Reissue = "reissue-owner"
 	if d.isLost() {
-		old = d.fences.Lost.Source.Lease
+		old = restoreledger.LeaseRef(d.lostLease.Ref())
 		a := d.agent
 		if d.cell.Cut == j10.LostDifferent {
 			a, err = startSchedulerAgent(d.runContext)
@@ -299,7 +300,11 @@ func (d *promotionCell) challengeOwner(ctx context.Context) error {
 	return d.challengeOwnerWrites(ctx, p, old)
 }
 
-func (d *promotionCell) challengeOwnerWrites(ctx context.Context, p *j7fences.Probe, old restoreledger.LeaseRef) error {
+type promotionOwnerChallenger interface {
+	ChallengePromotionOwner(context.Context, j7fences.Scope, j7fences.Database, restoreledger.LeaseRef, string, func(string)) (j7fences.PromotionMutation, error)
+}
+
+func (d *promotionCell) challengeOwnerWrites(ctx context.Context, p promotionOwnerChallenger, old restoreledger.LeaseRef) error {
 	var err error
 	d.fences.Stale, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, old, "stale-owner", func(step string) {
 		d.subStep = j10.CellStep("stale-" + step)
@@ -307,7 +312,7 @@ func (d *promotionCell) challengeOwnerWrites(ctx context.Context, p *j7fences.Pr
 	if err != nil {
 		return j10.OperationError("held probe owner challenge failed at "+string(d.subStep), err)
 	}
-	live := d.fences.Stale.Before.Lease
+	live := restoreledger.LeaseRef(d.freshLease.Ref())
 	d.fences.Fresh, err = p.ChallengePromotionOwner(ctx, d.scope, d.newDB, live, "fresh-owner", func(step string) {
 		d.subStep = j10.CellStep("fresh-" + step)
 	})

@@ -338,7 +338,7 @@ func TestK2OperatorActorBinding(t *testing.T) {
 			for _, operation := range []string{"approval-create", "approval-apply", "cancellation-apply", "workflow-create"} {
 				t.Run(fmt.Sprintf("%s/auth=%t/body=%s", operation, auth, bodyActor), func(t *testing.T) {
 					repo := &identityRepository{fakeWorkerRepository: &fakeWorkerRepository{fakeRepository: &fakeRepository{}}}
-					body := map[string]any{"actor_id": bodyActor, "owner_id": "owner", "epoch": 1, "workflow_id": "w", "node_id": "n", "intent_id": "a", "submission_key": "key", "definition_id": "d", "definition_version": 1, "initial_node_id": "root", "payload": map[string]any{}}
+					body := map[string]any{"actor_id": bodyActor, "owner_id": "owner", "epoch": 1, "lease_nonce": state.NewID(), "workflow_id": "w", "node_id": "n", "intent_id": "a", "submission_key": "key", "definition_id": "d", "definition_version": 1, "initial_node_id": "root", "payload": map[string]any{}}
 					// Each route has a strict body schema.
 					var path string
 					var keys []string
@@ -346,14 +346,14 @@ func TestK2OperatorActorBinding(t *testing.T) {
 					expectedStatus := 200
 					switch operation {
 					case "approval-create":
-						path, keys = "/v1/workflows/w/nodes/n/iterations/0/approval", []string{"actor_id", "owner_id", "epoch"}
+						path, keys = "/v1/workflows/w/nodes/n/iterations/0/approval", []string{"actor_id", "owner_id", "epoch", "lease_nonce"}
 						actor = func() string { return repo.approval.ActorID }
 						expectedStatus = 201
 					case "approval-apply":
-						path, keys = "/v1/approvals/a/apply", []string{"actor_id", "owner_id", "epoch", "workflow_id", "node_id", "intent_id"}
+						path, keys = "/v1/approvals/a/apply", []string{"actor_id", "owner_id", "epoch", "lease_nonce", "workflow_id", "node_id", "intent_id"}
 						actor = func() string { return repo.applied.ActorID }
 					case "cancellation-apply":
-						path, keys = "/v1/cancellations/c/apply", []string{"actor_id", "owner_id", "epoch"}
+						path, keys = "/v1/cancellations/c/apply", []string{"actor_id", "owner_id", "epoch", "lease_nonce"}
 						actor = func() string { return repo.cancelActor }
 					case "workflow-create":
 						path, keys = "/v1/workflows", []string{"actor_id", "submission_key", "definition_id", "definition_version", "initial_node_id", "payload"}
@@ -421,7 +421,7 @@ func TestK2PodClaimPersistence(t *testing.T) {
 	if !acquired {
 		t.Fatal("no available fixture partition")
 	}
-	ref := state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}
+	ref := lease.Ref()
 	defer func() { _ = store.ReleaseLease(ctx, ref) }()
 	reviewer, remote := identityFixture(t)
 	token := projectedToken(reviewer.config.Issuer, remote.username, "durable-worker", time.Now().Add(time.Hour).Unix())

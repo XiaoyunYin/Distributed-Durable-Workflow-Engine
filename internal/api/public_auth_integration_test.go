@@ -29,7 +29,7 @@ func TestJ12PostgresTenantAuthorisation(t *testing.T) {
 	defer store.Close()
 	var isolated bool
 	err = store.Pool().QueryRow(ctx, `SELECT
-		(SELECT array_agg(version::integer ORDER BY version) FROM engine.schema_migrations) = ARRAY(SELECT generate_series(1,23))
+		(SELECT array_agg(version::integer ORDER BY version) FROM engine.schema_migrations) = (ARRAY(SELECT generate_series(1,23)) || 27)
 		AND NOT EXISTS (SELECT 1 FROM engine.workflow_executions)`).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("J12 integration requires an empty base-profile database: %t %v", isolated, err)
@@ -101,7 +101,7 @@ func TestJ12PostgresTenantAuthorisation(t *testing.T) {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, lease := range leases {
-			if err := store.ReleaseLease(cleanupCtx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil {
+			if err := store.ReleaseLease(cleanupCtx, lease.Ref()); err != nil {
 				t.Errorf("release J12 fixture lease: %v", err)
 			}
 		}
@@ -126,7 +126,7 @@ func TestJ12PostgresTenantAuthorisation(t *testing.T) {
 		t.Helper()
 		lease := acquireWorkflowLease(workflowID)
 		path := "/v1/workflows/" + workflowID + "/nodes/root/iterations/0/approval"
-		body := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d,"expected_revision":1,"target":"sandbox.write","canonical_arguments":{"resource":"j12"},"expected_resource_revision":"0","valid_until":%q}`, lease.PartitionID, lease.OwnerID, lease.Epoch, now.Add(5*time.Minute).UTC().Format(time.RFC3339Nano))
+		body := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d,"lease_nonce":%q,"expected_revision":1,"target":"sandbox.write","canonical_arguments":{"resource":"j12"},"expected_resource_revision":"0","valid_until":%q}`, lease.PartitionID, lease.OwnerID, lease.Epoch, lease.LeaseNonce, now.Add(5*time.Minute).UTC().Format(time.RFC3339Nano))
 		var intent state.ApprovalIntent
 		if err := json.Unmarshal(check(j12Request(operator, "POST", path, projected, body), 201), &intent); err != nil {
 			t.Fatal(err)
@@ -191,7 +191,7 @@ func TestJ12PostgresTenantAuthorisation(t *testing.T) {
 	}
 	cancelLease := acquireWorkflowLease(cancelID)
 	cancelPath := "/v1/cancellations/" + cancellation.RequestID + "/apply"
-	cancelBody := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d}`, cancelLease.PartitionID, cancelLease.OwnerID, cancelLease.Epoch)
+	cancelBody := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d,"lease_nonce":%q}`, cancelLease.PartitionID, cancelLease.OwnerID, cancelLease.Epoch, cancelLease.LeaseNonce)
 	check(j12Request(operator, "POST", cancelPath, requester, cancelBody), 401)
 	check(j12Request(operator, "POST", cancelPath, projected, cancelBody), 200)
 	var cancellationStatus string
@@ -206,7 +206,7 @@ func TestJ12PostgresTenantAuthorisation(t *testing.T) {
 		t.Fatalf("wrong durable approver: %q %v", durableApprover, err)
 	}
 	applyPath := "/v1/approvals/" + ownIntent.IntentID + "/apply"
-	applyBody := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d,"expected_revision":2,"workflow_id":%q,"node_id":"root","intent_id":%q,"logical_effect_key":"j12-effect"}`, lease.PartitionID, lease.OwnerID, lease.Epoch, ownID, ownIntent.IntentID)
+	applyBody := fmt.Sprintf(`{"partition_id":%d,"owner_id":%q,"epoch":%d,"lease_nonce":%q,"expected_revision":2,"workflow_id":%q,"node_id":"root","intent_id":%q,"logical_effect_key":"j12-effect"}`, lease.PartitionID, lease.OwnerID, lease.Epoch, lease.LeaseNonce, ownID, ownIntent.IntentID)
 	check(j12Request(operator, "POST", applyPath, approver, applyBody), 401)
 	var grant state.ApprovalGrant
 	if err := json.Unmarshal(check(j12Request(operator, "POST", applyPath, projected, applyBody), 200), &grant); err != nil || grant.GrantToken == "" {

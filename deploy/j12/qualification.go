@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"durable-agent-execution-engine/migrations"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -77,10 +78,11 @@ const requesterMigration = "migrations/j12/000026_j12_workflow_requesters.up.sql
 func migrationInventory(r registry, base []string) ([]string, error) {
 	row, profile := r.Switches[authSwitch], r.Inventories["J12"]
 	baseProfile := r.Inventories["runtime_base"]
+	versions := migrations.BaseVersions()
 	if row.Task != "J12" || row.Default != "0" || row.Values["1"] == "" || !slices.Equal(row.Profiles, []string{"J12"}) ||
 		profile.Base != "runtime_base" || !slices.Equal(profile.Additional, []string{requesterMigration}) ||
-		!slices.Equal(profile.Additional, row.Migrations) || len(base) != 23 ||
-		string(baseProfile.Source) != `"migrations/*.up.sql"` || baseProfile.Versions != "000001-000023 inclusive" {
+		!slices.Equal(profile.Additional, row.Migrations) || len(base) != len(versions) ||
+		string(baseProfile.Source) != `"migrations/*.up.sql"` || baseProfile.Versions != "000001-000023 and 000027" {
 		return nil, errors.New("J12 migration registry or base inventory mismatch")
 	}
 	for name, other := range r.Inventories {
@@ -89,7 +91,7 @@ func migrationInventory(r registry, base []string) ([]string, error) {
 		}
 	}
 	for i, path := range base {
-		if !strings.HasPrefix(filepath.Base(path), fmt.Sprintf("%06d_", i+1)) {
+		if !strings.HasPrefix(filepath.Base(path), fmt.Sprintf("%06d_", versions[i])) {
 			return nil, errors.New("J12 base migration version mismatch")
 		}
 	}

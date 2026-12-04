@@ -51,6 +51,7 @@ type boundaryRecord struct {
 	Epoch               int64     `json:"epoch"`
 	AttemptNumber       int64     `json:"attempt_number"`
 	ClaimToken          string    `json:"claim_token"`
+	LeaseNonce          string    `json:"lease_nonce"`
 	LeaseExpiresAt      time.Time `json:"lease_expires_at"`
 	AttemptDeadlineAt   time.Time `json:"attempt_deadline_at"`
 	RenewalIntervalMS   int       `json:"renewal_interval_ms"`
@@ -292,14 +293,14 @@ func runPilot(ctx context.Context, store *state.Store, cfg config) pilotArtifact
 				scheduled := time.Now().Add(interval)
 				time.Sleep(time.Until(scheduled))
 				start := time.Now()
-				if lease, err = store.RenewLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: owner, Epoch: lease.Epoch}, arm.TTL); err != nil {
+				if lease, err = store.RenewLease(ctx, lease.Ref(), arm.TTL); err != nil {
 					pilot.Failure = fmt.Sprintf("pilot %s sample %d renewal: %v", arm.ID, sample, err)
 					return pilot
 				}
 				transactionValues = append(transactionValues, time.Since(start).Seconds()*1000)
 				schedulingValues = append(schedulingValues, time.Since(scheduled).Seconds()*1000)
 			}
-			if err := store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: owner, Epoch: lease.Epoch}); err != nil {
+			if err := store.ReleaseLease(ctx, lease.Ref()); err != nil {
 				pilot.Failure = fmt.Sprintf("pilot %s sample %d release: %v", arm.ID, sample, err)
 				return pilot
 			}
@@ -499,8 +500,8 @@ func runEpisode(ctx context.Context, store *state.Store, cfg config, arm leaseAr
 	report.TakeoverAt = takeoverAt.Format(time.RFC3339Nano)
 	report.Takeover = true
 	report.TakeoverDelayMS = takeoverAt.Sub(injectedAt).Seconds() * 1000
-	newRef := state.LeaseRef{PartitionID: takeover.PartitionID, OwnerID: newOwner, Epoch: takeover.Epoch}
-	oldRef := state.LeaseRef{PartitionID: ready.Partition, OwnerID: ready.OwnerID, Epoch: ready.Epoch}
+	newRef := takeover.Ref()
+	oldRef := state.LeaseRef{PartitionID: ready.Partition, OwnerID: ready.OwnerID, Epoch: ready.Epoch, LeaseNonce: ready.LeaseNonce}
 	stopRenewal := startLeaseRenewal(ctx, store, newRef, arm.TTL)
 	renewalStopped := false
 	stopAndRecordRenewal := func() error {
@@ -536,7 +537,7 @@ func runEpisode(ctx context.Context, store *state.Store, cfg config, arm leaseAr
 		return report, err
 	}
 	waits, waitSeconds, err := measureLockContention(ctx, store, lockLease.PartitionID, state.NewID(), 5*time.Second)
-	_ = store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lockLease.PartitionID, OwnerID: lockLease.OwnerID, Epoch: lockLease.Epoch})
+	_ = store.ReleaseLease(ctx, lockLease.Ref())
 	if err != nil {
 		return report, err
 	}

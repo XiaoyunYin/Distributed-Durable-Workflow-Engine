@@ -251,14 +251,14 @@ func setupLogin(ctx context.Context, c *pgx.Conn, a dbLogin, create bool, flags 
 	}
 	return nil
 }
-func applyFixtureMigrations(ctx context.Context, c *pgx.Conn, src fs.FS, count int) error {
+func applyFixtureMigrations(ctx context.Context, c *pgx.Conn, src fs.FS, versions []int) error {
 	files, err := fs.Glob(src, "*.up.sql")
-	if err != nil || len(files) != count {
+	if err != nil || len(files) != len(versions) {
 		return errors.New("migration inventory does not match the frozen J7 profile")
 	}
 	for i, file := range files {
-		if !strings.HasPrefix(file, fmt.Sprintf("%06d_", i+1)) {
-			return errors.New("migration sequence is not contiguous")
+		if !strings.HasPrefix(file, fmt.Sprintf("%06d_", versions[i])) {
+			return errors.New("migration sequence does not match the reviewed inventory")
 		}
 		raw, err := fs.ReadFile(src, file)
 		if err != nil {
@@ -271,13 +271,13 @@ func applyFixtureMigrations(ctx context.Context, c *pgx.Conn, src fs.FS, count i
 	return nil
 }
 func (d *drillDatabases) migrateAndSeed(ctx context.Context, h fixtureHost, source, sink *pgx.Conn, w fixtureWorkload, clock orphanClock) error {
-	if err := applyFixtureMigrations(ctx, source, migrations.SQL, 23); err != nil {
+	if err := applyFixtureMigrations(ctx, source, migrations.SQL, migrations.BaseVersions()); err != nil {
 		return err
 	}
-	if err := checkEngineMigrations(ctx, source, 23); err != nil {
+	if err := checkEngineMigrations(ctx, source); err != nil {
 		return err
 	}
-	if err := applyFixtureMigrations(ctx, sink, os.DirFS(filepath.Join(h.root, "sink-migrations")), 4); err != nil {
+	if err := applyFixtureMigrations(ctx, sink, os.DirFS(filepath.Join(h.root, "sink-migrations")), []int{1, 2, 3, 4}); err != nil {
 		return err
 	}
 	for _, a := range []dbLogin{d.sourceWriter, d.targetWriter, d.observer, d.orphanObserver, d.backup} {
@@ -420,19 +420,14 @@ func (d *drillDatabases) startPGTools(ctx context.Context, h fixtureHost, drill 
 	return nil
 }
 
-func checkEngineMigrations(ctx context.Context, c *pgx.Conn, expected int) error {
+func checkEngineMigrations(ctx context.Context, c *pgx.Conn) error {
 	rows, err := c.Query(ctx, "SELECT version FROM engine.schema_migrations ORDER BY version")
 	if err != nil {
 		return errors.New("engine schema migration inventory is unreadable")
 	}
 	got, err := pgx.CollectRows(rows, pgx.RowTo[int])
-	if err != nil || len(got) != expected {
+	if err != nil || !slices.Equal(got, migrations.BaseVersions()) {
 		return errors.New("effective engine migration inventory differs from the reviewed profile")
-	}
-	for i, version := range got {
-		if version != i+1 {
-			return errors.New("unexpected engine migration version")
-		}
 	}
 	return nil
 }

@@ -400,8 +400,7 @@ func createM3TransportWorkflow(t *testing.T, ctx context.Context, store *state.S
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if leaseHeld {
-			if err := store.ReleaseLease(cleanupCtx, state.LeaseRef{PartitionID: lease.PartitionID,
-				OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
+			if err := store.ReleaseLease(cleanupCtx, lease.Ref()); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
 				t.Errorf("release M3 transport fixture lease after setup failure: %v", err)
 			}
 		}
@@ -457,7 +456,7 @@ func cleanupM3TransportWorkflow(t *testing.T, ctx context.Context, store *state.
 	if _, err := store.Pool().Exec(ctx, `DELETE FROM engine.workflow_definitions WHERE definition_id = $1`, definitionID); err != nil {
 		t.Errorf("cleanup definition: %v", err)
 	}
-	if err := store.ReleaseLease(ctx, state.LeaseRef{PartitionID: lease.PartitionID, OwnerID: lease.OwnerID, Epoch: lease.Epoch}); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
+	if err := store.ReleaseLease(ctx, lease.Ref()); err != nil && !errors.Is(err, state.ErrLeaseNotOwned) {
 		t.Errorf("cleanup lease: %v", err)
 	}
 }
