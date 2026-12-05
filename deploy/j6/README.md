@@ -40,20 +40,35 @@ campaign) exercises that route on a hosted runner before any dispatch. After the
 build it runs the shared `Cluster.setup()` that a hosted job runs (checker build,
 kind node, Calico apply and `calico-node` rollout, node Ready, the digest pulls,
 the PostgreSQL and Kafka image pulls and PostgreSQL readiness) and records every
-step's time in `smoke.json`. Its work stops at 26 minutes, inside the 35-minute
-job cap (the run is estimated at under 10 minutes and not yet measured), and it handles SIGINT and SIGTERM, so
-teardown and `smoke.json` are written however it ends.
+step's time in `smoke.json`. Its work stops 26 minutes after the job started (the
+workflow records the start in `J6_JOB_STARTED` before the checkout), inside the
+35-minute job cap. The remaining 9 minutes cover, in the worst case, 90 s of setup
+diagnostics, 310 s of teardown with every command at its timeout, 60 s for the
+report and upload and 60 s of job set-up and cancellation grace (520 s; a test
+holds the sum). The run is estimated at under 10 minutes and not yet measured. A
+SIGINT or SIGTERM ends the work and any probing at once; the work deadline still
+keeps its diagnostics. Teardown and `smoke.json` are written however it ends.
 
 A command that fails, in the smoke or a hosted job, is reported with its full
 argument list (secret values and credential-named `NAME=value` arguments
 redacted), its return code and the last 2,000 bytes of stderr and stdout; a
 timeout is reported the same way. That text is the job's stop reason, so it is
-in the job log, `campaign.json` and `results.md` (bounded to 8,000 characters). A
-failure in `setup()` after the node exists also keeps bounded diagnostics (pods,
-nodes, the `calico-node` daemonset and pod descriptions and logs, recent events,
-container and kubelet state, the PostgreSQL log), each probe under a 15-second
-timeout and a 90-second total, in `setup-diagnostics.json` of the packet (and
-`smoke.json`). The offline reader accepts that file only on a FAIL packet.
+in the job log, `campaign.json` and `results.md` (bounded to 8,000 characters).
+This repository and its job logs are public, so every credential is registered
+when it is generated (raw, base64, base64url, hex and percent-encoded forms; the
+Kubernetes Secret values and the node-reader token too), any run of eight or more
+characters of one is masked even when a stream was cut inside it, and
+credential-looking assignments, URL credentials and bearer tokens are masked by
+shape. A failure in `setup()` after the node exists also keeps bounded
+diagnostics: pod, node and `calico-node` status as allowlisted columns (no
+`describe`, so no container environment or arguments), logs and events behind a
+line filter that withholds credential-looking lines, container and kubelet state,
+and the PostgreSQL log, each probe under a 15-second timeout, a 1 MiB read cap
+(the child is killed past it) and a 90-second total, in `setup-diagnostics.json`
+of the packet (and `smoke.json`). It is written atomically and best-effort: a
+write failure never prevents teardown or the packet and never replaces the
+original stop. The offline reader accepts that file only on a FAIL packet, at
+most 1 MiB uncompressed, with a closed schema.
 
 Before any build or offer the job writes `identity-precommit.json` and its
 SHA-256. It holds the concrete campaign, workload and execution IDs, seeds and

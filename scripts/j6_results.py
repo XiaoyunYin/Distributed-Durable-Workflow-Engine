@@ -10,6 +10,10 @@ from j6_overlay import encode, sha
 from j6_plan import (
     DIAGNOSTIC_COMMANDS,
     DIAGNOSTIC_FIELD_CHARS,
+    DIAGNOSTIC_MEMBER_BYTES,
+    DIAGNOSTIC_NAME_CHARS,
+    DIAGNOSTIC_STEP_STATUSES,
+    DIAGNOSTIC_STEPS,
     DIAGNOSTICS_SCHEMA,
     JOBS,
     PACKET_CAP,
@@ -93,11 +97,16 @@ def verify_identity(archive, base, campaign, summary):
     )
     names = set(archive.namelist())
 
-    def load(name, required):
+    def load(name, required, limit=None):
         member = str(base / name)
         require(member in names or not required, f"J6 packet is missing {name}")
         if member not in names:
             return None
+        # Size is read from the archive's own header, before anything is decoded.
+        require(
+            limit is None or archive.getinfo(member).file_size <= limit,
+            f"J6 packet member exceeds its size limit: {name}",
+        )
         # A member that is present must decode to an object: JSON null or any
         # other value is malformed evidence, not an absent optional member.
         value = json.loads(archive.read(member))
@@ -109,7 +118,7 @@ def verify_identity(archive, base, campaign, summary):
         return archive.read(str(base / name))
 
     # Failure evidence from a setup that stopped. A packet that passed has none.
-    diagnostics = load("setup-diagnostics.json", False)
+    diagnostics = load("setup-diagnostics.json", False, DIAGNOSTIC_MEMBER_BYTES)
     if diagnostics is not None:
         require(campaign["status"] == "FAIL", "J6 passing packet holds setup diagnostics")
         verify_diagnostics(diagnostics)
@@ -169,30 +178,52 @@ def verify_identity(archive, base, campaign, summary):
             verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, grid)
 
 
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_text(value, limit):
+    return isinstance(value, str) and len(value) <= limit
+
+
 def verify_diagnostics(value):
-    """Bounded, string-only diagnostics: the reader accepts no unbounded or non-text field."""
-    commands = value.get("commands")
-    steps = value.get("steps")
+    """Failure diagnostics are closed-schema, bounded data: keys, types and lengths are checked."""
     require(
-        value.get("schema") == DIAGNOSTICS_SCHEMA
-        and isinstance(value.get("error"), str)
-        and len(value["error"]) <= DIAGNOSTIC_FIELD_CHARS
-        and isinstance(steps, list)
-        and all(isinstance(row, dict) and isinstance(row.get("step"), str) for row in steps)
-        and isinstance(commands, list)
-        and len(commands) <= DIAGNOSTIC_COMMANDS,
+        isinstance(value, dict)
+        and set(value)
+        <= {"schema", "error", "error_type", "steps", "commands", "diagnostics_error"}
+        and {"schema", "error", "error_type", "steps", "commands"} <= set(value)
+        and value["schema"] == DIAGNOSTICS_SCHEMA
+        and is_text(value["error"], DIAGNOSTIC_FIELD_CHARS)
+        and is_text(value["error_type"], DIAGNOSTIC_NAME_CHARS)
+        and is_text(value.get("diagnostics_error", ""), DIAGNOSTIC_FIELD_CHARS)
+        and isinstance(value["steps"], list)
+        and len(value["steps"]) <= DIAGNOSTIC_STEPS
+        and isinstance(value["commands"], list)
+        and len(value["commands"]) <= DIAGNOSTIC_COMMANDS,
         "J6 setup diagnostics are malformed",
     )
-    for row in commands:
+    for row in value["steps"]:
         require(
             isinstance(row, dict)
-            and isinstance(row.get("name"), str)
-            and all(
-                isinstance(row.get(field, ""), str)
-                and len(row.get(field, "")) <= DIAGNOSTIC_FIELD_CHARS
-                for field in ("args", "stdout", "stderr", "error")
-            ),
-            "J6 setup diagnostics hold an unbounded or non-text field",
+            and set(row) == {"step", "status", "seconds"}
+            and is_text(row["step"], DIAGNOSTIC_NAME_CHARS)
+            and row["status"] in DIAGNOSTIC_STEP_STATUSES
+            and (is_int(row["seconds"]) or isinstance(row["seconds"], float))
+            and not isinstance(row["seconds"], bool)
+            and 0 <= row["seconds"] <= 86_400,
+            "J6 setup diagnostics are malformed: step",
+        )
+    texts = ("args", "stdout", "stderr", "error")
+    for row in value["commands"]:
+        require(
+            isinstance(row, dict)
+            and set(row) <= {"name", "returncode", "dropped_bytes", *texts}
+            and is_text(row.get("name"), DIAGNOSTIC_NAME_CHARS)
+            and all(is_text(row.get(field, ""), DIAGNOSTIC_FIELD_CHARS) for field in texts)
+            and all(is_int(row.get(f, 0)) for f in ("returncode", "dropped_bytes"))
+            and 0 <= row.get("dropped_bytes", 0) <= 1 << 40,
+            "J6 setup diagnostics hold an unbounded, unknown or non-text field",
         )
 
 

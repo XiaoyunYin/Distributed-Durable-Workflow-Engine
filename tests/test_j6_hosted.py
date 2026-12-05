@@ -1,14 +1,18 @@
 """Exercise J6 admission, overlay and lifecycle rules without live services."""
 
+import base64
 import functools
 import hashlib
 import inspect
 import json
+import os
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import tracemalloc
+import urllib.parse
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -2127,7 +2131,8 @@ def test_command_failure_names_the_arguments_and_redacts_secrets(monkeypatch, tm
         + ("-e", "POSTGRES_USER=durable", "-e", "POSTGRES_PASSWORD=" + password)
         + ("-e", "API_TOKEN=tok-value-1", "-e", "MY_SECRET=sec-value-1")
         + ("-e", "SIGNING_KEY=key-value-1", "-e", "KAFKA_HEAP_OPTS=-Xms512m -Xmx1g")
-        + ("--token=flag-value-1", "pass:openssl-pw-1", f"postgres://durable:{password}@h/db")
+        + ("--signing-key=flag-value-1", "pass:openssl-pw-1", f"postgres://durable:{password}@h/db")
+        + ("--opts", f"x{password}y")
         + ("registry/postgres@sha256:" + "a" * 64,)
     )
     with pytest.raises(cluster_module.CommandError) as caught:
@@ -2140,7 +2145,11 @@ def test_command_failure_names_the_arguments_and_redacts_secrets(monkeypatch, tm
     for gone in (password, "tok-value-1", "sec-value-1", "key-value-1", "flag-value-1"):
         assert gone not in text, "J6 command error printed a secret"
     assert "openssl-pw-1" not in text
-    for masked in ("POSTGRES_PASSWORD=<redacted>", "API_TOKEN=<redacted>", "--token=<redacted>"):
+    for masked in (
+        "POSTGRES_PASSWORD=<redacted>",
+        "API_TOKEN=<redacted>",
+        "--signing-key=<redacted>",
+    ):
         assert masked in text
     assert "pass:<redacted>" in text and "postgres://durable:<redacted>@h/db" in text
 
@@ -2201,6 +2210,20 @@ def test_command_timeout_is_informative_and_never_prints_the_raw_arguments(monke
 SETUP_HEAD = "f" * 40
 
 
+def scripted_capture(args, *, timeout, merge, out_bytes, err_bytes, limit=None):
+    """`run_capped` over the scripted process runner (the real one is tested with real children)."""
+    stderr = subprocess.STDOUT if merge else subprocess.PIPE
+    try:
+        result = subprocess.run(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr, timeout=timeout
+        )
+    except subprocess.TimeoutExpired as err:
+        return cluster_module.Captured(
+            None, err.stdout or b"", err.stderr or b"", reason=f"timed out after {timeout:g} s"
+        )
+    return cluster_module.Captured(result.returncode, result.stdout or b"", result.stderr or b"")
+
+
 def setup_cluster(monkeypatch, tmp_path, script=None, calls=None):
     """A real `Cluster.setup` over a scripted process runner: no Docker, kind or network."""
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -2222,6 +2245,7 @@ def setup_cluster(monkeypatch, tmp_path, script=None, calls=None):
     checker = tmp_path / "checker.json"
     checker.write_bytes(json.dumps({"sha256": overlay.sha(b"checker")}).encode())
     monkeypatch.setattr(subprocess, "run", runner)
+    monkeypatch.setattr(cluster_module, "run_capped", scripted_capture)
     monkeypatch.setitem(sys.modules, "yaml", SimpleNamespace(safe_load_all=lambda _raw: [{"a": 1}]))
     monkeypatch.setattr(cluster_module, "CHECKER", checker)
     monkeypatch.setattr(cluster_module, "build_checker", lambda t: Path(t).write_bytes(b"checker"))
@@ -2263,8 +2287,8 @@ def failing_apply(password):
         if verb == "apply":
             err = b"E" * 5000 + password.encode() + b" error: calico-failure-line"
             return completed(args, 1, b"O" * 5000 + b"apply-stdout-tail", err)
-        if "describe" in args and "daemonset/calico-node" in args:
-            return completed(args, 0, b"D" * 60_000 + b"describe-tail " + password.encode())
+        if "jsonpath={.status}" in args:
+            return completed(args, 0, b"D" * 60_000 + b"status-tail " + password.encode())
         if verb == "get" and "events" in args:
             raise subprocess.TimeoutExpired(args, 15, output=b"partial-events")
         if args[:2] == ("docker", "exec") and "crictl" in args:
@@ -2318,25 +2342,30 @@ def test_setup_failure_keeps_bounded_redacted_diagnostics(monkeypatch, tmp_path)
     assert len(describe) <= cluster_module.DIAGNOSTIC_STDOUT_BYTES + 64, (
         "J6 diagnostic output was not capped"
     )
-    assert describe.startswith("[") and "describe-tail" in describe
+    assert describe.startswith("[") and "status-tail" in describe
     assert "timed out after 15 s" in rows["events"]["error"]
     assert rows["events"]["stdout"] == "partial-events"
     assert "FileNotFoundError" in rows["node-crictl"]["error"]
     assert "daemonset/calico-node" in rows["calico-daemonset"]["args"]
     assert rows["pods"]["args"].endswith("get pods -A -o wide")
     assert rows["nodes"]["args"].endswith("get nodes -o wide")
-    assert rows["calico-pods"]["args"].endswith("describe pods -l k8s-app=calico-node")
-    assert rows["events"]["args"].endswith("get events -A --sort-by=.lastTimestamp")
+    assert "custom-columns=NAME:.metadata.name,PHASE:.status.phase" in rows["calico-pods"]["args"]
+    assert rows["calico-daemonset"]["args"].endswith(
+        "get daemonset/calico-node -o 'jsonpath={.status}'"
+    )
+    assert (
+        "get events -A --sort-by=.lastTimestamp -o custom-columns=LAST:" in rows["events"]["args"]
+    )
     assert "journalctl -u kubelet" in rows["node-kubelet"]["args"]
     assert rows["postgres-log"]["args"].startswith("docker logs --tail 50 j6-42-postgres")
     assert not leaks(json.dumps(diag), password)
     # Every probe ran with a timeout no longer than the per-command bound.
-    probes = [kw for args, kw in calls if "describe" in args or "crictl" in args]
+    probes = [kw for args, kw in calls if "jsonpath={.status}" in args or "crictl" in args]
     assert probes and all(kw["timeout"] <= cluster_module.DIAGNOSTIC_TIMEOUT for kw in probes)
     assert all(kw["stdin"] == subprocess.DEVNULL for _, kw in calls[-10:])
     text = cluster_module.render_diagnostics(diag)
     assert "step calico-apply: FAILED" in text and "--- calico-daemonset:" in text
-    assert "describe-tail" in text and not leaks(text, password)
+    assert "status-tail" in text and not leaks(text, password)
 
 
 def test_diagnostics_never_mask_the_original_error(monkeypatch, tmp_path):
@@ -2365,7 +2394,7 @@ def test_diagnostics_budget_bounds_the_probes(monkeypatch, tmp_path):
     assert isinstance(error, cluster_module.CommandError)
     rows = cluster.setup_diagnostics["commands"]
     assert rows and all("budget exhausted" in row["error"] for row in rows)
-    assert not any("describe" in args for args, _ in calls)
+    assert not any("jsonpath={.status}" in args for args, _ in calls)
 
 
 def test_a_runner_stop_skips_the_probes_and_a_pre_cluster_failure_has_none(monkeypatch, tmp_path):
@@ -2377,7 +2406,7 @@ def test_a_runner_stop_skips_the_probes_and_a_pre_cluster_failure_has_none(monke
     with pytest.raises(InterruptedError):
         cluster.setup(BUILT, SETUP_HEAD)
     assert cluster.setup_diagnostics is None
-    assert not any("describe" in args or "crictl" in args for args, _ in calls)
+    assert not any("jsonpath={.status}" in args or "crictl" in args for args, _ in calls)
     assert cluster.setup_steps[-1] == {
         "step": "calico-apply",
         "status": "FAILED",
@@ -2393,7 +2422,7 @@ def test_a_runner_stop_skips_the_probes_and_a_pre_cluster_failure_has_none(monke
     with pytest.raises(ValueError, match="tool digest"):
         cluster.setup(BUILT, SETUP_HEAD)
     assert cluster.setup_diagnostics is None and cluster.setup_steps[0]["status"] == "FAILED"
-    assert not any("describe" in args for args, _ in calls)
+    assert not any("jsonpath={.status}" in args for args, _ in calls)
 
 
 def sample_diagnostics():
@@ -2476,17 +2505,17 @@ def test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none(
                 }
             ),
             {"status": "FAIL"},
-            "unbounded or non-text field",
+            "unbounded, unknown or non-text field",
         ),
         "a non-text output": (
             with_diagnostics(sample_diagnostics() | {"commands": [{"name": "x", "stdout": 7}]}),
             {"status": "FAIL"},
-            "unbounded or non-text field",
+            "unbounded, unknown or non-text field",
         ),
         "a nameless command": (
             with_diagnostics(sample_diagnostics() | {"commands": [{"args": "kubectl"}]}),
             {"status": "FAIL"},
-            "unbounded or non-text field",
+            "unbounded, unknown or non-text field",
         ),
         "a non-object member": (
             with_diagnostics(None),
@@ -2682,8 +2711,8 @@ def test_smoke_setup_failure_writes_the_diagnostics_into_smoke_json(
     assert "apply -f -" in report["error"] and "calico-failure-line" in report["error"]
     assert not leaks(json.dumps(report), cluster.password)
     log = capsys.readouterr().out
-    assert "--- calico-daemonset:" in log and "describe-tail" in log
-    assert log.count("describe-tail") == 1, "the diagnostics are printed once, as text"
+    assert "--- calico-daemonset:" in log and "status-tail" in log
+    assert log.count("status-tail") == 1, "the diagnostics are printed once, as text"
 
 
 def test_smoke_job_runs_the_hosted_toolchain_and_the_same_environment_step():
@@ -2701,3 +2730,711 @@ def test_smoke_job_runs_the_hosted_toolchain_and_the_same_environment_step():
 
     assert environment_step(smoke_job) == environment_step(hosted_job)
     assert "go-version: '1.27.4'" in smoke_job and "version: '0.9.5'" in smoke_job
+
+
+# ---------------------------------------------------------------------------
+# R535-R541: public logs, so redaction, capture, the reader, atomic writes,
+# the smoke budget, readiness errors and CRI add-on pulls are all tested.
+# ---------------------------------------------------------------------------
+
+
+def representations(secret):
+    data = secret.encode()
+    padded = base64.b64encode(data).decode()
+    return {
+        "raw": secret,
+        "base64": padded,
+        "base64url": base64.urlsafe_b64encode(data).decode(),
+        "unpadded": padded.rstrip("="),
+        "hex": data.hex(),
+        "quoted": urllib.parse.quote(secret, safe=""),
+    }
+
+
+def no_material(text, secret, width=8):
+    """No representation of the secret, and no run of `width` characters of one, appears."""
+    return not any(leaks(text, form, width) for form in representations(secret).values())
+
+
+def test_every_registered_representation_of_a_secret_is_masked(monkeypatch, tmp_path):
+    secret = cluster_module.register_secret("q??>>>??>>>" + "9" * 12)
+    for name, form in representations(secret).items():
+        for text in (f"x {form} y", f"APP_DSN=postgres://u:{form}@h/db", form * 2):
+            assert no_material(cluster_module.scrub(text), secret), name
+            assert form not in cluster_module.redact(text), name
+    # The Kubernetes Secret `data` is registered when the Secret is created.
+    cluster = cluster_module.Cluster(tmp_path, "42")
+    cluster.namespace = "ns"
+    seen = []
+    value = b"value-1234567890-abcdef"
+    monkeypatch.setattr(
+        subprocess, "run", lambda args, **k: seen.append(k["input"]) or completed(args)
+    )
+    cluster.secret("runtime-database", {"dsn": value})
+    shown = base64.b64encode(value).decode()
+    assert shown.encode() in seen[0]
+    assert no_material(cluster_module.scrub(f"data: {shown}"), value.decode())
+
+
+def test_the_node_reader_bearer_token_is_registered(monkeypatch, tmp_path):
+    class Server:
+        socket = object()
+        server_port = 1
+
+        def __init__(self, *_args):
+            pass
+
+        def serve_forever(self):
+            pass
+
+    context = SimpleNamespace(
+        load_cert_chain=lambda *_a: None, wrap_socket=lambda sock, server_side: sock
+    )
+    monkeypatch.setattr(cluster_module, "tls_files", lambda directory, ip: directory)
+    monkeypatch.setattr(cluster_module, "ThreadingHTTPServer", Server)
+    monkeypatch.setattr(
+        cluster_module, "ssl", SimpleNamespace(SSLContext=lambda _p: context, PROTOCOL_TLS_SERVER=0)
+    )
+    reader = cluster_module.Terminations(cluster_module.Cluster(tmp_path, "42"), "127.0.0.1")
+    assert reader.token in cluster_module.SECRETS
+    text = f"Authorization: Bearer {reader.token}"
+    assert no_material(cluster_module.scrub(text), reader.token)
+    assert reader.token not in cluster_module.describe(["curl", "-H", text])
+
+
+def test_credentials_are_masked_by_shape_even_when_unregistered():
+    cases = (
+        "APP_DSN=postgres://app:hunter2hunter2@db:5432/x?sslmode=disable",
+        "dsn: postgresql://u:s3cretpassw0rd@h/d",
+        "connecting to postgres://app:hunter2hunter2@db:5432/x as app",
+        "Authorization: Bearer abcdefghijklmnop0123456789",
+        'password: "plain-text-secret-1"',
+        '{"api_key": "AKIAEXAMPLEEXAMPLE1"}',
+    )
+    for text in cases:
+        masked = cluster_module.scrub(text)
+        for leaked in ("hunter2hunter2", "s3cretpassw0rd", "abcdefghijklmnop", "plain-text"):
+            assert leaked not in masked
+        assert "AKIAEXAMPLE" not in masked and cluster_module.REDACTED in masked
+    # An ordinary failure keeps its meaning.
+    plain = "psql: error: connection refused on port 5432"
+    assert cluster_module.scrub(plain) == plain
+
+
+def test_a_partial_credential_before_a_timeout_is_not_published(tmp_path):
+    cluster = cluster_module.Cluster(tmp_path, "42")
+    password = cluster.password
+    code = (
+        "import os,sys,time;sys.stdout.write('starting ' + os.environ['PARTIAL']);"
+        "sys.stdout.flush();time.sleep(30)"
+    )
+    for shown in (password[:19], password[:5]):
+        with pytest.raises(subprocess.TimeoutExpired) as caught:
+            cluster_module.command(
+                sys.executable, "-c", code, timeout=1, env={**os.environ, "PARTIAL": shown}
+            )
+        text = str(caught.value)
+        assert "starting" in text and not leaks(text, password, 4) and shown not in text
+
+
+def test_a_secret_cut_by_the_start_of_the_retained_window_is_not_published():
+    secret = cluster_module.register_secret("r" + "4b1" * 8)
+    kept = cluster_module.tail(
+        (secret[-5:] + " and the rest of the line").encode(), 2000, dropped=9
+    )
+    assert secret[-5:] not in kept and "and the rest of the line" in kept
+    assert "[9 earlier bytes omitted]" in kept
+
+
+def probe_script(password, dsn):
+    def script(args, _kwargs):
+        if args[:2] == ("docker", "logs"):
+            return completed(
+                args,
+                0,
+                b"2026-12-05 LOG: ready\n"
+                + f"connection authorized: user=durable password={password}\n".encode()
+                + f"FATAL: password authentication failed\nAPP_DSN={dsn}\n".encode(),
+            )
+        if "journalctl" in " ".join(args):
+            return completed(args, 0, f"kubelet: env TOKEN={password}\nkubelet: sync ok\n".encode())
+        if "events" in args:
+            return completed(args, 0, b"LAST REASON\n1m BackOff\n2m Secret volume token missing\n")
+        if "jsonpath={.status}" in args:
+            return completed(args, 0, b'{"numberReady":0}')
+        return None
+
+    return script
+
+
+def test_sensitive_probes_publish_allowlisted_fields_and_filtered_lines(monkeypatch, tmp_path):
+    holder = {}
+
+    def script(args, kwargs):
+        if kubectl_verb(args) == "apply":
+            return completed(args, 1, b"", b"calico apply failed")
+        return probe_script(holder["cluster"].password, holder["dsn"])(args, kwargs)
+
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    holder["cluster"] = cluster
+    holder["dsn"] = f"postgres://durable:{cluster.password}@10.0.0.2/db"
+    with pytest.raises(cluster_module.CommandError):
+        cluster.setup(BUILT, SETUP_HEAD)
+    diag = cluster.setup_diagnostics
+    published = json.dumps(diag) + cluster_module.render_diagnostics(diag)
+    assert no_material(published, cluster.password) and "durable:" not in published
+    rows = {row["name"]: row for row in diag["commands"]}
+    assert "LOG: ready" in rows["postgres-log"]["stdout"]
+    assert cluster_module.WITHHELD in rows["postgres-log"]["stdout"]
+    assert "kubelet: sync ok" in rows["node-kubelet"]["stdout"]
+    assert cluster_module.WITHHELD in rows["node-kubelet"]["stdout"]
+    assert "BackOff" in rows["events"]["stdout"]
+    # No probe can print a container environment, arguments or a Secret.
+    every = " ".join(" ".join(args) for args, _ in calls)
+    assert " describe " not in every and "get secret" not in every and "-o yaml" not in every
+    assert "-o json" not in every.split("get events", 1)[-1]
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_failing_command_never_prints_an_echoed_credential(monkeypatch, tmp_path, stream):
+    cluster = cluster_module.Cluster(tmp_path, "42")
+    secret = cluster.password
+    echoed = f"APP_DSN=postgres://app:{secret}@h/db {base64.b64encode(secret.encode()).decode()}"
+    out, err = (echoed.encode(), b"") if stream == "stdout" else (b"", echoed.encode())
+    monkeypatch.setattr(subprocess, "run", lambda args, **_k: completed(args, 2, out, err))
+    with pytest.raises(cluster_module.CommandError) as caught:
+        cluster_module.command("child")
+    assert no_material(str(caught.value), secret)
+
+
+def test_credentials_reach_no_failure_sink_of_a_hosted_job(monkeypatch, tmp_path, registration):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 stop")
+    secret = cluster_module.register_secret("q" + "7f3" * 8)
+    shown = representations(secret)
+    dsn = f"postgres://u:{secret}@h/db"
+    error = RuntimeError(f"connect failed {dsn} {shown['base64']} {shown['hex']}")
+    job.cluster.setup_diagnostics = {
+        "schema": planning.DIAGNOSTICS_SCHEMA,
+        "error": cluster_module.bounded(error),
+        "error_type": "RuntimeError",
+        "steps": [],
+        "commands": [{"name": "x", "args": "x", "stdout": f"leak {dsn} {shown['base64']}"}],
+    }
+    job.cluster.teardown = lambda: (_ for _ in ()).throw(
+        ValueError(f"teardown failed {secret[:14]}")
+    )
+    job.screen = {**job.screen, "note": f"unscrubbed {dsn}"}
+    finish(job, monkeypatch, error)
+    # Every file of the packet, the stop, the diagnostics and the teardown error included.
+    sinks = [p for p in job.path.rglob("*") if p.is_file()]
+    assert {"setup-diagnostics.json", "campaign.json", "cleanup.json", "results.md"} <= {
+        p.name for p in sinks
+    }
+    assert "teardown failed" in (job.path / "cleanup.json").read_text(encoding="utf-8")
+    for path in sinks:
+        assert no_material(path.read_text(encoding="utf-8", errors="replace"), secret), path.name
+
+
+def test_the_teardown_error_is_scrubbed_in_every_hosted_sink(monkeypatch, tmp_path, registration):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 stop")
+    secret = cluster_module.register_secret("z" + "9a4" * 8)
+    dsn = f"postgres://u:{secret}@h/db"
+    job.cluster.teardown = lambda: {"verified": False, "errors": [f"teardown {dsn}"]}
+    archive = finish(job, monkeypatch, RuntimeError(f"stop {dsn} {representations(secret)['hex']}"))
+    campaign, _summary = results.read_packet(archive)
+    assert no_material(campaign["stop"], secret) and "stop" in campaign["stop"]
+    with zipfile.ZipFile(archive) as packed:
+        for name in packed.namelist():
+            assert no_material(packed.read(name).decode("utf-8", "replace"), secret), name
+    assert not no_material(f"teardown {dsn}", secret), "the sink check must be able to fail"
+
+
+def test_the_smoke_report_and_log_hold_no_credential(monkeypatch, tmp_path, capsys):
+    secret = cluster_module.register_secret("k" + "5d2" * 8)
+    dsn = f"postgres://u:{secret}@h/db"
+
+    def setup(cluster, _images, _head):
+        # Whole forms in the diagnostics, a partial one (a cut stream) in the exception.
+        cluster.setup_diagnostics = {
+            "schema": planning.DIAGNOSTICS_SCHEMA,
+            "error": "e",
+            "error_type": "RuntimeError",
+            "steps": [],
+            "commands": [{"name": "x", "args": "x", "stdout": f"leak {dsn}"}],
+        }
+        raise RuntimeError(f"setup failed {secret[:12]} {representations(secret)['base64'][:14]}")
+
+    def teardown():
+        raise ValueError(f"teardown failed {secret[2:16]}")
+
+    code, _seen, report, _scratch = smoke_run(
+        monkeypatch, tmp_path, build=lambda: ({}, {}), setup=setup, teardown=teardown
+    )
+    log = capsys.readouterr().out
+    assert code == 1
+    for text in (json.dumps(report), log, (tmp_path / "out" / "smoke.json").read_text("utf-8")):
+        assert no_material(text, secret), "a credential reached the smoke report or log"
+    assert "setup failed" in report["error"] and "teardown failed" in json.dumps(report)
+
+
+def test_teardown_errors_are_scrubbed(monkeypatch, tmp_path):
+    cluster = cluster_module.Cluster(tmp_path, "42")
+    cluster.registry_started = True
+    secret = cluster_module.register_secret("t" + "8c6" * 8)
+
+    def remove():
+        raise ValueError(f"cannot remove {secret[:14]}")
+
+    monkeypatch.setattr(cluster, "remove_registry", remove)
+    monkeypatch.setattr(subprocess, "run", lambda args, **_k: completed(args))
+    result = cluster.teardown()
+    assert "cannot remove" in result["errors"][0] and no_material(result["errors"][0], secret)
+
+
+def test_main_scrubs_the_stop_it_prints():
+    assert 'redact(f"J6 stopped:' in inspect.getsource(hosted.main)
+
+
+# R536 ----------------------------------------------------------------------
+
+
+def child(code, **options):
+    return cluster_module.run_capped(
+        [sys.executable, "-c", code],
+        **{"timeout": 20, "merge": False, "out_bytes": 16000, "err_bytes": 2000} | options,
+    )
+
+
+def test_capture_is_bounded_in_memory_and_stops_a_noisy_child():
+    code = "import sys;w=sys.stdout.buffer.write;[w(b'x'*65536) for _ in range(64)]"
+    tracemalloc.start()
+    try:
+        started = time.monotonic()
+        got = child(code)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert got.reason and "output over" in got.reason and got.returncode is None
+    assert len(got.stdout) <= 16000 + cluster_module.CAPTURE_MARGIN + 2 * cluster_module.READ_CHUNK
+    assert got.dropped[0] > 0 and peak < 400_000, f"peak traced memory {peak} bytes"
+    assert time.monotonic() - started < 15
+    probed = cluster_module.tail(got.stdout, 16000, cut=True, dropped=got.dropped[0])
+    assert len(probed) < 17_000
+
+
+def test_capture_kills_a_child_past_its_deadline_and_keeps_what_it_wrote():
+    started = time.monotonic()
+    got = child("import sys,time;print('early');sys.stdout.flush();time.sleep(25)", timeout=1)
+    assert got.reason == "timed out after 1 s" and got.returncode is None
+    assert b"early" in got.stdout and time.monotonic() - started < 15
+
+
+def test_capture_returns_the_exit_code_and_both_streams():
+    got = child("import sys;print('out');print('err',file=sys.stderr);sys.exit(3)")
+    assert (got.returncode, got.reason) == (3, None)
+    assert got.stdout.strip() == b"out" and got.stderr.strip() == b"err"
+    merged = child("import sys;print('out');print('err',file=sys.stderr)", merge=True)
+    assert b"out" in merged.stdout and b"err" in merged.stdout and merged.stderr == b""
+
+
+def test_capture_kills_the_child_when_a_stop_lands_while_waiting(monkeypatch):
+    seen, killed = [], []
+    real = subprocess.Popen
+
+    class Recording(real):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            seen.append(self)
+
+        def kill(self):
+            killed.append(self.pid)
+            super().kill()
+
+    def stop(_seconds):
+        raise InterruptedError("J6 runner signaled its stop")
+
+    monkeypatch.setattr(cluster_module.subprocess, "Popen", Recording)
+    monkeypatch.setattr(cluster_module.time, "sleep", stop)
+    with pytest.raises(InterruptedError):
+        child("import time;time.sleep(25)")
+    assert killed == [seen[0].pid], "the child outlived the stop"
+    assert seen[0].poll() is not None
+
+
+# R537 ----------------------------------------------------------------------
+
+
+def test_the_reader_bounds_and_types_every_diagnostics_field(tmp_path, registration):
+    big = sample_diagnostics()
+    big["steps"] = [{"step": "s" * 100_000, "status": "bogus", "seconds": -1}] * 20
+    big["commands"] = [
+        {"name": "n" * 30_000, "returncode": [1], "args": "a" * 30_000, "stdout": "o" * 30_000}
+    ] * 16
+    big["diagnostics_error"] = ["not", "text"]
+    step = {"step": "a", "status": "ok", "seconds": 1}
+    field = "unbounded, unknown or non-text field"
+    refused = {
+        "an oversized member": (big, "exceeds its size limit"),
+        "a 100,000-character step name": (
+            sample_diagnostics() | {"steps": [step | {"step": "s" * 100_000}]},
+            "malformed",
+        ),
+        "an invalid step status": (
+            sample_diagnostics() | {"steps": [step | {"status": "bogus"}]},
+            "malformed",
+        ),
+        "a negative duration": (
+            sample_diagnostics() | {"steps": [step | {"seconds": -1}]},
+            "malformed",
+        ),
+        "a boolean duration": (
+            sample_diagnostics() | {"steps": [step | {"seconds": True}]},
+            "malformed",
+        ),
+        "an extra step key": (
+            sample_diagnostics() | {"steps": [step | {"extra": "x"}]},
+            "malformed",
+        ),
+        "too many steps": (
+            sample_diagnostics() | {"steps": [step] * (planning.DIAGNOSTIC_STEPS + 1)},
+            "malformed",
+        ),
+        "a 30,000-character command name": (
+            sample_diagnostics() | {"commands": [{"name": "n" * 30_000}]},
+            field,
+        ),
+        "a list return code": (
+            sample_diagnostics() | {"commands": [{"name": "x", "returncode": [1]}]},
+            field,
+        ),
+        "a boolean return code": (
+            sample_diagnostics() | {"commands": [{"name": "x", "returncode": True}]},
+            field,
+        ),
+        "an unknown command key": (
+            sample_diagnostics() | {"commands": [{"name": "x", "env": "A=B"}]},
+            field,
+        ),
+        "a list diagnostics_error": (
+            sample_diagnostics() | {"diagnostics_error": ["x"]},
+            "malformed",
+        ),
+        "an unknown top-level key": (sample_diagnostics() | {"environment": "x"}, "malformed"),
+        "a missing steps list": (
+            {k: v for k, v in sample_diagnostics().items() if k != "steps"},
+            "malformed",
+        ),
+    }
+    for number, (_label, (value, message)) in enumerate(refused.items()):
+        with pytest.raises(ValueError, match=message):
+            results.read_packet(
+                packet(
+                    tmp_path / f"r{number}", registration, with_diagnostics(value), status="FAIL"
+                )
+            )
+    # The size is read from the archive header before the member is decoded.
+    source = inspect.getsource(results.verify_identity)
+    assert source.index("file_size <= limit") < source.index("archive.read(member)")
+    accepted = sample_diagnostics() | {
+        "diagnostics_error": "x",
+        "commands": [{"name": "c", "returncode": 0, "dropped_bytes": 12, "stdout": "ok"}],
+    }
+    results.read_packet(
+        packet(tmp_path / "ok", registration, with_diagnostics(accepted), status="FAIL")
+    )
+
+
+# R538 ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["write", "replace", "unencodable"])
+def test_a_diagnostics_write_failure_never_blocks_teardown_or_the_packet(
+    monkeypatch, tmp_path, registration, failure
+):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 stop")
+    job.cluster.setup_diagnostics = sample_diagnostics()
+    real_write, real_replace = Path.write_bytes, os.replace
+
+    def write_bytes(self, data):
+        if self.name.startswith("setup-diagnostics.json"):
+            raise OSError(28, "No space left on device")
+        return real_write(self, data)
+
+    def replace(src, dst):
+        if str(dst).endswith("setup-diagnostics.json"):
+            raise PermissionError("denied")
+        return real_replace(src, dst)
+
+    if failure == "write":
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    elif failure == "replace":
+        monkeypatch.setattr(hosted.os, "replace", replace)
+    else:
+        job.cluster.setup_diagnostics = {"schema": object()}
+    archive = finish(job, monkeypatch, RuntimeError("the original setup failure"))
+    assert job.cluster.events[-1] == "teardown"
+    campaign, _summary = results.read_packet(archive)
+    assert campaign["status"] == "FAIL" and "the original setup failure" in campaign["stop"]
+    assert campaign["diagnostics_write_error"]
+    assert not list(job.path.glob("setup-diagnostics.json*"))
+
+
+def test_a_successful_diagnostics_write_is_atomic_and_complete(tmp_path):
+    path = tmp_path / "setup-diagnostics.json"
+    assert hosted.write_best_effort(path, sample_diagnostics()) is None
+    assert json.loads(path.read_bytes()) == sample_diagnostics()
+    assert not list(tmp_path.glob("*.partial"))
+
+
+# R539 ----------------------------------------------------------------------
+
+
+def test_the_smoke_reserve_covers_every_cleanup_step_from_the_job_start():
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/j6.yml").read_text(
+        encoding="utf-8"
+    )
+    smoke_job = wf.split("  build-smoke:", 1)[1].split("  hosted:", 1)[0]
+    assert f"timeout-minutes: {smoke.JOB_CAP_SECONDS // 60}" in smoke_job
+    reserve = smoke.JOB_CAP_SECONDS - smoke.WORK_SECONDS
+    assert smoke.RESERVE_SECONDS == (
+        cluster_module.DIAGNOSTIC_BUDGET
+        + smoke.TEARDOWN_WORST_SECONDS
+        + smoke.UPLOAD_RESERVE_SECONDS
+        + smoke.SLACK_RESERVE_SECONDS
+    )
+    assert reserve >= smoke.RESERVE_SECONDS, (
+        f"cleanup reserve {reserve} s < {smoke.RESERVE_SECONDS}"
+    )
+    # The budget runs from the job's start: the first step records it, before the checkout.
+    steps = smoke_job.split("    steps:", 1)[1]
+    assert steps.index("J6_JOB_STARTED=$(date +%s)") < steps.index("actions/checkout")
+    assert "work_budget(os.environ" in inspect.getsource(smoke.main)
+
+
+def test_the_work_budget_counts_from_the_job_start():
+    now = 1_800_000_000
+    assert smoke.work_budget({}, now) == smoke.WORK_SECONDS
+    assert smoke.work_budget({"J6_JOB_STARTED": str(now - 150)}, now) == smoke.WORK_SECONDS - 150
+    with pytest.raises(ValueError, match="job start is not plausible"):
+        smoke.work_budget({"J6_JOB_STARTED": str(now - 5000)}, now)
+    with pytest.raises(ValueError, match="job start is not plausible"):
+        smoke.work_budget({"J6_JOB_STARTED": str(now + 60)}, now)
+    # A job that is already past its work budget still gets one second, then stops.
+    assert smoke.work_budget({"J6_JOB_STARTED": str(now - 1700)}, now) == 1
+
+
+def test_teardown_command_timeouts_fit_the_smoke_reserve(monkeypatch, tmp_path):
+    """Every teardown command that can hang hangs for its full timeout."""
+    cluster = cluster_module.Cluster(tmp_path, "42")
+    cluster.bootstrap_started = cluster.registry_started = True
+    timeouts = []
+
+    def runner(args, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        if args[:2] == ("docker", "ps"):
+            return completed(args, 0, f"{cluster.registry}\n{cluster.postgres}\n".encode())
+        if args[:3] == ("docker", "volume", "ls"):
+            return completed(args, 0, f"{cluster.pg_volume}\n".encode())
+        if args[:3] == ("docker", "network", "ls"):
+            return completed(args, 0, b"kind\n")
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    result = cluster.teardown()
+    assert not result["verified"] and len(result["errors"]) >= 4
+    assert sum(timeouts) <= smoke.TEARDOWN_WORST_SECONDS, f"worst case {sum(timeouts)} s"
+    assert sum(timeouts) >= smoke.TEARDOWN_WORST_SECONDS - 20, "the documented worst case drifted"
+    assert max(timeouts) <= cluster_module.KIND_DELETE_SECONDS
+
+
+@pytest.mark.parametrize("kind", ["smoke-signal", "runner-signal"])
+def test_a_signal_during_the_first_probe_stops_all_further_probing(monkeypatch, tmp_path, kind):
+    stop = (
+        smoke.SmokeStop("J6 smoke stopped by SIGTERM", diagnose=False)
+        if kind == "smoke-signal"
+        else InterruptedError("J6 runner signaled its stop")
+    )
+    probes = []
+
+    def script(args, _kwargs):
+        if kubectl_verb(args) == "apply":
+            return completed(args, 1, b"", b"apply failed")
+
+    cluster, _ = setup_cluster(monkeypatch, tmp_path, script)
+
+    def capture(args, **_kwargs):
+        probes.append(args)
+        raise stop
+
+    monkeypatch.setattr(cluster_module, "run_capped", capture)
+    with pytest.raises(type(stop)):
+        cluster.setup(BUILT, SETUP_HEAD)
+    assert len(probes) == 1, "probing went on after a stop"
+    assert cluster.setup_diagnostics["commands"] == []
+    assert "probing stopped" in cluster.setup_diagnostics["diagnostics_error"]
+
+
+def test_a_signal_stop_skips_probing_but_the_work_deadline_keeps_its_diagnostics(
+    monkeypatch, tmp_path
+):
+    outcomes = {}
+    for label, stop in (
+        ("signal", smoke.SmokeStop("stopped by SIGTERM", diagnose=False)),
+        ("deadline", smoke.SmokeStop("stopped by SIGALRM", diagnose=True)),
+    ):
+
+        def script(args, _kwargs, stop=stop):
+            if kubectl_verb(args) == "apply":
+                raise stop
+
+        cluster, _ = setup_cluster(monkeypatch, tmp_path / label, script)
+        with pytest.raises(smoke.SmokeStop):
+            cluster.setup(BUILT, SETUP_HEAD)
+        outcomes[label] = cluster.setup_diagnostics
+    assert outcomes["signal"] is None
+    assert len(outcomes["deadline"]["commands"]) == 10
+
+
+def test_the_smoke_handler_marks_only_the_deadline_for_diagnostics():
+    handler = smoke.stop_handler({"stop": None})
+    frame = SimpleNamespace(f_code=smoke.work.__code__, f_back=None)
+    with pytest.raises(smoke.SmokeStop) as caught:
+        handler(signal.SIGTERM, frame)
+    assert caught.value.diagnose is False
+    if hasattr(signal, "SIGALRM"):
+        with pytest.raises(smoke.SmokeStop) as caught:
+            handler(signal.SIGALRM, frame)
+        assert caught.value.diagnose is True
+
+
+# R540 ----------------------------------------------------------------------
+
+
+def test_the_last_postgres_readiness_error_survives_the_wait(monkeypatch, tmp_path):
+    def script(args, _kwargs):
+        if "psql" in args:
+            return completed(args, 127, b"", b"OCI runtime: psql-vanished-marker password=hunter2x")
+
+    monkeypatch.setattr(cluster_module, "READINESS_SECONDS", 1)
+    cluster, _ = setup_cluster(monkeypatch, tmp_path, script)
+    with pytest.raises(ValueError, match="bounded wait expired") as caught:
+        cluster.setup(BUILT, SETUP_HEAD)
+    text = str(caught.value)
+    assert "last PostgreSQL readiness error" in text and "psql-vanished-marker" in text
+    assert "(127)" in text and "hunter2x" not in text
+    assert "psql-vanished-marker" in cluster.setup_diagnostics["error"]
+    assert cluster.setup_steps[-1]["step"] == "postgres-ready"
+
+
+def test_a_readiness_timeout_is_kept_and_retried(monkeypatch, tmp_path):
+    def script(args, kwargs):
+        if "psql" in args:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"hung-psql-marker")
+
+    monkeypatch.setattr(cluster_module, "READINESS_SECONDS", 1)
+    cluster, _ = setup_cluster(monkeypatch, tmp_path, script)
+    with pytest.raises(ValueError, match="hung-psql-marker"):
+        cluster.setup(BUILT, SETUP_HEAD)
+
+
+# R541 ----------------------------------------------------------------------
+
+ADDONS = (
+    "docker.io/calico/cni:v3.29.3@sha256:" + "5" * 64,
+    "docker.io/calico/node:v3.29.3@sha256:" + "6" * 64,
+)
+
+
+def crictl_call(args):
+    return args[:2] == ("docker", "exec") and "crictl" in args
+
+
+def addon_cluster(monkeypatch, tmp_path, script=None):
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    monkeypatch.setattr(cluster_module, "lock_addon_images", lambda _docs, _pinned: list(ADDONS))
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    return cluster, calls
+
+
+def test_every_addon_image_is_pulled_through_cri_and_confirmed(monkeypatch, tmp_path):
+    cluster, calls = addon_cluster(monkeypatch, tmp_path)
+    cluster.setup(BUILT, SETUP_HEAD)
+    verbs = [(a[a.index("crictl") + 1], a[-1]) for a, _ in calls if crictl_call(a)]
+    for image in ADDONS:
+        assert verbs.index(("pull", image)) < verbs.index(("inspecti", image))
+    assert not any("ctr" in args and image in args for args, _ in calls for image in ADDONS)
+    assert [row["step"] for row in cluster.setup_steps] == list(smoke.SETUP_STEPS)
+
+
+def test_a_missing_addon_image_stops_setup_with_a_diagnosable_error(monkeypatch, tmp_path):
+    def script(args, _kwargs):
+        if "inspecti" in args and ADDONS[1] in args:
+            return completed(args, 1, b"", b"FATA image not found: " + ADDONS[1].encode())
+
+    cluster, calls = addon_cluster(monkeypatch, tmp_path, script)
+    with pytest.raises(cluster_module.CommandError, match="inspecti") as caught:
+        cluster.setup(BUILT, SETUP_HEAD)
+    assert "image not found" in str(caught.value)
+    assert {r["step"]: r["status"] for r in cluster.setup_steps}["addon-images"] == "FAILED"
+    assert not any(kubectl_verb(args) == "apply" for args, _ in calls)
+    assert cluster.setup_diagnostics["error_type"] == "CommandError"
+
+
+def test_a_transient_addon_pull_error_is_retried_and_a_hard_one_is_not(monkeypatch, tmp_path):
+    attempts = []
+
+    def flaky(args, _kwargs):
+        if crictl_call(args) and "pull" in args and ADDONS[0] in args:
+            attempts.append(args)
+            if len(attempts) < 3:
+                return completed(args, 1, b"", b"toomanyrequests: rate limit")
+
+    cluster, _ = addon_cluster(monkeypatch, tmp_path, flaky)
+    cluster.setup(BUILT, SETUP_HEAD)
+    assert len(attempts) == 3
+    attempts.clear()
+
+    def hard(args, _kwargs):
+        if crictl_call(args) and "pull" in args and ADDONS[0] in args:
+            attempts.append(args)
+            return completed(args, 1, b"", b"manifest unknown")
+
+    cluster, _ = addon_cluster(monkeypatch, tmp_path / "hard", hard)
+    with pytest.raises(cluster_module.CommandError, match="manifest unknown"):
+        cluster.setup(BUILT, SETUP_HEAD)
+    assert len(attempts) == 1
+
+
+def test_application_images_must_be_known_to_the_cri_store(monkeypatch, tmp_path):
+    cluster = cluster_module.Cluster(tmp_path / "scratch", "42")
+    seen = []
+    inspected = {"count": 0}
+    config = "sha256:" + "c" * 64
+
+    def runner(args, **_kwargs):
+        seen.append(args)
+        if "inspecti" in args:
+            inspected["count"] += 1
+            return completed(args, 0 if inspected["count"] > 2 else 1, b"", b"not yet")
+        if "content" in args and "get" in args:
+            labels = {"org.opencontainers.image.revision": SETUP_HEAD}
+            body = (
+                {"config": {"Labels": labels}}
+                if args[-1] == config
+                else {"config": {"digest": config}}
+            )
+            return completed(args, 0, json.dumps(body).encode())
+        return completed(args)
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    cluster.pull_images(BUILT, SETUP_HEAD)
+    assert sum("inspecti" in args for args in seen) >= 3
+    # An image that never reaches the CRI store stops setup.
+    monkeypatch.setattr(cluster_module, "CRI_REGISTRATION_SECONDS", 0.2)
+    monkeypatch.setattr(
+        subprocess, "run", lambda args, **k: completed(args, 1 if "inspecti" in args else 0)
+    )
+    with pytest.raises(ValueError, match="bounded wait expired") as caught:
+        cluster.pull_images(BUILT, SETUP_HEAD)
+    assert "not in the CRI image store: " + BUILT["runtime"] in str(caught.value)

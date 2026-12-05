@@ -83,12 +83,16 @@ jobs:
     # counts toward the J6 ledger. It runs the same Cluster.build and Cluster.setup
     # that qualification uses (checker, kind node, Calico, node Ready, digest pulls,
     # PostgreSQL), before any hosted dispatch. The work budget in scripts/j6_smoke.py
-    # ends before this cap so that diagnostics, teardown and the upload fit inside it.
+    # ends 26 minutes after the job started (J6_JOB_STARTED, recorded first) so that
+    # diagnostics, teardown and the upload fit inside this cap.
     if: github.event_name == 'pull_request' || inputs.mode == 'tooling'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     name: J6 image route smoke (not a campaign job)
     steps:
+      - name: Record the job start for the work budget
+        shell: bash
+        run: echo "J6_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

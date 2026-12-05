@@ -1,6 +1,7 @@
 """Run a first-attempt J6 job and retain digest-bound evidence."""
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -23,6 +24,8 @@ from j6_cluster import (
     Cluster,
     bounded,
     command,
+    redact,
+    redact_tree,
     register_secret,
     render_diagnostics,
     wait_for,
@@ -126,6 +129,27 @@ def new_credentials():
         name: register_secret(os.urandom(24).hex())
         for name in ("pg", "kafka", "observer", "permit", "delivery")
     }
+
+
+def write_best_effort(path, value):
+    """Publish failure evidence atomically, and never let a failed write cost anything else.
+
+    The member appears whole under its final name or not at all. Any failure to
+    write it (a full disk, a permission error, an unencodable value) is returned as
+    text so that teardown, the packet and the original stop go on unchanged. The one
+    exception is the runner's stop, which is not a write failure.
+    """
+    partial = path.with_name(path.name + ".partial")
+    try:
+        partial.write_bytes(encode(redact_tree(value)))
+        os.replace(partial, path)
+    except InterruptedError:
+        raise
+    except Exception as err:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+        return bounded(f"{type(err).__name__}: {err}", 500)
+    return None
 
 
 def publish_seal(root, members):
@@ -1207,16 +1231,18 @@ print(json.dumps(result))
                 if not path.exists() and self.cluster.namespace:
                     self.capture_logs(pod_rows(self.cluster), output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
-            report["export_error"] = str(err)
+            report["export_error"] = bounded(err, 2000)
         # Captured inside `Cluster.setup` while the cluster still existed.
         diagnostics = getattr(self.cluster, "setup_diagnostics", None)
         if diagnostics is not None:
-            write(self.path / "setup-diagnostics.json", diagnostics)
+            failed = write_best_effort(self.path / "setup-diagnostics.json", diagnostics)
+            if failed:
+                report["diagnostics_write_error"] = failed
         self.discard_partial_seal()
         try:
             cleanup = self.cluster.teardown()
         except (ValueError, OSError, subprocess.SubprocessError) as err:
-            cleanup = {"verified": False, "errors": [str(err)]}
+            cleanup = {"verified": False, "errors": [bounded(err, 2000)]}
         # Secrets, source TLS material and unselected raw files live only here.
         try:
             shutil.rmtree(self.scratch)
@@ -1225,7 +1251,7 @@ print(json.dumps(result))
             cleanup["errors"].append("J6 scratch removal failed")
         cleanup["scratch_present"] = self.scratch.exists()
         cleanup["credentials_present"] = self.scratch.exists()
-        write(self.path / "cleanup.json", cleanup)
+        write(self.path / "cleanup.json", redact_tree(cleanup))
         good = not error and not report.get("export_error") and cleanup["verified"]
         report.update(status="PASS" if good else "FAIL", observed_seconds=self.observed)
         for row in self.ledger.values():
@@ -1233,9 +1259,11 @@ print(json.dumps(result))
                 row["reason"] = bounded(
                     report.get("stop", "prior gate did not pass").split("\n", 1)[0], 500
                 )
-        write(self.path / "campaign.json", report)
+        write(self.path / "campaign.json", redact_tree(report))
         write(self.path / "paired-summary.json", self.results)
-        (self.path / "results.md").write_text(markdown([(report, self.results)]), encoding="utf-8")
+        (self.path / "results.md").write_text(
+            redact(markdown([(report, self.results)])), encoding="utf-8"
+        )
         return good
 
 
@@ -1397,7 +1425,7 @@ def main():
             },
         )
     if not good:
-        print(f"J6 stopped: {job.stop or 'finalization or time budget'}", file=sys.stderr)
+        print(redact(f"J6 stopped: {job.stop or 'finalization or time budget'}"), file=sys.stderr)
         diagnostics = getattr(job.cluster, "setup_diagnostics", None)
         if diagnostics is not None:
             print(render_diagnostics(diagnostics), file=sys.stderr)

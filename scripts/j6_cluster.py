@@ -16,9 +16,9 @@ import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
-from dur053_k3 import configure_calico, lock_addon_images
+from dur053_k3 import TRANSIENT_PULL_ERROR, configure_calico, lock_addon_images
 from j2_checker import build as build_checker
 from j6_overlay import CHECKER, CONSUMERS, FIXTURE, ROLE, ROOT, STATE, encode, image_digest, sha
 from j6_plan import (
@@ -54,32 +54,161 @@ RESOURCES = {"postgres": {"cpu": "1", "memory": "1Gi"}, "kafka": {"cpu": "1", "m
 
 
 # Failures must be diagnosable from the retained packet and the job log alone, and
-# must never carry a credential into either. Secret values are registered when
-# they are generated; names that look like credentials are masked wherever they
-# appear in an argument list.
+# must never carry a credential into either. This repository and its Actions logs
+# are public, so redaction does not trust a command to echo a secret in the form
+# it was generated in: every representation of a registered value (raw, base64,
+# base64url, hex and percent-encoded, as it appears in a DSN, a Kubernetes
+# Secret's `data` or a log line) is masked whole, any run of eight or more
+# characters of any representation is masked even when a stream was cut inside
+# the value, and credential-looking assignments, URL credentials and bearer
+# tokens are masked by shape. Sensitive probes publish allowlisted fields only.
 TAIL_BYTES = 2000
 ARGS_CHARS = 1500
 STOP_CHARS = 8000
 SECRET_NAME = re.compile(r"PASSWORD|TOKEN|SECRET|KEY", re.IGNORECASE)
 ASSIGNMENT = re.compile(r"^(-{0,2}[A-Za-z0-9_.-]+)=", re.DOTALL)
 REDACTED = "<redacted>"
+FRAGMENT = 8
+FRAGMENT_END = 2
+MAX_GRAMMED = 4096
+URL_CREDENTIAL = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+(@)")
+BEARER = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}")
+NAMED_VALUE = re.compile(
+    r"(?i)((?:password|passwd|pwd|secret|token|api[_-]?key|dsn|credential|authorization)"
+    r"[\w.-]*[\"']?\s*[:=]\s*[\"']?)(?!<redacted>)[^\s\"',;&]+"
+)
+SENSITIVE_LINE = re.compile(
+    r"(?i)password|passwd|\bdsn\b|token|secret|credential|bearer|authorization|api[_-]?key"
+)
+WITHHELD = "[line withheld: credential-like content]"
 SECRETS = set()
+GRAMS = set()
 DIAGNOSTIC_TIMEOUT = 15
 DIAGNOSTIC_BUDGET = 90
 DIAGNOSTIC_STDOUT_BYTES = 16000
+# A diagnostic child is read for at most this many bytes, and the last
+# DIAGNOSTIC_STDOUT_BYTES (plus a redaction margin) are kept; past it the child
+# is killed. Memory stays bounded however noisy the child is.
+DIAGNOSTIC_READ_LIMIT = 1 << 20
+CAPTURE_MARGIN = 4096
+READ_CHUNK = 1 << 16
+# Teardown commands are short; a hung one must not eat the cleanup reserve.
+TEARDOWN_LIST_SECONDS = 10
+TEARDOWN_REMOVE_SECONDS = 30
+KIND_DELETE_SECONDS = 120
+# Add-on images are pulled through CRI so that the kubelet (imagePullPolicy Never)
+# finds them: a `ctr` pull stores the name but does not register it in the CRI image store.
+ADDON_PULL_SECONDS = 180
+ADDON_PULL_BACKOFF = (5, 15, None)
+READINESS_SECONDS = 90
+CRI_REGISTRATION_SECONDS = 30
+
+
+class StopRequested(Exception):
+    """A runner or deadline stop. Nothing that swallows exceptions may swallow this.
+
+    `diagnose` is true for the work deadline (the failure it causes is worth its
+    evidence) and false for a signal (a cancelled job must stop at once).
+    """
+
+    def __init__(self, message, diagnose=False):
+        super().__init__(message)
+        self.diagnose = diagnose
+
+
+def forms(value):
+    """Every representation of a secret that a log, a DSN or a Kubernetes Secret may show."""
+    data = value if isinstance(value, bytes) else str(value).encode()
+    text = data.decode("utf-8", "replace")
+    out = {text, data.hex(), quote(text, safe="")}
+    for encoder in (base64.b64encode, base64.urlsafe_b64encode):
+        encoded = encoder(data).decode()
+        out.update({encoded, encoded.rstrip("=")})
+    return {f for f in out if len(f) >= FRAGMENT}
 
 
 def register_secret(value):
-    """Mask this generated value in every later command error and diagnostic."""
-    if len(value) >= 8:
-        SECRETS.add(value)
+    """Mask every representation of this value in every later error, diagnostic and packet."""
+    if len(value) >= FRAGMENT:
+        for form in forms(value):
+            SECRETS.add(form)
+            if len(form) <= MAX_GRAMMED:
+                GRAMS.update(form[i : i + FRAGMENT] for i in range(len(form) - FRAGMENT + 1))
     return value
 
 
 def redact(text):
+    """Whole registered representations only: safe on any packet text (no false positives)."""
     for secret in sorted(SECRETS, key=len, reverse=True):
         text = text.replace(secret, REDACTED)
     return text
+
+
+def mask_fragments(text):
+    """Mask every run of `FRAGMENT` or more characters of any registered representation."""
+    if not GRAMS or len(text) < FRAGMENT:
+        return text
+    hits = [i for i in range(len(text) - FRAGMENT + 1) if text[i : i + FRAGMENT] in GRAMS]
+    if not hits:
+        return text
+    out, last, stop = [], 0, -1
+    start = None
+    for i in hits:
+        if start is not None and i > stop:
+            out.append(text[last:start] + REDACTED)
+            last, start = stop, None
+        if start is None:
+            start = i
+        stop = i + FRAGMENT
+    out.append(text[last:start] + REDACTED)
+    out.append(text[stop:])
+    return "".join(out)
+
+
+def trim_fragments(text, *, start=False, end=False):
+    """Drop a registered value's cut-off prefix or suffix of fewer than `FRAGMENT` characters.
+
+    A stream cut by a timeout, a kill or a retention window can end (or begin)
+    inside a secret, leaving a piece too short for `mask_fragments` to see.
+    """
+    if not SECRETS:
+        return text
+    sizes = range(FRAGMENT - 1, FRAGMENT_END - 1, -1)
+    if end:
+        for size in sizes:
+            if len(text) >= size and any(f.startswith(text[-size:]) for f in SECRETS):
+                text = text[:-size]
+                break
+    if start:
+        for size in sizes:
+            if len(text) >= size and any(text.startswith(f[-size:]) for f in SECRETS):
+                text = text[size:]
+                break
+    return text
+
+
+def scrub(text, *, start=False, end=False):
+    """Text from a child or an exception: no registered value, fragment or credential shape."""
+    text = mask_fragments(redact(trim_fragments(str(text), start=start, end=end)))
+    text = URL_CREDENTIAL.sub(r"\1" + REDACTED + r"\2", text)
+    text = BEARER.sub(r"\1" + REDACTED, text)
+    return NAMED_VALUE.sub(r"\1" + REDACTED, text)
+
+
+def withhold(text):
+    """Allowlist-style line filter: a credential-looking line is replaced, not published."""
+    return "\n".join(WITHHELD if SENSITIVE_LINE.search(line) else line for line in text.split("\n"))
+
+
+def redact_tree(value):
+    """The same value with every registered representation masked in every string."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {redact(k) if isinstance(k, str) else k: redact_tree(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_tree(item) for item in value]
+    return value
 
 
 def redact_arg(arg):
@@ -89,7 +218,7 @@ def redact_arg(arg):
         arg = named.group(0) + REDACTED
     elif arg.startswith("pass:"):
         arg = "pass:" + REDACTED
-    return redact(arg)
+    return scrub(arg)
 
 
 def describe(args):
@@ -100,20 +229,25 @@ def describe(args):
     return f"{text[:ARGS_CHARS]}...[{len(text) - ARGS_CHARS} chars omitted]"
 
 
-def tail(raw, limit=TAIL_BYTES):
-    """The last `limit` bytes of redacted output (redaction runs before the cut)."""
+def tail(raw, limit=TAIL_BYTES, *, cut=False, dropped=0):
+    """The last `limit` bytes of scrubbed output (scrubbing runs before the cut).
+
+    `cut` marks a stream that did not end on its own (timeout, kill, size cap), so
+    it may end inside a secret; `dropped` counts bytes lost before `raw`.
+    """
     if raw is None:
         return ""
-    text = redact(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+    text = scrub(text, start=bool(dropped), end=cut)
     data = text.rstrip("\n").encode("utf-8")
-    if len(data) <= limit:
+    if len(data) <= limit and not dropped:
         return data.decode("utf-8", "replace")
-    omitted = f"[{len(data) - limit} earlier bytes omitted]\n"
+    omitted = f"[{len(data) - min(limit, len(data)) + dropped} earlier bytes omitted]\n"
     return omitted + data[-limit:].decode("utf-8", "replace")
 
 
 def bounded(text, limit=STOP_CHARS):
-    text = redact(str(text))
+    text = scrub(text)
     return text if len(text) <= limit else f"{text[:limit]}...[{len(text) - limit} chars omitted]"
 
 
@@ -153,13 +287,108 @@ def command(*args, data=None, timeout=30, env=None, cwd=None):
             args, input=data, capture_output=True, timeout=timeout, env=env, cwd=cwd
         )
     except subprocess.TimeoutExpired as err:
-        # The original exception holds the raw argument list: do not chain it.
-        raise CommandTimeout(describe(args), timeout, tail(err.stdout), tail(err.stderr)) from None
+        # The original exception holds the raw argument list: do not chain it. A
+        # timed-out stream may end inside a secret, so its tail is trimmed.
+        raise CommandTimeout(
+            describe(args), timeout, tail(err.stdout, cut=True), tail(err.stderr, cut=True)
+        ) from None
     if result.returncode:
         raise CommandError(
             describe(args), result.returncode, tail(result.stdout), tail(result.stderr)
         )
     return result.stdout
+
+
+class Captured:
+    """The retained tail of a child's output, with what was dropped and why it stopped."""
+
+    def __init__(self, returncode, stdout=b"", stderr=b"", *, dropped=(0, 0), reason=None):
+        self.returncode = returncode
+        self.stdout, self.stderr = stdout, stderr
+        self.dropped = dropped
+        self.reason = reason
+
+
+def read_capped(stream, keep, limit, state, slot):
+    """Read a pipe in chunks, keeping only the last `keep` bytes and counting the rest."""
+    buffer = bytearray()
+    dropped = 0
+    try:
+        while chunk := stream.read(READ_CHUNK):
+            buffer += chunk
+            if len(buffer) > 2 * keep:
+                dropped += len(buffer) - keep
+                del buffer[:-keep]
+            with state["lock"]:
+                state["total"] += len(chunk)
+                if state["total"] > limit:
+                    state["over"] = True
+            if state["over"]:
+                break
+    except (OSError, ValueError):
+        pass
+    if len(buffer) > keep:
+        dropped += len(buffer) - keep
+        del buffer[:-keep]
+    state[slot] = (bytes(buffer), dropped)
+
+
+def run_capped(args, *, timeout, merge, out_bytes, err_bytes, limit=DIAGNOSTIC_READ_LIMIT):
+    """Run a child with its stdin closed, bounded in time and in bytes read *during* capture.
+
+    At most `limit` bytes are read; past it, or past `timeout`, the child is
+    killed and its pipes are closed. Only the last `out_bytes` (`err_bytes`) plus
+    a redaction margin are ever held in memory.
+    """
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if merge else subprocess.PIPE,
+    )
+    state = {"lock": threading.Lock(), "total": 0, "over": False}
+    pipes = [(proc.stdout, out_bytes + CAPTURE_MARGIN, "out")]
+    if not merge:
+        pipes.append((proc.stderr, err_bytes + CAPTURE_MARGIN, "err"))
+    threads = [
+        threading.Thread(target=read_capped, args=(s, keep, limit, state, slot), daemon=True)
+        for s, keep, slot in pipes
+    ]
+    for thread in threads:
+        thread.start()
+    reason = None
+    deadline = time.monotonic() + timeout
+    try:
+        while proc.poll() is None:
+            if state["over"]:
+                reason = f"output over {limit} bytes: killed"
+                break
+            if time.monotonic() >= deadline:
+                reason = f"timed out after {timeout:g} s"
+                break
+            time.sleep(0.02)
+    finally:
+        # A stop signal raised here, or any exit above, never leaves a running child.
+        if proc.poll() is None:
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+            proc.wait(timeout=5)
+        for thread in threads:
+            thread.join(timeout=2)
+        for stream, _keep, _slot in pipes:
+            with contextlib.suppress(OSError, ValueError):
+                stream.close()
+    if reason is None and state["over"]:
+        reason = f"output over {limit} bytes: killed"
+    out, out_dropped = state.get("out", (b"", 0))
+    err, err_dropped = state.get("err", (b"", 0))
+    return Captured(
+        None if reason else proc.returncode,
+        out,
+        err,
+        dropped=(out_dropped, err_dropped),
+        reason=reason,
+    )
 
 
 def registry_fetch(name, kind, digest):
@@ -256,7 +485,7 @@ def tls_files(directory, ip):
 class Terminations:
     def __init__(self, cluster, gateway):
         self.cluster = cluster
-        self.token = secrets.token_hex(32)
+        self.token = register_secret(secrets.token_hex(32))
         self.tls = tls_files(cluster.scratch / "node-tls", gateway)
         self.known = {}
         self.lock = threading.Lock()
@@ -343,27 +572,38 @@ class Terminations:
 
 
 def probe(name, args, deadline, merge):
-    """One diagnostic command with a timeout and an output cap. It never raises."""
+    """One diagnostic command with a timeout and an output cap. It never raises.
+
+    The one exception is a stop: a runner or deadline stop that lands while a
+    probe runs ends the probing at once (the child is killed first).
+    """
     row = {"name": name, "args": describe(args)}
     remaining = deadline - time.monotonic()
     if remaining <= 1:
         row["error"] = "skipped: diagnostics budget exhausted"
         return row
     try:
-        result = subprocess.run(
+        got = run_capped(
             args,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if merge else subprocess.PIPE,
             timeout=min(DIAGNOSTIC_TIMEOUT, remaining),
+            merge=merge,
+            out_bytes=DIAGNOSTIC_STDOUT_BYTES,
+            err_bytes=TAIL_BYTES,
         )
-        row["returncode"] = result.returncode
-        row["stdout"] = tail(result.stdout, DIAGNOSTIC_STDOUT_BYTES)
-        row["stderr"] = tail(result.stderr)
-    except subprocess.TimeoutExpired as err:
-        row["error"] = f"timed out after {err.timeout:g} s"
-        row["stdout"] = tail(err.stdout, DIAGNOSTIC_STDOUT_BYTES)
-        row["stderr"] = tail(err.stderr)
+        cut = got.reason is not None
+        if got.returncode is not None:
+            row["returncode"] = got.returncode
+        if cut:
+            row["error"] = got.reason
+        # Output that could carry a credential is replaced line by line, never published raw.
+        row["stdout"] = withhold(
+            tail(got.stdout, DIAGNOSTIC_STDOUT_BYTES, cut=cut, dropped=got.dropped[0])
+        )
+        row["stderr"] = withhold(tail(got.stderr, cut=cut, dropped=got.dropped[1]))
+        if any(got.dropped):
+            row["dropped_bytes"] = sum(got.dropped)
+    except (InterruptedError, StopRequested):
+        raise
     except Exception as err:
         row["error"] = bounded(f"{type(err).__name__}: {err}", 500)
     return row
@@ -381,7 +621,7 @@ def render_diagnostics(diagnostics, limit=DIAGNOSTIC_FIELD_CHARS):
                 lines.append(row[field][-limit:])
     if "diagnostics_error" in diagnostics:
         lines.append(diagnostics["diagnostics_error"])
-    return "\n".join(lines)
+    return redact("\n".join(lines))
 
 
 class Cluster:
@@ -555,6 +795,36 @@ class Cluster:
         )
         return config, node
 
+    def pull_addon(self, image):
+        """Pull one add-on image through CRI and confirm the kubelet will find it.
+
+        `crictl pull` registers the digest in the CRI image store before it returns;
+        a `ctr` pull stores the name only, so a pod with imagePullPolicy Never sat in
+        ErrImageNeverPull. Transient registry errors are retried inside one bounded
+        deadline, then `crictl inspecti` must find the image.
+        """
+        deadline = time.monotonic() + ADDON_PULL_SECONDS
+        for delay in ADDON_PULL_BACKOFF:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, f"J6 add-on image pull deadline exceeded: {image}")
+            try:
+                self.node_exec("crictl", "pull", image, timeout=remaining)
+                break
+            except CommandError as err:
+                transient = TRANSIENT_PULL_ERROR.search(err.stderr_tail + chr(10) + err.stdout_tail)
+                if delay is None or not transient or deadline - time.monotonic() <= delay:
+                    raise
+                time.sleep(delay)
+        self.node_exec("crictl", "inspecti", image, timeout=30)
+
+    def cri_known(self, image):
+        """Whether the CRI image store (what the kubelet reads) has the image."""
+        try:
+            self.node_exec("crictl", "inspecti", image, timeout=15)
+            return True
+        except (ValueError, subprocess.TimeoutExpired):
+            return False
+
     def pull_images(self, images, head):
         """Pull the built references by digest into the node's `k8s.io` namespace."""
         built_images(images)
@@ -589,6 +859,16 @@ class Cluster:
                 image,
                 timeout=180,
             )
+        for image in dict.fromkeys(images.values()):
+            # The CRI store learns of a ctr pull from an asynchronous event.
+            try:
+                wait_for(
+                    lambda image=image: self.cri_known(image),
+                    time.monotonic() + CRI_REGISTRATION_SECONDS,
+                    interval=1,
+                )
+            except ValueError as err:
+                raise ValueError(f"{err}: image is not in the CRI image store: {image}") from None
         for role, image in images.items():
             digest = image_digest(image)
             content = json.loads(self.node_exec("ctr", "-n", "k8s.io", "content", "get", digest))
@@ -637,12 +917,21 @@ class Cluster:
         try:
             self.bring_up(yaml, images, head)
         except Exception as err:
-            # The cluster exists from here on. A runner stop skips the probes so
-            # that cleanup is not delayed; every other failure keeps bounded
-            # evidence, and nothing here can replace the error being raised.
-            if not isinstance(err, InterruptedError):
+            # The cluster exists from here on. A cancellation (a runner signal) skips
+            # the probes so that cleanup is not delayed; the work deadline and every
+            # other failure keep bounded evidence. Nothing here can replace the
+            # error being raised, except a stop that arrives while probing.
+            if not (
+                isinstance(err, InterruptedError)
+                or (isinstance(err, StopRequested) and not err.diagnose)
+            ):
                 try:
                     self.setup_diagnostics = self.diagnose(err)
+                except (InterruptedError, StopRequested) as stop:
+                    self.setup_diagnostics["diagnostics_error"] = bounded(
+                        f"probing stopped: {type(stop).__name__}: {stop}", 500
+                    )
+                    raise
                 except Exception as inner:
                     self.setup_diagnostics = {
                         "schema": DIAGNOSTICS_SCHEMA,
@@ -665,17 +954,7 @@ class Cluster:
             addons = lock_addon_images(docs, addon["images"])
             configure_calico(docs, config)
             for image in sorted(addons):
-                self.node_exec(
-                    "ctr",
-                    "-n",
-                    "k8s.io",
-                    "images",
-                    "pull",
-                    "--platform",
-                    "linux/amd64",
-                    image,
-                    timeout=180,
-                )
+                self.pull_addon(image)
         with self.step("image-pull"):
             self.pull_images(images, head)
         with self.step("calico-apply"):
@@ -731,35 +1010,92 @@ class Cluster:
                 "shared_preload_libraries=pg_stat_statements",
             )
 
+        last = {}
+
         def ready():
             try:
                 return self.sql("SELECT 1;").strip() == "1"
-            except ValueError:
+            except (ValueError, subprocess.TimeoutExpired) as err:
+                # Keep the newest (already scrubbed) reason for the stop and the diagnostics.
+                last["error"] = bounded(err, TAIL_BYTES * 2)
                 return False
 
         with self.step("postgres-ready"):
-            wait_for(ready, time.monotonic() + 90)
+            try:
+                wait_for(ready, time.monotonic() + READINESS_SECONDS)
+            except ValueError as err:
+                if "error" not in last:
+                    raise
+                raise ValueError(
+                    f"{err}; last PostgreSQL readiness error:{chr(10)}{last['error']}"
+                ) from None
         self.pg_baseline = self.cid(self.postgres)["State"]["StartedAt"]
 
     def diagnose(self, error):
-        """Bounded cluster evidence for a failed setup; every probe is bounded and non-fatal."""
+        """Bounded cluster evidence for a failed setup; every probe is bounded and non-fatal.
+
+        Probes of objects that can hold credentials (pods, daemonsets, Secrets) publish
+        allowlisted fields only (names, phases, counts, reasons), never `describe`
+        output, which includes container environments and arguments. Logs pass a
+        line filter. The record is stored as it grows, so a stop that ends the
+        probing leaves what was gathered.
+        """
         deadline = time.monotonic() + DIAGNOSTIC_BUDGET
         kubectl = [str(self.tools / "kubectl"), "--kubeconfig", str(self.kubeconfig)]
         kubectl += ["--context", self.context]
         system = [*kubectl, "-n", "kube-system"]
         node = ["docker", "exec", self.node]
+        calico = ["-l", "k8s-app=calico-node"]
+        pod_columns = ",".join(
+            (
+                "NAME:.metadata.name",
+                "PHASE:.status.phase",
+                "READY:.status.containerStatuses[*].ready",
+                "RESTARTS:.status.containerStatuses[*].restartCount",
+                "WAITING:.status.containerStatuses[*].state.waiting.reason",
+                "TERMINATED:.status.containerStatuses[*].lastState.terminated.reason",
+                "INIT-WAITING:.status.initContainerStatuses[*].state.waiting.reason",
+                "INIT-EXIT:.status.initContainerStatuses[*].state.terminated.exitCode",
+                "NODE:.spec.nodeName",
+            )
+        )
+        event_columns = ",".join(
+            (
+                "LAST:.lastTimestamp",
+                "NAMESPACE:.metadata.namespace",
+                "TYPE:.type",
+                "REASON:.reason",
+                "OBJECT:.involvedObject.name",
+                "COUNT:.count",
+                "MESSAGE:.message",
+            )
+        )
+        daemonset_status = "jsonpath={.status}"
         probes = (
             ("pods", [*kubectl, "get", "pods", "-A", "-o", "wide"], False),
             ("nodes", [*kubectl, "get", "nodes", "-o", "wide"], False),
-            ("calico-daemonset", [*system, "describe", "daemonset/calico-node"], False),
-            ("calico-pods", [*system, "describe", "pods", "-l", "k8s-app=calico-node"], False),
+            (
+                "calico-daemonset",
+                [*system, "get", "daemonset/calico-node", "-o", daemonset_status],
+                False,
+            ),
+            (
+                "calico-pods",
+                [*system, "get", "pods", *calico, "-o", "custom-columns=" + pod_columns],
+                False,
+            ),
             (
                 "calico-logs",
-                [*system, "logs", "-l", "k8s-app=calico-node", "--all-containers=true"]
+                [*system, "logs", *calico, "--all-containers=true"]
                 + ["--prefix=true", "--tail=60", "--ignore-errors=true"],
                 False,
             ),
-            ("events", [*kubectl, "get", "events", "-A", "--sort-by=.lastTimestamp"], False),
+            (
+                "events",
+                [*kubectl, "get", "events", "-A", "--sort-by=.lastTimestamp"]
+                + ["-o", "custom-columns=" + event_columns],
+                False,
+            ),
             ("containers", ["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"], False),
             ("node-crictl", [*node, "crictl", "ps", "-a"], False),
             (
@@ -769,13 +1105,17 @@ class Cluster:
             ),
             ("postgres-log", ["docker", "logs", "--tail", "50", self.postgres], True),
         )
-        return {
+        record = {
             "schema": DIAGNOSTICS_SCHEMA,
             "error": bounded(error),
             "error_type": type(error).__name__,
             "steps": self.setup_steps,
-            "commands": [probe(name, args, deadline, merge) for name, args, merge in probes],
+            "commands": [],
         }
+        self.setup_diagnostics = record
+        for name, args, merge in probes:
+            record["commands"].append(probe(name, args, deadline, merge))
+        return record
 
     def sql(self, sql, database="postgres"):
         return (
@@ -981,6 +1321,8 @@ class Cluster:
         return address, secure
 
     def secret(self, name, values):
+        for value in values.values():
+            register_secret(value)
         obj = {
             "apiVersion": "v1",
             "kind": "Secret",
@@ -1084,7 +1426,14 @@ class Cluster:
             self.namespace = None
         if (
             self.kafka.encode()
-            in command("docker", "ps", "-a", "--format", "{{.Names}}").splitlines()
+            in command(
+                "docker",
+                "ps",
+                "-a",
+                "--format",
+                "{{.Names}}",
+                timeout=TEARDOWN_LIST_SECONDS,
+            ).splitlines()
         ):
             command("docker", "rm", "-fv", self.kafka, timeout=45)
         return {
@@ -1112,9 +1461,10 @@ class Cluster:
             steps.extend(
                 [
                     lambda: (
-                        command("docker", "rm", "-fv", self.postgres)
-                        if self.postgres.encode()
-                        in command("docker", "ps", "-a", "--format", "{{.Names}}").splitlines()
+                        command(
+                            "docker", "rm", "-fv", self.postgres, timeout=TEARDOWN_REMOVE_SECONDS
+                        )
+                        if self.postgres.encode() in self.container_names()
                         else None
                     ),
                     lambda: command(
@@ -1125,7 +1475,7 @@ class Cluster:
                         self.name,
                         "--kubeconfig",
                         str(self.kubeconfig),
-                        timeout=120,
+                        timeout=KIND_DELETE_SECONDS,
                     ),
                     self.remove_pg_volume,
                 ]
@@ -1134,23 +1484,28 @@ class Cluster:
             try:
                 step()
             except (ValueError, OSError, subprocess.SubprocessError) as err:
-                errors.append(str(err))
+                errors.append(bounded(err, 2000))
         if self.bootstrap_started and not self.existing_kind_network:
             try:
                 if (
                     b"kind"
-                    in command("docker", "network", "ls", "--format", "{{.Name}}").splitlines()
+                    in command(
+                        "docker",
+                        "network",
+                        "ls",
+                        "--format",
+                        "{{.Name}}",
+                        timeout=TEARDOWN_LIST_SECONDS,
+                    ).splitlines()
                 ):
-                    command("docker", "network", "rm", "kind")
+                    command("docker", "network", "rm", "kind", timeout=TEARDOWN_REMOVE_SECONDS)
             except (ValueError, OSError, subprocess.SubprocessError) as err:
-                errors.append(str(err))
+                errors.append(bounded(err, 2000))
         if self.bootstrap_started or self.registry_started:
             residual = [
-                name
-                for name in command("docker", "ps", "-a", "--format", "{{.Names}}")
-                .decode()
-                .splitlines()
-                if name.startswith(self.name + "-")
+                name.decode()
+                for name in self.container_names()
+                if name.startswith(self.name.encode() + b"-")
             ]
         else:
             residual = []
@@ -1165,17 +1520,21 @@ class Cluster:
             "topics": [] if self.kafka not in residual else TOPICS,
         }
 
+    def container_names(self):
+        return command(
+            "docker", "ps", "-a", "--format", "{{.Names}}", timeout=TEARDOWN_LIST_SECONDS
+        ).splitlines()
+
     def remove_registry(self):
-        if (
-            self.registry.encode()
-            in command("docker", "ps", "-a", "--format", "{{.Names}}").splitlines()
-        ):
-            command("docker", "rm", "-fv", self.registry, timeout=45)
+        if self.registry.encode() in self.container_names():
+            command("docker", "rm", "-fv", self.registry, timeout=TEARDOWN_REMOVE_SECONDS)
 
     def job_volumes(self):
         return [
             v
-            for v in command("docker", "volume", "ls", "--format", "{{.Name}}")
+            for v in command(
+                "docker", "volume", "ls", "--format", "{{.Name}}", timeout=TEARDOWN_LIST_SECONDS
+            )
             .decode()
             .splitlines()
             if v.startswith(self.name + "-")
@@ -1183,4 +1542,4 @@ class Cluster:
 
     def remove_pg_volume(self):
         if self.pg_volume in self.job_volumes():
-            command("docker", "volume", "rm", self.pg_volume, timeout=30)
+            command("docker", "volume", "rm", self.pg_volume, timeout=TEARDOWN_REMOVE_SECONDS)

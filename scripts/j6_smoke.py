@@ -19,24 +19,47 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from j6_cluster import Cluster, render_diagnostics
+from j6_cluster import (
+    DIAGNOSTIC_BUDGET,
+    Cluster,
+    StopRequested,
+    bounded,
+    redact_tree,
+    render_diagnostics,
+)
 from j6_overlay import encode
 from j6_plan import PLATFORM_MANIFESTS, build_registration, require
 
 SCHEMA = "j6.build-smoke.v1"
-# The workflow job is capped at 35 minutes. The estimated run (not yet measured on
-# a hosted runner; the first smoke records every step's time) is under 10 minutes: the
-# image build and push (about 70-100 s), the checker build, the node and the
-# pulls, the Calico rollout (bounded at 240 s) and node Ready (120 s), the
-# PostgreSQL and Kafka image pulls (180 s each at worst) and PostgreSQL readiness
-# (90 s). Work stops at 26 minutes. The 9 that remain cover the job steps before
-# the script (checkout, Go, locked environment: about 2 minutes), the setup
-# diagnostics (at most 90 s), teardown (kind, registry, PostgreSQL and volume
-# removal: about 4 minutes at worst) and the report upload.
+# The workflow job is capped at 35 minutes and the work budget is counted from the
+# job's start (the workflow records it before the checkout, in J6_JOB_STARTED), so
+# the toolchain steps ahead of this script spend the same budget. The estimated run
+# (not yet measured on a hosted runner; the first smoke records every step's time)
+# is under 10 minutes: the image build and push (about 70-100 s), the checker
+# build, the node and the pulls, the Calico rollout (bounded at 240 s) and node
+# Ready (120 s), the PostgreSQL and Kafka image pulls (180 s each at worst) and
+# PostgreSQL readiness (90 s). Work stops 26 minutes after the job started. The 9
+# minutes that remain are reserved, in the worst case, for what follows the work:
+#   setup diagnostics after a deadline stop         90 s  (DIAGNOSTIC_BUDGET)
+#   teardown, every command at its timeout         310 s  (see TEARDOWN_WORST_SECONDS)
+#   report write and the artifact upload            60 s
+#   job set-up before the first step, and the
+#   runner's cancellation grace                      60 s
+# which is 520 s of the 540 s. The reserve is enforced by a test.
 JOB_CAP_SECONDS = 35 * 60
 WORK_SECONDS = 26 * 60
+# registry (10 + 30), PostgreSQL (10 + 30), kind delete (120), volume (10 + 30),
+# network (10 + 30), then the residual container and volume listings (10 + 10) and
+# the namespace probe (10): the sum of the per-command timeouts in Cluster.teardown.
+TEARDOWN_WORST_SECONDS = 310
+UPLOAD_RESERVE_SECONDS = 60
+SLACK_RESERVE_SECONDS = 60
+RESERVE_SECONDS = (
+    DIAGNOSTIC_BUDGET + TEARDOWN_WORST_SECONDS + UPLOAD_RESERVE_SECONDS + SLACK_RESERVE_SECONDS
+)
 SETUP_STEPS = (
     "tools",
     "checker",
@@ -79,8 +102,18 @@ def check(images, build, inventory):
     return rows
 
 
-class SmokeStop(Exception):
+class SmokeStop(StopRequested):
     """The smoke's work budget ended or the runner asked it to stop."""
+
+
+def work_budget(environ, now):
+    """Seconds of work left, counted from the job's start and not from this script's."""
+    raw = environ.get("J6_JOB_STARTED")
+    if raw is None:
+        return WORK_SECONDS
+    started = int(raw)
+    require(0 <= now - started <= JOB_CAP_SECONDS, "J6 smoke job start is not plausible")
+    return max(1, WORK_SECONDS - (now - started))
 
 
 def inside_work(frame):
@@ -102,9 +135,11 @@ def stop_handler(state):
     """
 
     def handle(signum, frame):
-        state["stop"] = state["stop"] or signal.Signals(signum).name
+        name = signal.Signals(signum).name
+        state["stop"] = state["stop"] or name
         if inside_work(frame):
-            raise SmokeStop(f"J6 smoke stopped by {state['stop']}")
+            # Only the work deadline leaves time for evidence; a signal ends everything at once.
+            raise SmokeStop(f"J6 smoke stopped by {state['stop']}", diagnose=name == "SIGALRM")
 
     return handle
 
@@ -142,7 +177,7 @@ def finish(cluster, scratch, output, report, error, state):
     try:
         cleanup = cluster.teardown()
     except Exception as err:
-        cleanup = {"verified": False, "errors": [f"J6 smoke teardown raised: {err}"]}
+        cleanup = {"verified": False, "errors": [bounded(f"J6 smoke teardown raised: {err}", 2000)]}
     shutil.rmtree(scratch, ignore_errors=True)
     report["cleanup"] = cleanup
     # Captured inside `Cluster.setup` while the cluster still existed.
@@ -160,14 +195,16 @@ def finish(cluster, scratch, output, report, error, state):
         if stop:
             report["stop"] = stop
         if failure is not None:
-            report["error"] = f"{type(failure).__name__}: {failure}"
-        output.write_bytes(encode(report))
+            report["error"] = bounded(f"{type(failure).__name__}: {failure}")
+        output.write_bytes(encode(redact_tree(report)))
         if state["stop"] == stop:
             break
     # The diagnostics are printed once, as text, not repeated inside the JSON.
     print(
         json.dumps(
-            {k: v for k, v in report.items() if k != "setup_diagnostics"}, indent=2, sort_keys=True
+            redact_tree({k: v for k, v in report.items() if k != "setup_diagnostics"}),
+            indent=2,
+            sort_keys=True,
         )
     )
     if diagnostics is not None:
@@ -178,8 +215,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--work-seconds", type=int, default=WORK_SECONDS)
+    parser.add_argument("--work-seconds", type=int)
     args = parser.parse_args(argv)
+    require(
+        JOB_CAP_SECONDS - WORK_SECONDS >= RESERVE_SECONDS,
+        "J6 smoke work budget leaves less than the cleanup reserve",
+    )
+    if args.work_seconds is None:
+        args.work_seconds = work_budget(os.environ, int(time.time()))
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"], capture_output=True, check=True, text=True
     ).stdout.strip()
