@@ -8,6 +8,9 @@ from pathlib import Path, PurePosixPath
 
 from j6_overlay import encode, sha
 from j6_plan import (
+    DIAGNOSTIC_COMMANDS,
+    DIAGNOSTIC_FIELD_CHARS,
+    DIAGNOSTICS_SCHEMA,
     JOBS,
     PACKET_CAP,
     PLATFORM_MANIFESTS,
@@ -25,6 +28,7 @@ from j6_verify import sender_rows
 
 ROOT = "experiments/portfolio/backlog-recovery"
 PLAN_FIELDS = ("workflow_id", "key", "activity", "scheduled_ns", "request")
+STOP_CHARS = 8000
 EXPECTED = {
     "qualification": ["qualification"],
     **{f"outage-{i}": ["outage"] for i in range(1, 4)},
@@ -104,6 +108,11 @@ def verify_identity(archive, base, campaign, summary):
         require(str(base / name) in names, f"J6 packet is missing {name}")
         return archive.read(str(base / name))
 
+    # Failure evidence from a setup that stopped. A packet that passed has none.
+    diagnostics = load("setup-diagnostics.json", False)
+    if diagnostics is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds setup diagnostics")
+        verify_diagnostics(diagnostics)
     sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
     if campaign.get("identity_precommit_sha256") is None:
         # A run that stopped before it could seal anything: nothing may claim a seal.
@@ -113,6 +122,7 @@ def verify_identity(archive, base, campaign, summary):
         require(
             campaign["status"] == "FAIL"
             and not sealed & names
+            and diagnostics is None
             and not {str(base / "image-build.json"), str(base / "image-inventory.json")} & names
             and summary == []
             and all(row["status"] == "UNPERFORMED" for row in campaign["cell_ledger"].values())
@@ -157,6 +167,33 @@ def verify_identity(archive, base, campaign, summary):
         )
         for pair in precommit["pairs"]:
             verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, grid)
+
+
+def verify_diagnostics(value):
+    """Bounded, string-only diagnostics: the reader accepts no unbounded or non-text field."""
+    commands = value.get("commands")
+    steps = value.get("steps")
+    require(
+        value.get("schema") == DIAGNOSTICS_SCHEMA
+        and isinstance(value.get("error"), str)
+        and len(value["error"]) <= DIAGNOSTIC_FIELD_CHARS
+        and isinstance(steps, list)
+        and all(isinstance(row, dict) and isinstance(row.get("step"), str) for row in steps)
+        and isinstance(commands, list)
+        and len(commands) <= DIAGNOSTIC_COMMANDS,
+        "J6 setup diagnostics are malformed",
+    )
+    for row in commands:
+        require(
+            isinstance(row, dict)
+            and isinstance(row.get("name"), str)
+            and all(
+                isinstance(row.get(field, ""), str)
+                and len(row.get(field, "")) <= DIAGNOSTIC_FIELD_CHARS
+                for field in ("args", "stdout", "stderr", "error")
+            ),
+            "J6 setup diagnostics hold an unbounded or non-text field",
+        )
 
 
 def verify_images(campaign, registration, load, passed):
@@ -396,7 +433,12 @@ def markdown(packets):
     report = results(packets)
     text = ["# J6 backlog recovery", "", f"Campaign disposition **{report['status']}**.", ""]
     for job, reason in report["invalid_or_unperformed"].items():
-        text.append(f"- {job} — {reason}")
+        # A command failure is several lines: the first leads the bullet and the
+        # rest follow as an indented block, bounded however the packet was written.
+        head, *rest = str(reason)[:STOP_CHARS].splitlines() or [""]
+        text.append(f"- {job} — {head}")
+        if rest:
+            text.extend(["", *("        " + line for line in rest), ""])
     for detail in report["integrity"]:
         text.append(f"- Integrity finding — {json.dumps(detail, sort_keys=True)}")
     text.extend(

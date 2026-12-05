@@ -1,6 +1,7 @@
 """Job-owned kind node, sibling fixtures and the read-only termination observer."""
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -8,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import ssl
 import subprocess
 import threading
@@ -20,6 +22,8 @@ from dur053_k3 import configure_calico, lock_addon_images
 from j2_checker import build as build_checker
 from j6_overlay import CHECKER, CONSUMERS, FIXTURE, ROLE, ROOT, STATE, encode, image_digest, sha
 from j6_plan import (
+    DIAGNOSTIC_FIELD_CHARS,
+    DIAGNOSTICS_SCHEMA,
     PLATFORM_MANIFESTS,
     REGISTRY,
     build_registration,
@@ -49,12 +53,112 @@ MANIFEST_ACCEPT = ", ".join(
 RESOURCES = {"postgres": {"cpu": "1", "memory": "1Gi"}, "kafka": {"cpu": "1", "memory": "2Gi"}}
 
 
-def command(*args, data=None, timeout=30, env=None, cwd=None):
-    result = subprocess.run(
-        args, input=data, capture_output=True, timeout=timeout, env=env, cwd=cwd
+# Failures must be diagnosable from the retained packet and the job log alone, and
+# must never carry a credential into either. Secret values are registered when
+# they are generated; names that look like credentials are masked wherever they
+# appear in an argument list.
+TAIL_BYTES = 2000
+ARGS_CHARS = 1500
+STOP_CHARS = 8000
+SECRET_NAME = re.compile(r"PASSWORD|TOKEN|SECRET|KEY", re.IGNORECASE)
+ASSIGNMENT = re.compile(r"^(-{0,2}[A-Za-z0-9_.-]+)=", re.DOTALL)
+REDACTED = "<redacted>"
+SECRETS = set()
+DIAGNOSTIC_TIMEOUT = 15
+DIAGNOSTIC_BUDGET = 90
+DIAGNOSTIC_STDOUT_BYTES = 16000
+
+
+def register_secret(value):
+    """Mask this generated value in every later command error and diagnostic."""
+    if len(value) >= 8:
+        SECRETS.add(value)
+    return value
+
+
+def redact(text):
+    for secret in sorted(SECRETS, key=len, reverse=True):
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+def redact_arg(arg):
+    arg = str(arg)
+    named = ASSIGNMENT.match(arg)
+    if named and SECRET_NAME.search(named.group(1)):
+        arg = named.group(0) + REDACTED
+    elif arg.startswith("pass:"):
+        arg = "pass:" + REDACTED
+    return redact(arg)
+
+
+def describe(args):
+    """The full argument list, redacted and bounded."""
+    text = shlex.join(redact_arg(arg) for arg in args)
+    if len(text) <= ARGS_CHARS:
+        return text
+    return f"{text[:ARGS_CHARS]}...[{len(text) - ARGS_CHARS} chars omitted]"
+
+
+def tail(raw, limit=TAIL_BYTES):
+    """The last `limit` bytes of redacted output (redaction runs before the cut)."""
+    if raw is None:
+        return ""
+    text = redact(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+    data = text.rstrip("\n").encode("utf-8")
+    if len(data) <= limit:
+        return data.decode("utf-8", "replace")
+    omitted = f"[{len(data) - limit} earlier bytes omitted]\n"
+    return omitted + data[-limit:].decode("utf-8", "replace")
+
+
+def bounded(text, limit=STOP_CHARS):
+    text = redact(str(text))
+    return text if len(text) <= limit else f"{text[:limit]}...[{len(text) - limit} chars omitted]"
+
+
+def command_text(what, args_text, stdout, stderr):
+    return (
+        f"{what}: {args_text}\nstderr (last {TAIL_BYTES} bytes):\n{stderr}\n"
+        f"stdout (last {TAIL_BYTES} bytes):\n{stdout}"
     )
+
+
+class CommandError(ValueError):
+    """A command that exited non-zero, with its redacted arguments and output tails."""
+
+    def __init__(self, args_text, returncode, stdout, stderr):
+        super().__init__(
+            command_text(f"J6 command failed ({returncode})", args_text, stdout, stderr)
+        )
+        self.returncode = returncode
+        self.args_text, self.stdout_tail, self.stderr_tail = args_text, stdout, stderr
+
+
+class CommandTimeout(subprocess.TimeoutExpired):
+    """A timed-out command. `str()` never repeats the raw argument list."""
+
+    def __init__(self, args_text, timeout, stdout, stderr):
+        super().__init__(args_text, timeout, output=stdout, stderr=stderr)
+
+    def __str__(self):
+        return command_text(
+            f"J6 command timed out after {self.timeout:g} s", self.cmd, self.output, self.stderr
+        )
+
+
+def command(*args, data=None, timeout=30, env=None, cwd=None):
+    try:
+        result = subprocess.run(
+            args, input=data, capture_output=True, timeout=timeout, env=env, cwd=cwd
+        )
+    except subprocess.TimeoutExpired as err:
+        # The original exception holds the raw argument list: do not chain it.
+        raise CommandTimeout(describe(args), timeout, tail(err.stdout), tail(err.stderr)) from None
     if result.returncode:
-        raise ValueError(f"J6 command failed ({result.returncode}): {' '.join(args[:2])}")
+        raise CommandError(
+            describe(args), result.returncode, tail(result.stdout), tail(result.stderr)
+        )
     return result.stdout
 
 
@@ -238,6 +342,48 @@ class Terminations:
         self.thread.join()
 
 
+def probe(name, args, deadline, merge):
+    """One diagnostic command with a timeout and an output cap. It never raises."""
+    row = {"name": name, "args": describe(args)}
+    remaining = deadline - time.monotonic()
+    if remaining <= 1:
+        row["error"] = "skipped: diagnostics budget exhausted"
+        return row
+    try:
+        result = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge else subprocess.PIPE,
+            timeout=min(DIAGNOSTIC_TIMEOUT, remaining),
+        )
+        row["returncode"] = result.returncode
+        row["stdout"] = tail(result.stdout, DIAGNOSTIC_STDOUT_BYTES)
+        row["stderr"] = tail(result.stderr)
+    except subprocess.TimeoutExpired as err:
+        row["error"] = f"timed out after {err.timeout:g} s"
+        row["stdout"] = tail(err.stdout, DIAGNOSTIC_STDOUT_BYTES)
+        row["stderr"] = tail(err.stderr)
+    except Exception as err:
+        row["error"] = bounded(f"{type(err).__name__}: {err}", 500)
+    return row
+
+
+def render_diagnostics(diagnostics, limit=DIAGNOSTIC_FIELD_CHARS):
+    """The same evidence as plain text for the job log, bounded per command."""
+    lines = [f"J6 setup diagnostics ({diagnostics['error_type']}):"]
+    for row in diagnostics.get("steps", []):
+        lines.append(f"  step {row['step']}: {row['status']} {row['seconds']} s")
+    for row in diagnostics["commands"]:
+        lines.append(f"--- {row['name']}: {row['args']}")
+        for field in ("error", "stdout", "stderr"):
+            if row.get(field):
+                lines.append(row[field][-limit:])
+    if "diagnostics_error" in diagnostics:
+        lines.append(diagnostics["diagnostics_error"])
+    return "\n".join(lines)
+
+
 class Cluster:
     def __init__(self, scratch, run):
         self.scratch = scratch
@@ -252,7 +398,7 @@ class Cluster:
         self.registry_started = False
         self.state = scratch / "state"
         self.tools = scratch / "bin"
-        self.password = secrets.token_hex(24)
+        self.password = register_secret(secrets.token_hex(24))
         self.db = "j6_arm"
         self.namespace = None
         self.node_reader = None
@@ -260,6 +406,8 @@ class Cluster:
         self.bootstrap_started = False
         self.existing_kind_network = False
         self.images = {}
+        self.setup_steps = []
+        self.setup_diagnostics = None
 
     def k(self, *args, data=None, timeout=30):
         return command(
@@ -456,82 +604,132 @@ class Cluster:
             )
             self.images[role] = {"image": image, "manifest": content, "config": cfg_data}
 
+    @contextlib.contextmanager
+    def step(self, name):
+        """Record one setup step with its outcome and wall time."""
+        row = {"step": name}
+        started = time.monotonic()
+        try:
+            yield
+        except BaseException:
+            row["status"] = "FAILED"
+            raise
+        else:
+            row["status"] = "ok"
+        finally:
+            row["seconds"] = round(time.monotonic() - started, 1)
+            self.setup_steps.append(row)
+
     def setup(self, images, head):
         import yaml
 
         built_images(images)
-        self.prepare_tools()
-        build_checker(self.scratch / "checker")
-        checker = json.loads(CHECKER.read_bytes())
-        require(
-            sha((self.scratch / "checker").read_bytes()) == checker["sha256"],
-            "J6 checker digest drift",
-        )
-        config, node = self.create_node()
-        manifest = self.scratch / "calico.yaml"
-        addon = LOCK["addons"]["calico"]
-        download(addon, manifest)
-        docs = [obj for obj in yaml.safe_load_all(manifest.read_bytes()) if obj]
-        addons = lock_addon_images(docs, addon["images"])
-        configure_calico(docs, config)
-        for image in sorted(addons):
-            self.node_exec(
-                "ctr",
-                "-n",
-                "k8s.io",
-                "images",
-                "pull",
-                "--platform",
-                "linux/amd64",
-                image,
-                timeout=180,
+        self.setup_steps = []
+        with self.step("tools"):
+            self.prepare_tools()
+        with self.step("checker"):
+            build_checker(self.scratch / "checker")
+            checker = json.loads(CHECKER.read_bytes())
+            require(
+                sha((self.scratch / "checker").read_bytes()) == checker["sha256"],
+                "J6 checker digest drift",
             )
-        self.pull_images(images, head)
-        self.k("apply", "-f", "-", data=encode({"apiVersion": "v1", "kind": "List", "items": docs}))
-        self.k(
-            "rollout",
-            "-n",
-            "kube-system",
-            "status",
-            "daemonset/calico-node",
-            "--timeout=240s",
-            timeout=250,
-        )
-        self.k("wait", "node", "--all", "--for=condition=Ready", "--timeout=120s", timeout=130)
-        for role in ("postgres", "kafka"):
-            command("docker", "pull", LOCK[role], timeout=180)
+        try:
+            self.bring_up(yaml, images, head)
+        except Exception as err:
+            # The cluster exists from here on. A runner stop skips the probes so
+            # that cleanup is not delayed; every other failure keeps bounded
+            # evidence, and nothing here can replace the error being raised.
+            if not isinstance(err, InterruptedError):
+                try:
+                    self.setup_diagnostics = self.diagnose(err)
+                except Exception as inner:
+                    self.setup_diagnostics = {
+                        "schema": DIAGNOSTICS_SCHEMA,
+                        "error": bounded(err),
+                        "error_type": type(err).__name__,
+                        "diagnostics_error": bounded(f"{type(inner).__name__}: {inner}", 500),
+                        "steps": self.setup_steps,
+                        "commands": [],
+                    }
+            raise
+
+    def bring_up(self, yaml, images, head):
+        with self.step("kind-node"):
+            config, node = self.create_node()
+        with self.step("addon-images"):
+            manifest = self.scratch / "calico.yaml"
+            addon = LOCK["addons"]["calico"]
+            download(addon, manifest)
+            docs = [obj for obj in yaml.safe_load_all(manifest.read_bytes()) if obj]
+            addons = lock_addon_images(docs, addon["images"])
+            configure_calico(docs, config)
+            for image in sorted(addons):
+                self.node_exec(
+                    "ctr",
+                    "-n",
+                    "k8s.io",
+                    "images",
+                    "pull",
+                    "--platform",
+                    "linux/amd64",
+                    image,
+                    timeout=180,
+                )
+        with self.step("image-pull"):
+            self.pull_images(images, head)
+        with self.step("calico-apply"):
+            self.k(
+                "apply", "-f", "-", data=encode({"apiVersion": "v1", "kind": "List", "items": docs})
+            )
+        with self.step("calico-rollout"):
+            self.k(
+                "rollout",
+                "-n",
+                "kube-system",
+                "status",
+                "daemonset/calico-node",
+                "--timeout=240s",
+                timeout=250,
+            )
+        with self.step("node-ready"):
+            self.k("wait", "node", "--all", "--for=condition=Ready", "--timeout=120s", timeout=130)
+        with self.step("sibling-images"):
+            for role in ("postgres", "kafka"):
+                command("docker", "pull", LOCK[role], timeout=180)
         gateway = node["NetworkSettings"]["Networks"]["kind"]["Gateway"]
         self.node_reader = Terminations(self, gateway)
-        command(
-            "docker",
-            "run",
-            "-d",
-            "--pull",
-            "never",
-            "--name",
-            self.postgres,
-            "--network",
-            "kind",
-            "--cpus",
-            "1",
-            "--memory",
-            "1g",
-            "--memory-swap",
-            "1g",
-            "--mount",
-            f"type=volume,source={self.pg_volume},target=/var/lib/postgresql",
-            "-e",
-            "POSTGRES_USER=durable",
-            "-e",
-            "POSTGRES_DB=postgres",
-            "-e",
-            "POSTGRES_PASSWORD=" + self.password,
-            LOCK["postgres"],
-            "-c",
-            "max_connections=100",
-            "-c",
-            "shared_preload_libraries=pg_stat_statements",
-        )
+        with self.step("postgres-start"):
+            command(
+                "docker",
+                "run",
+                "-d",
+                "--pull",
+                "never",
+                "--name",
+                self.postgres,
+                "--network",
+                "kind",
+                "--cpus",
+                "1",
+                "--memory",
+                "1g",
+                "--memory-swap",
+                "1g",
+                "--mount",
+                f"type=volume,source={self.pg_volume},target=/var/lib/postgresql",
+                "-e",
+                "POSTGRES_USER=durable",
+                "-e",
+                "POSTGRES_DB=postgres",
+                "-e",
+                "POSTGRES_PASSWORD=" + self.password,
+                LOCK["postgres"],
+                "-c",
+                "max_connections=100",
+                "-c",
+                "shared_preload_libraries=pg_stat_statements",
+            )
 
         def ready():
             try:
@@ -539,8 +737,45 @@ class Cluster:
             except ValueError:
                 return False
 
-        wait_for(ready, time.monotonic() + 90)
+        with self.step("postgres-ready"):
+            wait_for(ready, time.monotonic() + 90)
         self.pg_baseline = self.cid(self.postgres)["State"]["StartedAt"]
+
+    def diagnose(self, error):
+        """Bounded cluster evidence for a failed setup; every probe is bounded and non-fatal."""
+        deadline = time.monotonic() + DIAGNOSTIC_BUDGET
+        kubectl = [str(self.tools / "kubectl"), "--kubeconfig", str(self.kubeconfig)]
+        kubectl += ["--context", self.context]
+        system = [*kubectl, "-n", "kube-system"]
+        node = ["docker", "exec", self.node]
+        probes = (
+            ("pods", [*kubectl, "get", "pods", "-A", "-o", "wide"], False),
+            ("nodes", [*kubectl, "get", "nodes", "-o", "wide"], False),
+            ("calico-daemonset", [*system, "describe", "daemonset/calico-node"], False),
+            ("calico-pods", [*system, "describe", "pods", "-l", "k8s-app=calico-node"], False),
+            (
+                "calico-logs",
+                [*system, "logs", "-l", "k8s-app=calico-node", "--all-containers=true"]
+                + ["--prefix=true", "--tail=60", "--ignore-errors=true"],
+                False,
+            ),
+            ("events", [*kubectl, "get", "events", "-A", "--sort-by=.lastTimestamp"], False),
+            ("containers", ["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"], False),
+            ("node-crictl", [*node, "crictl", "ps", "-a"], False),
+            (
+                "node-kubelet",
+                [*node, "sh", "-c", "journalctl -u kubelet --no-pager | tail -n 100"],
+                False,
+            ),
+            ("postgres-log", ["docker", "logs", "--tail", "50", self.postgres], True),
+        )
+        return {
+            "schema": DIAGNOSTICS_SCHEMA,
+            "error": bounded(error),
+            "error_type": type(error).__name__,
+            "steps": self.setup_steps,
+            "commands": [probe(name, args, deadline, merge) for name, args, merge in probes],
+        }
 
     def sql(self, sql, database="postgres"):
         return (
@@ -629,7 +864,7 @@ class Cluster:
             if ip in subnet and str(ip) not in used
         )
         secure = tls_files(self.scratch / f"{execution}-broker", address)
-        password = secrets.token_hex(16)
+        password = register_secret(secrets.token_hex(16))
         command(
             "openssl",
             "pkcs12",

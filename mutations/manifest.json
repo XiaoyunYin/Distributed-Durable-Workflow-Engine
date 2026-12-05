@@ -28906,8 +28906,8 @@
       "id": "j6-i7-smoke-work-budget",
       "kind": "behavioral",
       "file": "scripts/j6_smoke.py",
-      "old": "WORK_SECONDS = 16 * 60",
-      "new": "WORK_SECONDS = 19 * 60",
+      "old": "WORK_SECONDS = 26 * 60",
+      "new": "WORK_SECONDS = 34 * 60",
       "command": [
         "uv",
         "run",
@@ -29530,6 +29530,690 @@
         "-v"
       ],
       "expected": "migration apply order:",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-redact-pass-prefix",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    elif arg.startswith(\"pass:\"):\n",
+      "new": "    elif False:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_names_the_arguments_and_redacts_secrets"
+      ],
+      "expected": "openssl-pw-1",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-redact-secret-names",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    if named and SECRET_NAME.search(named.group(1)):\n",
+      "new": "    if False:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_names_the_arguments_and_redacts_secrets"
+      ],
+      "expected": "tok-value-1",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-redact-flag-form",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "ASSIGNMENT = re.compile(r\"^(-{0,2}[A-Za-z0-9_.-]+)=\", re.DOTALL)",
+      "new": "ASSIGNMENT = re.compile(r\"^([A-Za-z0-9_.]+)=\", re.DOTALL)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_names_the_arguments_and_redacts_secrets"
+      ],
+      "expected": "flag-value-1",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-register-cluster-password",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "self.password = register_secret(secrets.token_hex(24))",
+      "new": "self.password = secrets.token_hex(24)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_names_the_arguments_and_redacts_secrets"
+      ],
+      "expected": "J6 command error printed a secret",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-tail-redacts-before-the-cut",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    text = redact(raw.decode(\"utf-8\", \"replace\") if isinstance(raw, bytes) else raw)\n",
+      "new": "    text = raw.decode(\"utf-8\", \"replace\") if isinstance(raw, bytes) else raw\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_keeps_bounded_tails_of_stderr_and_stdout"
+      ],
+      "expected": "leaks(",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-tail-keeps-the-end",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    return omitted + data[-limit:].decode(\"utf-8\", \"replace\")",
+      "new": "    return omitted + data[:limit].decode(\"utf-8\", \"replace\")",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_keeps_bounded_tails_of_stderr_and_stdout"
+      ],
+      "expected": "last-stderr-line",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-tail-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    if len(data) <= limit:\n        return data.decode(\"utf-8\", \"replace\")\n",
+      "new": "    if True:\n        return data.decode(\"utf-8\", \"replace\")\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_keeps_bounded_tails_of_stderr_and_stdout"
+      ],
+      "expected": "first-stdout-line",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-arguments-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    if len(text) <= ARGS_CHARS:\n",
+      "new": "    if True:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_keeps_bounded_tails_of_stderr_and_stdout"
+      ],
+      "expected": "chars omitted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-error-keeps-stderr",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "tail(result.stdout), tail(result.stderr)",
+      "new": "tail(result.stdout), \"\"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_failure_keeps_bounded_tails_of_stderr_and_stdout"
+      ],
+      "expected": "last-stderr-line",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-timeout-not-chained",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "tail(err.stderr)) from None",
+      "new": "tail(err.stderr))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_command_timeout_is_informative_and_never_prints_the_raw_arguments"
+      ],
+      "expected": "__suppress_context__",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-step-failure-status",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "            row[\"status\"] = \"FAILED\"\n",
+      "new": "            row[\"status\"] = \"ok\"\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "FAILED",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-runner-stop-skips-probes",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "            if not isinstance(err, InterruptedError):\n",
+      "new": "            if True:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_runner_stop_skips_the_probes_and_a_pre_cluster_failure_has_none"
+      ],
+      "expected": "setup_diagnostics",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-setup-keeps-the-original-error",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "                        \"commands\": [],\n                    }\n            raise\n",
+      "new": "                        \"commands\": [],\n                    }\n            return\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-diagnostics-cannot-mask",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "                except Exception as inner:\n",
+      "new": "                except ZeroDivisionError as inner:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_diagnostics_never_mask_the_original_error"
+      ],
+      "expected": "diagnostics broke",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-timeout",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "            timeout=min(DIAGNOSTIC_TIMEOUT, remaining),\n",
+      "new": "            timeout=None,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "TypeError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-output-cap",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        row[\"stdout\"] = tail(result.stdout, DIAGNOSTIC_STDOUT_BYTES)\n",
+      "new": "        row[\"stdout\"] = tail(result.stdout, 10**9)\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "J6 diagnostic output was not capped",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-budget",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    if remaining <= 1:\n",
+      "new": "    if False:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_diagnostics_budget_bounds_the_probes"
+      ],
+      "expected": "budget exhausted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-events-sorted",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "(\"events\", [*kubectl, \"get\", \"events\", \"-A\", \"--sort-by=.lastTimestamp\"], False),",
+      "new": "(\"events\", [*kubectl, \"get\", \"events\", \"-A\"], False),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "--sort-by=.lastTimestamp",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-pods-all-namespaces",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "(\"pods\", [*kubectl, \"get\", \"pods\", \"-A\", \"-o\", \"wide\"], False),",
+      "new": "(\"pods\", [*kubectl, \"get\", \"pods\", \"-o\", \"wide\"], False),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "get pods -A -o wide",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-probe-calico-pods",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "(\"calico-pods\", [*system, \"describe\", \"pods\", \"-l\", \"k8s-app=calico-node\"], False),",
+      "new": "(\"calico-pods\", [*system, \"describe\", \"pods\"], False),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_keeps_bounded_redacted_diagnostics"
+      ],
+      "expected": "k8s-app=calico-node",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-credentials-registered",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "        name: register_secret(os.urandom(24).hex())\n",
+      "new": "        name: os.urandom(24).hex()\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_arm_credentials_are_registered_and_masked_in_later_errors"
+      ],
+      "expected": "J6 arm credential was not registered",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-packet-keeps-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "            write(self.path / \"setup-diagnostics.json\", diagnostics)\n",
+      "new": "            pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_failure_retains_command_text_and_diagnostics_in_the_packet"
+      ],
+      "expected": "setup-diagnostics.json",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-cap-packet-keeps-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "                    \"setup-diagnostics.json\",\n                    *SEALED_MEMBERS,",
+      "new": "                    *SEALED_MEMBERS,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_cap_stop_packet_keeps_the_setup_diagnostics"
+      ],
+      "expected": "setup-diagnostics.json",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-stop-reason-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "            self.stop = report[\"stop\"] = bounded(error)\n",
+      "new": "            self.stop = report[\"stop\"] = str(error)\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_stop_reason_is_bounded_wherever_it_is_recorded"
+      ],
+      "expected": "J6 stop reason was unbounded",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-ledger-reason-line",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": ".split(\"\\n\", 1)[0], 500\n",
+      "new": ", 5000\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_stop_reason_is_bounded_wherever_it_is_recorded"
+      ],
+      "expected": "560",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-reader-diagnostics-only-on-fail",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        require(campaign[\"status\"] == \"FAIL\", \"J6 passing packet holds setup diagnostics\")\n",
+      "new": "        require(True, \"J6 passing packet holds setup diagnostics\")\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-reader-checks-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        verify_diagnostics(diagnostics)\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-reader-unsealed-no-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "            and diagnostics is None\n",
+      "new": "            and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-reader-field-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "                and len(row.get(field, \"\")) <= DIAGNOSTIC_FIELD_CHARS\n",
+      "new": "                and True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-reader-command-count",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        and len(commands) <= DIAGNOSTIC_COMMANDS,\n",
+      "new": "        and True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_failed_packet_with_setup_diagnostics_reads_back_and_a_pass_needs_none"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-results-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        head, *rest = str(reason)[:STOP_CHARS].splitlines() or [\"\"]\n",
+      "new": "        head, *rest = str(reason).splitlines() or [\"\"]\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_stop_reason_is_bounded_wherever_it_is_recorded"
+      ],
+      "expected": "J6 results.md printed an unbounded stop reason",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-runs-shared-setup",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "    cluster.setup(images, head)\n",
+      "new": "    cluster.setup_steps = []\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_runs_the_shared_setup_and_records_every_step"
+      ],
+      "expected": "J6 smoke did not pass its shared setup",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-step-order",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        [row[\"step\"] for row in cluster.setup_steps] == list(SETUP_STEPS)\n",
+      "new": "        True\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_fails_when_a_setup_step_did_not_run"
+      ],
+      "expected": "J6 smoke accepted an incomplete setup",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-step-status",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        and all(row[\"status\"] == \"ok\" for row in cluster.setup_steps),\n",
+      "new": "        and True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_fails_when_a_setup_step_did_not_run"
+      ],
+      "expected": "J6 smoke accepted an incomplete setup",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-step-list",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "    \"postgres-start\",\n    \"postgres-ready\",\n)",
+      "new": "    \"postgres-start\",\n)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_setup_runs_every_step_in_order_and_records_its_time"
+      ],
+      "expected": "SETUP_STEPS",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-keeps-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        report[\"setup_diagnostics\"] = diagnostics\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_setup_failure_writes_the_diagnostics_into_smoke_json"
+      ],
+      "expected": "setup_diagnostics",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-prints-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        print(render_diagnostics(diagnostics))\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_setup_failure_writes_the_diagnostics_into_smoke_json"
+      ],
+      "expected": "--- calico-daemonset:",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r532-smoke-prints-diagnostics-once",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "{k: v for k, v in report.items() if k != \"setup_diagnostics\"}",
+      "new": "report",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_setup_failure_writes_the_diagnostics_into_smoke_json"
+      ],
+      "expected": "the diagnostics are printed once, as text",
       "requires_database": false
     }
   ]

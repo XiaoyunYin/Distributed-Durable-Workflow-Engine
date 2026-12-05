@@ -1,11 +1,15 @@
 """Out-of-campaign smoke for the J6 image route on a GitHub-hosted runner.
 
 It builds both J6 targets with the registered recipe from the committed
-bytes, pushes them to a job-local registry, checks that each pushed reference
-is one linux/amd64 image manifest (not an index), pulls both by digest into the
-pinned kind node through the `hosts.toml` and `ctr --hosts-dir` route, records
-the image IDs, and removes the registry and cluster. It runs no workload, so it
-never counts toward a J6 campaign ledger.
+bytes, pushes them to a job-local registry, and then runs the full
+`Cluster.setup()` that a hosted job runs: the checker build, the pinned kind
+node, the Calico apply and `calico-node` rollout, node Ready, the digest pulls
+through the `hosts.toml` and `ctr --hosts-dir` route, the sibling image pulls
+and PostgreSQL readiness. It checks that each pushed reference is one
+linux/amd64 image manifest (not an index), records the image IDs and the time
+of every setup step, and removes the registry, cluster and PostgreSQL. On a
+setup failure it keeps the same bounded diagnostics a hosted packet would. It
+runs no workload, so it never counts toward a J6 campaign ledger.
 """
 
 import argparse
@@ -17,15 +21,35 @@ import subprocess
 import sys
 from pathlib import Path
 
-from j6_cluster import Cluster
+from j6_cluster import Cluster, render_diagnostics
 from j6_overlay import encode
 from j6_plan import PLATFORM_MANIFESTS, build_registration, require
 
 SCHEMA = "j6.build-smoke.v1"
-# The workflow job is capped at 20 minutes. Work stops at 16 so that teardown
-# (kind and registry removal, a few minutes at worst) and the report fit inside it.
-JOB_CAP_SECONDS = 20 * 60
-WORK_SECONDS = 16 * 60
+# The workflow job is capped at 35 minutes. The estimated run (not yet measured on
+# a hosted runner; the first smoke records every step's time) is under 10 minutes: the
+# image build and push (about 70-100 s), the checker build, the node and the
+# pulls, the Calico rollout (bounded at 240 s) and node Ready (120 s), the
+# PostgreSQL and Kafka image pulls (180 s each at worst) and PostgreSQL readiness
+# (90 s). Work stops at 26 minutes. The 9 that remain cover the job steps before
+# the script (checkout, Go, locked environment: about 2 minutes), the setup
+# diagnostics (at most 90 s), teardown (kind, registry, PostgreSQL and volume
+# removal: about 4 minutes at worst) and the report upload.
+JOB_CAP_SECONDS = 35 * 60
+WORK_SECONDS = 26 * 60
+SETUP_STEPS = (
+    "tools",
+    "checker",
+    "kind-node",
+    "addon-images",
+    "image-pull",
+    "calico-apply",
+    "calico-rollout",
+    "node-ready",
+    "sibling-images",
+    "postgres-start",
+    "postgres-ready",
+)
 
 
 def check(images, build, inventory):
@@ -90,9 +114,13 @@ def work(cluster, head, report, state):
     if state["stop"]:
         raise SmokeStop(f"J6 smoke stopped by {state['stop']} before the work began")
     images, build = cluster.build(head, build_registration())
-    cluster.prepare_tools()
-    cluster.create_node()
-    cluster.pull_images(images, head)
+    cluster.setup(images, head)
+    report["setup_steps"] = cluster.setup_steps
+    require(
+        [row["step"] for row in cluster.setup_steps] == list(SETUP_STEPS)
+        and all(row["status"] == "ok" for row in cluster.setup_steps),
+        "J6 smoke did not run every setup step to completion",
+    )
     report["images"] = check(images, build, cluster.images)
     report["docker"] = build["docker"].get("Server", {}).get("Version")
     report["inputs_sha256"] = build["inputs_sha256"]
@@ -117,6 +145,12 @@ def finish(cluster, scratch, output, report, error, state):
         cleanup = {"verified": False, "errors": [f"J6 smoke teardown raised: {err}"]}
     shutil.rmtree(scratch, ignore_errors=True)
     report["cleanup"] = cleanup
+    # Captured inside `Cluster.setup` while the cluster still existed.
+    diagnostics = getattr(cluster, "setup_diagnostics", None)
+    if getattr(cluster, "setup_steps", None):
+        report["setup_steps"] = cluster.setup_steps
+    if diagnostics is not None:
+        report["setup_diagnostics"] = diagnostics
     while True:
         stop = state["stop"]
         failure = error
@@ -130,7 +164,14 @@ def finish(cluster, scratch, output, report, error, state):
         output.write_bytes(encode(report))
         if state["stop"] == stop:
             break
-    print(json.dumps(report, indent=2, sort_keys=True))
+    # The diagnostics are printed once, as text, not repeated inside the JSON.
+    print(
+        json.dumps(
+            {k: v for k, v in report.items() if k != "setup_diagnostics"}, indent=2, sort_keys=True
+        )
+    )
+    if diagnostics is not None:
+        print(render_diagnostics(diagnostics))
 
 
 def main(argv=None):

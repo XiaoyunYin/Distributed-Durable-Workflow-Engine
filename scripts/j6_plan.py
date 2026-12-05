@@ -18,6 +18,9 @@ CAP = dict(zip(JOBS, (140, 120, 120, 120, 180), strict=True))
 TOTAL_CAP = 680
 PACKET_CAP = 500 * 1024**2
 TOTAL_PACKETS = 2500 * 1024**2
+DIAGNOSTICS_SCHEMA = "j6.setup-diagnostics.v1"
+DIAGNOSTIC_COMMANDS = 16
+DIAGNOSTIC_FIELD_CHARS = 24_000
 SECOND = 10**9
 BRANCH = re.compile(r"refs/heads/codex/j6-[a-z0-9-]+")
 COMMIT = re.compile(r"[a-f0-9]{40}")

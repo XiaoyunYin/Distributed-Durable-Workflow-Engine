@@ -36,9 +36,24 @@ The job builds from a context it stages from the same committed bytes it hashed,
 and requires each pushed reference to be one `linux/amd64` image manifest, not an
 index. The registry container is removed at teardown and nothing is published.
 The `build-smoke` job in the workflow (pull requests and tooling mode, outside the
-campaign) exercises that route on a hosted runner before any dispatch. Its work
-stops at 16 minutes, inside the 20-minute job cap, and it handles SIGINT and
-SIGTERM, so teardown and `smoke.json` are written however it ends.
+campaign) exercises that route on a hosted runner before any dispatch. After the
+build it runs the shared `Cluster.setup()` that a hosted job runs (checker build,
+kind node, Calico apply and `calico-node` rollout, node Ready, the digest pulls,
+the PostgreSQL and Kafka image pulls and PostgreSQL readiness) and records every
+step's time in `smoke.json`. Its work stops at 26 minutes, inside the 35-minute
+job cap (the run is estimated at under 10 minutes and not yet measured), and it handles SIGINT and SIGTERM, so
+teardown and `smoke.json` are written however it ends.
+
+A command that fails, in the smoke or a hosted job, is reported with its full
+argument list (secret values and credential-named `NAME=value` arguments
+redacted), its return code and the last 2,000 bytes of stderr and stdout; a
+timeout is reported the same way. That text is the job's stop reason, so it is
+in the job log, `campaign.json` and `results.md` (bounded to 8,000 characters). A
+failure in `setup()` after the node exists also keeps bounded diagnostics (pods,
+nodes, the `calico-node` daemonset and pod descriptions and logs, recent events,
+container and kubelet state, the PostgreSQL log), each probe under a 15-second
+timeout and a 90-second total, in `setup-diagnostics.json` of the packet (and
+`smoke.json`). The offline reader accepts that file only on a FAIL packet.
 
 Before any build or offer the job writes `identity-precommit.json` and its
 SHA-256. It holds the concrete campaign, workload and execution IDs, seeds and

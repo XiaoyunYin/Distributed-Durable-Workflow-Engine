@@ -16,7 +16,17 @@ from pathlib import Path
 
 import psycopg
 from j2_checker_report import indexed_report
-from j6_cluster import KAFKA_CONFIG, LOCK, TOPICS, Cluster, command, wait_for
+from j6_cluster import (
+    KAFKA_CONFIG,
+    LOCK,
+    TOPICS,
+    Cluster,
+    bounded,
+    command,
+    register_secret,
+    render_diagnostics,
+    wait_for,
+)
 from j6_equivalence import DB, ROLE_LABEL, SWITCHES, check_arm, collect, compare
 from j6_observe import (
     Observer,
@@ -110,6 +120,14 @@ def child_environment():
     return {k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_TOKEN"}}
 
 
+def new_credentials():
+    """Fresh arm credentials, each masked in every later command error and diagnostic."""
+    return {
+        name: register_secret(os.urandom(24).hex())
+        for name in ("pg", "kafka", "observer", "permit", "delivery")
+    }
+
+
 def publish_seal(root, members):
     """Publish the seal members together or not at all.
 
@@ -184,6 +202,7 @@ class Job:
         self.active = None
         self.images = None
         self.identity = None
+        self.stop = None
         self.last_oid = None
         self.results = []
         self.ledger = {
@@ -280,9 +299,7 @@ class Job:
         prior = cluster.reset_namespace()
         execution = arm["execution_id"]
         cluster.namespace = pair["namespace"]
-        credentials = {
-            name: os.urandom(24).hex() for name in ("pg", "kafka", "observer", "permit", "delivery")
-        }
+        credentials = new_credentials()
         reset = cluster.database(self.inventory, credentials["pg"])
         require(reset["database_oid"] != self.last_oid, "J6 database was not recreated")
         self.last_oid = reset["database_oid"]
@@ -1177,7 +1194,9 @@ print(json.dumps(result))
             "observation": "qualification" if self.job == "qualification" else "measurement",
         }
         if error:
-            report["stop"] = str(error)
+            # Command failures carry their own bounded, redacted argument and output
+            # tails, so this text is what the job log, results.md and the ledger show.
+            self.stop = report["stop"] = bounded(error)
         if self.receipt:
             report["qualification_campaign_id"] = self.receipt["campaign_id"]
         try:
@@ -1189,6 +1208,10 @@ print(json.dumps(result))
                     self.capture_logs(pod_rows(self.cluster), output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
             report["export_error"] = str(err)
+        # Captured inside `Cluster.setup` while the cluster still existed.
+        diagnostics = getattr(self.cluster, "setup_diagnostics", None)
+        if diagnostics is not None:
+            write(self.path / "setup-diagnostics.json", diagnostics)
         self.discard_partial_seal()
         try:
             cleanup = self.cluster.teardown()
@@ -1207,7 +1230,9 @@ print(json.dumps(result))
         report.update(status="PASS" if good else "FAIL", observed_seconds=self.observed)
         for row in self.ledger.values():
             if row["status"] == "UNPERFORMED":
-                row["reason"] = report.get("stop", "prior gate did not pass")
+                row["reason"] = bounded(
+                    report.get("stop", "prior gate did not pass").split("\n", 1)[0], 500
+                )
         write(self.path / "campaign.json", report)
         write(self.path / "paired-summary.json", self.results)
         (self.path / "results.md").write_text(markdown([(report, self.results)]), encoding="utf-8")
@@ -1263,6 +1288,7 @@ def package(output, destination, root):
                     "cleanup.json",
                     "paired-summary.json",
                     "packet-stop.json",
+                    "setup-diagnostics.json",
                     *SEALED_MEMBERS,
                 )
                 if (root / name).is_file()
@@ -1371,7 +1397,10 @@ def main():
             },
         )
     if not good:
-        print(f"J6 stopped: {error or 'finalization or time budget'}", file=sys.stderr)
+        print(f"J6 stopped: {job.stop or 'finalization or time budget'}", file=sys.stderr)
+        diagnostics = getattr(job.cluster, "setup_diagnostics", None)
+        if diagnostics is not None:
+            print(render_diagnostics(diagnostics), file=sys.stderr)
     return int(not good)
 
 
