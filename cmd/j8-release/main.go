@@ -188,6 +188,8 @@ func run(args []string) error {
 		}
 		multiplicity, hash := j8release.MatchMembership(members)
 		return write(j8release.ScanDecision{Members: members, Count: len(members), Multiplicity: multiplicity, MembershipSHA256: hash})
+	case "scan-review-draft-check":
+		return checkScanReviewDraft(*root, *input)
 	case "unpack-review":
 		data, err := j8release.DecodeReview(os.Getenv("J8_SCAN_REVIEW"), func(part int) string {
 			return os.Getenv(fmt.Sprintf("J8_SCAN_REVIEW_%02d", part))
