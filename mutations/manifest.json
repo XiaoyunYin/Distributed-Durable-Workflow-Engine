@@ -29281,6 +29281,92 @@
       "requires_database": false
     },
     {
+      "id": "j8-r534-report-source-basis",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "if report.get(\"source_basis\") != \"working-tree overlay\":",
+      "new": "if not report.get(\"source_basis\"):",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "unknown-basis or head-basis"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r534-report-source-sha",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "if result.get(\"source_sha256\") != source_hashes[case[\"file\"]]:",
+      "new": "if not result.get(\"source_sha256\"):",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "wrong-source"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r534-candidate-blob-ref",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "[\"git\", \"cat-file\", \"blob\", f\"{commit}:{path}\"]",
+      "new": "[\"git\", \"cat-file\", \"blob\", f\"HEAD:{path}\"]",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py::test_index_captures_both_shells"
+      ],
+      "expected": "read blob outside the candidate commit",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r534-source-normalization",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "normalized = blob.decode(\"utf-8\").replace(\"\\r\\n\", \"\\n\").replace(\"\\r\", \"\\n\")",
+      "new": "normalized = blob.decode(\"utf-8\")",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py::test_index_captures_both_shells"
+      ],
+      "expected": "source_sha256 differs from candidate blob",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r534-report-shard-membership",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "if {row[\"id\"] for row in report[\"cases\"]} != assigned:",
+      "new": "if not report[\"cases\"]:",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "misplaced-case"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
       "id": "j8-r3-count-mismatch",
       "kind": "behavioral",
       "file": "scripts/mutation_shards.py",

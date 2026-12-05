@@ -616,9 +616,14 @@ steps. Verify each artifact's origin, expiry and ZIP SHA-256 and record
 the exact report SHA-256. Missing, duplicate, substituted, expired or
 unqualified evidence blocks sealing. [Actions artifacts](https://docs.github.com/en/rest/actions/artifacts) · [Attempt-scoped jobs](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
 
-Use the candidate's `mutations/manifest.json` and selector to reconcile
-case IDs and shard membership. Each shell must report a passing detection
-with a passing baseline for every declared case exactly once. Record
+Require each report's `git_commit` to match the candidate and its
+`source_basis` to be the hosted CI runner's `working-tree overlay`. Use the
+committed candidate `mutations/manifest.json` and selector to reconcile
+case IDs, kinds and shard membership. For each case, compute the SHA-256
+of the committed Git blob at the manifest's source path with line endings
+normalized to LF, as in the mutation runner, and require it to match
+`source_sha256`. Each shell must report a passing detection with a passing
+baseline for every declared case exactly once. Record
 behavioral detections and configuration tripwires separately. The
 `j8.mutation-index.v1` JSON binds the repository, candidate SHA, tag, CI
 run and attempt, manifest checksum, shard jobs, artifact and report
