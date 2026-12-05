@@ -163,9 +163,11 @@ def run(
     threads = []
     if j6 is not None:
         threads = start_j6_workers(
-            j6, os.getenv("KAFKA_BOOTSTRAP_SERVERS", ""),
+            j6,
+            os.getenv("KAFKA_BOOTSTRAP_SERVERS", ""),
             os.getenv("CONTROL_API_URL", "http://127.0.0.1:8080"),
-            worker_identity(), lifecycle,
+            worker_identity(),
+            lifecycle,
         )
     elif brokers := os.getenv("KAFKA_BOOTSTRAP_SERVERS"):
         start = (
