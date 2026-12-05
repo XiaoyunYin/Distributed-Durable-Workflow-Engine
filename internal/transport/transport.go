@@ -144,6 +144,8 @@ type RelayConfig struct {
 	FullBatchLoop      bool
 	OwnerID            string
 	PartitionID        *int16
+	TopicScope         string
+	TraceScopedPass    func(ScopedRelayTrace)
 	BatchSize          int
 	ClaimLease         time.Duration
 	RetryBackoff       time.Duration
@@ -202,25 +204,35 @@ func NewRelay(store *state.Store, broker Broker, config RelayConfig) *Relay {
 	return &Relay{Store: store, Broker: broker, Config: config}
 }
 
-func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
+func (r *Relay) RunOnce(ctx context.Context) (_ RelayReport, passErr error) {
 	if r == nil || r.Store == nil || r.Broker == nil {
 		return RelayReport{}, errors.New("relay requires a store and broker")
 	}
 	var events []state.OutboxEvent
 	var err error
 	started := r.Config.Metrics.StartStage()
-	if r.Config.PartitionID == nil {
+	var pass *scopedRelayPass
+	if r.Config.TopicScope != "" {
+		if r.Config.PartitionID != nil {
+			return RelayReport{}, errors.New("topic and partition relay scopes are mutually exclusive")
+		}
+		pass = r.startScopedPass()
+		defer func() { pass.emit("pass_end", nil, -1, passErr) }()
+		events, err = r.Store.ClaimOutboxForTopic(ctx, r.Config.OwnerID, r.Config.BatchSize, r.Config.ClaimLease, r.Config.TopicScope)
+	} else if r.Config.PartitionID == nil {
 		events, err = r.Store.ClaimOutbox(ctx, r.Config.OwnerID, r.Config.BatchSize, r.Config.ClaimLease)
 	} else {
 		events, err = r.Store.ClaimOutboxForPartition(ctx, r.Config.OwnerID, r.Config.BatchSize,
 			r.Config.ClaimLease, *r.Config.PartitionID)
 	}
 	r.observeStageSince(telemetry.StageRelayClaim, started)
+	pass.emit("claim_end", nil, -1, err)
 	if err != nil {
 		return RelayReport{}, err
 	}
+	pass.orderBatch(events)
 	report := RelayReport{Claimed: len(events)}
-	for _, event := range events {
+	for index, event := range events {
 		eventCtx := telemetry.ContextWithTraceparent(ctx, event.Traceparent)
 		var span trace.Span
 		if r.Config.Tracing != nil {
@@ -251,13 +263,16 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 		started := r.Config.Metrics.StartStage()
 		err := r.Store.CapturePublicationStart(eventCtx, event)
 		r.observeStageSince(telemetry.StageRelayCaptureStart, started)
+		pass.emit("publication_recorded", &event, index, err)
 		if err != nil {
 			if span != nil {
 				span.End()
 			}
 			return report, err
 		}
+		pass.emit("publish_start", &event, index, nil)
 		publishErr := r.publish(eventCtx, event)
+		pass.emit("publish_end", &event, index, publishErr)
 		if publishErr == nil {
 			if err := r.publicationBoundary("after_broker_ack", event); err != nil {
 				if span != nil {
@@ -265,7 +280,9 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 				}
 				return report, err
 			}
-			if err := r.finalizePublication(eventCtx, event, true, "", 0); err != nil {
+			err := r.finalizePublication(eventCtx, event, true, "", 0)
+			pass.emit("finalize_ack", &event, index, err)
+			if err != nil {
 				if span != nil {
 					span.End()
 				}
@@ -277,7 +294,9 @@ func (r *Relay) RunOnce(ctx context.Context) (RelayReport, error) {
 			report.Published++
 			continue
 		}
-		if err := r.finalizePublication(eventCtx, event, false, publishErr.Error(), r.Config.RetryBackoff); err != nil {
+		err = r.finalizePublication(eventCtx, event, false, publishErr.Error(), r.Config.RetryBackoff)
+		pass.emit("finalize_retry", &event, index, err)
+		if err != nil {
 			if span != nil {
 				span.End()
 			}
@@ -363,6 +382,8 @@ func (r *Relay) ErrorCount() uint64 {
 	return r.runErrors
 }
 
+const outboxNotifyChannel = "durable_agent_outbox"
+
 func (r *Relay) listen(ctx context.Context, group *errgroup.Group) <-chan struct{} {
 	wakeups := make(chan struct{}, 1)
 	group.Go(func() error {
@@ -371,7 +392,7 @@ func (r *Relay) listen(ctx context.Context, group *errgroup.Group) <-chan struct
 			return nil
 		}
 		defer connection.Release()
-		if _, err := connection.Exec(ctx, `LISTEN durable_agent_outbox`); err != nil {
+		if _, err := connection.Exec(ctx, "LISTEN "+outboxNotifyChannel); err != nil {
 			return nil
 		}
 		for {

@@ -11,7 +11,7 @@
     "deploy/j7/target-overlay.json": "af4bf203ade688d39ea23c66d73537a697a8c91e430290a23613ac2b6c9d0114",
     "deploy/j7/workload.json": "6e3c6709275f71e019396cb3392e1a0e87437d7e10361cd6adf0e80436658fd2",
     "deploy/k8s/tools.lock.json": "ce7e411fa11f25bcf966f9f41710d30b69eb496f2876e901ae5c3d0008c69450",
-    "deploy/runtime-switches.json": "0601deefb7c3e34459007551d2f2e8100f1ea4573e1fde7264637c96dc8826e0",
+    "deploy/runtime-switches.json": "8f1ff0843262aedf539e4735128629c4d03ab9bc3947b205c2990901e9f06001",
     "experiments/portfolio/postgres-restore/protocol.md": "9f2666eacde2a5573043a29c5636c20042348cf2a6b19f79421604c357c35d14",
     "scripts/j7_hosted.sh": "693ffce23bff8a931ff9fd6ae3ea03d320a1de7c41971bf5eba4ae2ddd15090c"
   }

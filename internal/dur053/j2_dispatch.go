@@ -47,6 +47,10 @@ type j2DispatchSchedule struct {
 		Seconds int64  `json:"seconds"`
 		Count   int    `json:"count"`
 	} `json:"periods"`
+
+	Arm         string `json:"arm,omitempty"`
+	WorkloadID  string `json:"workload_id,omitempty"`
+	ExecutionID string `json:"execution_id,omitempty"`
 }
 
 func (s j2DispatchSchedule) plan(c Config) (Config, invariants.Arrivals, []j2Slot, error) {
@@ -57,6 +61,26 @@ func (s j2DispatchSchedule) plan(c Config) (Config, invariants.Arrivals, []j2Slo
 	if s.Journal != j2DispatchSchema || (s.Cap != j2Cap && !control) || s.Timeout != j2RequestTimeout.String() ||
 		s.Count <= 0 || s.Count > j2DispatchMax || s.Origin <= 0 || s.WarmupEnd < s.Origin ||
 		s.Stop <= s.WarmupEnd || s.Stop-s.Origin > int64(maxJ2Duration) {
+		return c, invariants.Arrivals{}, nil, bad
+	}
+	arm, runID := "short", s.RunID
+	switch s.Arm {
+	case "", "short":
+		if s.WorkloadID != "" || s.ExecutionID != "" {
+			return c, invariants.Arrivals{}, nil, bad
+		}
+	case pureArm:
+		// J6 uses a single absolute grid, with a shared 128-bit workload ID
+		// and a separate execution ID supplied by the campaign harness.
+		_, workloadErr := hex.DecodeString(s.WorkloadID)
+		if s.RunID != "" || len(s.WorkloadID) != 32 || workloadErr != nil ||
+			strings.ToLower(s.WorkloadID) != s.WorkloadID || !idPattern.MatchString(s.ExecutionID) ||
+			s.ExecutionID == s.WorkloadID || s.Seed < 0 || s.Seed >= 1<<31 ||
+			len(s.Periods) != 0 || s.Cap != j2Cap {
+			return c, invariants.Arrivals{}, nil, bad
+		}
+		arm, runID = pureArm, s.WorkloadID
+	default:
 		return c, invariants.Arrivals{}, nil, bad
 	}
 	var periods []J2Segment
@@ -87,8 +111,8 @@ func (s j2DispatchSchedule) plan(c Config) (Config, invariants.Arrivals, []j2Slo
 	default:
 		return c, invariants.Arrivals{}, nil, bad
 	}
-	c.Namespace, c.RunID, c.Seed = s.Namespace, s.RunID, s.Seed
-	c.Arm, c.Concurrency, c.Timeout = "short", s.Cap, j2RequestTimeout
+	c.Namespace, c.RunID, c.Seed = s.Namespace, runID, s.Seed
+	c.Arm, c.Concurrency, c.Timeout = arm, s.Cap, j2RequestTimeout
 	// Check the computed count before allocating the plan, including an invalid
 	// schedule that advertises a smaller population than its rate would offer.
 	total := 0.0
@@ -106,6 +130,7 @@ type J2DispatchResult struct {
 	J2Result
 	Schema          string `json:"schema"`
 	RunID           string `json:"run_id"`
+	ExecutionID     string `json:"execution_id,omitempty"`
 	ScheduleSHA256  string `json:"schedule_sha256"`
 	DispatchEnabled bool   `json:"dispatch_enabled"`
 	AllAccepted     string `json:"all_accepted_verdict"`
@@ -136,6 +161,7 @@ func RunJ2Dispatch(ctx context.Context, c Config, database, output, schedulePath
 	if err != nil {
 		return result, err
 	}
+	result.RunID, result.ExecutionID = c.RunID, schedule.ExecutionID
 	result.Offered = len(slots)
 	if err := prepareJ2BeforeSlots(ctx, database, c); err != nil {
 		return result, err
@@ -168,7 +194,7 @@ type j2SlotSender func(context.Context, invariants.Arrival, time.Time, time.Time
 func dispatchJ2(ctx context.Context, result J2DispatchResult, plan invariants.Arrivals, slots []j2Slot,
 	start time.Time, clock Clock, file j2SyncWriter, syncDir func() error, send j2SlotSender,
 ) (J2DispatchResult, error) {
-	precommit, err := commitJ2Plan(file, syncDir, plan, slots, result.ScheduleSHA256, start, clock)
+	precommit, err := commitJ2Plan(file, syncDir, plan, slots, result, start, clock)
 	if err != nil {
 		return result, fmt.Errorf("J2 precommit: %w", err)
 	}

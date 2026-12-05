@@ -68,6 +68,70 @@
       "routes_added": [],
       "migrations_added": []
     },
+    "RUNTIME_J6_TASK_TRANSPORT": {
+      "task": "J6",
+      "unset_default": "",
+      "values": {"kafka": "task relay to Kafka with statically assigned J6 consumers", "pg": "task relay to the owning J6 consumer slot"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["cmd/runtime:TestJ6RelayUnsetEquivalence", "tests/test_j6_worker.py::test_j6_worker_switches_unset_equivalence"],
+      "routes_added": ["POST /j6/deliver", "GET /j6/probe"],
+      "migrations_added": []
+    },
+    "RUNTIME_J6_RELAY_SCOPE": {
+      "task": "J6",
+      "unset_default": "",
+      "values": {"task": "task-topic outbox claim, ordered task batches and scoped relay trace", "event": "event-topic outbox claim and scoped relay trace"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["cmd/runtime:TestJ6RelayUnsetEquivalence", "internal/state:TestJ6TopicClaimSelection", "internal/transport:TestJ6RelayBatchOrderingAndTrace"],
+      "routes_added": [],
+      "migrations_added": []
+    },
+    "RUNTIME_J6_CONFIG": {
+      "task": "J6",
+      "unset_default": "",
+      "values": {"<path>": "J6 role configuration with slot addresses or ownership, scoped credentials and consumer evidence settings"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["cmd/runtime:TestJ6RelayUnsetEquivalence", "tests/test_j6_worker.py::test_j6_worker_switches_unset_equivalence"],
+      "routes_added": [],
+      "migrations_added": []
+    },
+    "RUNTIME_J6_KILL_AT_ACK_FILE": {
+      "task": "J6",
+      "unset_default": "",
+      "values": {"<path>": "one-shot arm marker for a J6 consumer kill after a witnessed claim and before acknowledgment"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["tests/test_j6_worker.py::test_j6_worker_switches_unset_equivalence"],
+      "routes_added": [],
+      "migrations_added": []
+    },
+    "RUNTIME_J6_CLAIM_BEFORE_ACK": {
+      "task": "J6",
+      "unset_default": "0",
+      "values": {
+        "0": "legacy claim transaction without a J6 witness",
+        "1": "require an atomic J6 claim witness and allow the J6 worker-control and claim-before-ack path"
+      },
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["internal/state:TestPostgresJ6ClaimWitnessUnsetLegacyEquivalence", "internal/api:TestJ6WorkerControlUnsetEquivalence", "tests/test_j6_worker.py::test_j6_worker_switches_unset_equivalence"],
+      "routes_added": ["POST /v1/j6/claim-delivery", "POST /v1/j6/publication-status"],
+      "migrations_added": ["migrations/j6/000059_j6_claim_witnesses.up.sql"]
+    },
+    "j2-sender.schedule.arm": {
+      "task": "J6",
+      "input": "schedule_json",
+      "unset_default": "short",
+      "values": {"short": "legacy J2 workload mix", "pure": "J6 pure.echo workload with paired workload and execution IDs"},
+      "permitted_enabled_profiles": ["J6"],
+      "required_unset_profiles": ["K5", "K6_before_Phase_G", "K6_Phase_G", "J5a", "J5b"],
+      "unset_equivalence_tests": ["internal/dur053:TestJ2DispatchUnsetArmLegacyPlanBytes"],
+      "routes_added": [],
+      "migrations_added": []
+    },
     "J4_PROVIDER_RESILIENCE": {
       "task": "J4 B2",
       "unset_default": "0",
@@ -109,6 +173,10 @@
     },
     "J19": {"base": "runtime_base", "additional": []},
     "J9a": {"base": "runtime_base", "additional": []},
+    "J6": {
+      "base": "runtime_base",
+      "additional": ["migrations/j6/000059_j6_claim_witnesses.up.sql"]
+    },
     "j4-core": {"base": "runtime_base", "additional": []},
     "j4-b2": {
       "base": "runtime_base",

@@ -36,3 +36,11 @@ experiments/portfolio/postgres-restore/j7-*/** -text
 
 # J17 hosted TLC record is hashed as raw artifact bytes.
 experiments/portfolio/lease-fencing-model/47268283150/** -text
+
+# J6 registers a hash of the committed bytes of its image build inputs and builds from those
+# same bytes. Keep the working-tree checkout byte-identical to the blobs as well.
+deploy/j6/Dockerfile text eol=lf
+.dockerignore text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+requirements-worker.txt text eol=lf

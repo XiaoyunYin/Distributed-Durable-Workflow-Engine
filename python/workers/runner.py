@@ -100,7 +100,7 @@ class ActivityRunner:
         check = getattr(self.control, "aborted", None)
         return bool(check is not None and check())
 
-    def run_task(self, task: ActivityTask) -> dict[str, Any]:
+    def run_task(self, task: ActivityTask, *, claimed: Claim | None = None) -> dict[str, Any]:
         # Resolve before claiming. A configuration error must not create a
         # claimed attempt that can only ever be retried.
         cooperating = (task.activity_name, task.activity_version) == (K6_ACTIVITY, K6_VERSION)
@@ -116,18 +116,20 @@ class ActivityRunner:
         lease_ms = 12_000 if j4 else task.attempt_lease_ms
         heartbeat_interval = 2.0 if j4 else self.heartbeat_interval
         claim_started = time.monotonic_ns() if cooperating else 0
-        try:
-            claim = self.control.claim(
-                task.workflow_id,
-                task.node_id,
-                task.iteration,
-                task.worker_id,
-                task.request_id,
-                lease_ms,
-            )
-        except ControlError as error:
-            error.operation = "claim"
-            raise
+        claim = claimed
+        if claim is None:
+            try:
+                claim = self.control.claim(
+                    task.workflow_id,
+                    task.node_id,
+                    task.iteration,
+                    task.worker_id,
+                    task.request_id,
+                    lease_ms,
+                )
+            except ControlError as error:
+                error.operation = "claim"
+                raise
         if not cooperating and (
             claim.effect_class == K6_EFFECT_CLASS or claim.k6_dispatch is not None
         ):

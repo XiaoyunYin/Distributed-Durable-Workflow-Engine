@@ -6,6 +6,10 @@ import (
 	"errors"
 )
 
+func (s *Store) RuntimeRepairModes() (waitingApproval, timeoutRetry bool) {
+	return s.k6Approval, s.timeoutRetryPolicy
+}
+
 // RuntimeWork is a bounded, keyset-paged repair scan. Wakeups are hints; a
 // missing notification or a crash after inbox commit must not strand work.
 func (s *Store) RuntimeWork(ctx context.Context, namespace, after string, limit int) ([]string, error) {

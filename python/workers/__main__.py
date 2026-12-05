@@ -89,10 +89,15 @@ def run(
 ) -> None:
     from faults.client import FailpointClient
 
+    from workers.j6 import Config as J6Config
+    from workers.j6 import start_workers as start_j6_workers
     from workers.kafka_worker import start_pool
     from workers.recorded_activity import ProviderConfig, recorded_activity_enabled
 
     j4 = recorded_activity_enabled()
+    j6 = J6Config.from_environment()
+    if j6 is not None and (j4 or effect_factory or deployment_hook or control_factory):
+        raise ValueError("J6 requires the standalone pure activity worker")
     if j4:
         ProviderConfig.validate_worker()
     host, port_text = os.getenv("WORKER_ADDR", "0.0.0.0:8081").rsplit(":", 1)
@@ -156,7 +161,15 @@ def run(
         signal.signal(signal.SIGINT, stop)
 
     threads = []
-    if brokers := os.getenv("KAFKA_BOOTSTRAP_SERVERS"):
+    if j6 is not None:
+        threads = start_j6_workers(
+            j6,
+            os.getenv("KAFKA_BOOTSTRAP_SERVERS", ""),
+            os.getenv("CONTROL_API_URL", "http://127.0.0.1:8080"),
+            worker_identity(),
+            lifecycle,
+        )
+    elif brokers := os.getenv("KAFKA_BOOTSTRAP_SERVERS"):
         start = (
             partial(start_pool, effect_factory=effect_factory)
             if effect_factory is not None

@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"time"
 
+	"durable-agent-execution-engine/internal/partition"
 	"durable-agent-execution-engine/internal/state"
 	"durable-agent-execution-engine/internal/telemetry"
 )
 
 const schedulerIterationTimeout = 5 * time.Second
+const schedulerPageSize = 100
 
 type ServeOptions struct {
 	K6                      *K6Options
@@ -21,6 +23,20 @@ type ServeOptions struct {
 	LegacyShutdown          bool
 	LeaseTakeover           LeaseTakeoverHooks
 	ScanInterval            time.Duration
+	ObserveScheduler        func(SchedulerSettings)
+}
+
+type SchedulerSettings struct {
+	ScanMillis          int64    `json:"scan_ms"`
+	PageSize            int      `json:"page_size"`
+	IterationMillis     int64    `json:"iteration_ms"`
+	LeaseMillis         int64    `json:"ownership_lease_ms"`
+	DispatchMillis      int64    `json:"dispatch_lease_ms"`
+	WakeSources         []string `json:"wake_sources"`
+	WaitingApproval     bool     `json:"waiting_approval"`
+	TimeoutRetry        bool     `json:"timeout_retry"`
+	OwnershipPartitions uint64   `json:"ownership_partitions"`
+	ScanRule            string   `json:"scan_rule"`
 }
 
 // LeaseTakeoverHooks connects the tagged scheduler to lease-fencing boundaries.
@@ -58,6 +74,20 @@ func ServeWithOptions(ctx context.Context, store *state.Store, namespace string,
 	if scanInterval <= 0 {
 		scanInterval = 500 * time.Millisecond
 	}
+	if options.ObserveScheduler != nil {
+		wakes := []string{"ticker"}
+		if wake != nil {
+			wakes = append(wakes, "kafka_event_ingestor")
+		}
+		approval, timeoutRetry := store.RuntimeRepairModes()
+		options.ObserveScheduler(SchedulerSettings{
+			ScanMillis: scanInterval.Milliseconds(), PageSize: schedulerPageSize,
+			IterationMillis: schedulerIterationTimeout.Milliseconds(), LeaseMillis: runner.LeaseTTL.Milliseconds(),
+			DispatchMillis: runner.AttemptLease.Milliseconds(), WakeSources: wakes,
+			WaitingApproval: approval, TimeoutRetry: timeoutRetry, OwnershipPartitions: partition.PartitionCount,
+			ScanRule: "namespace:keyset/workflow_id:active_or_pending_wakeup_or_cancel",
+		})
+	}
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 	for {
@@ -67,7 +97,7 @@ func ServeWithOptions(ctx context.Context, store *state.Store, namespace string,
 		default:
 		}
 		scanCtx, scanCancel := context.WithTimeout(ctx, schedulerIterationTimeout)
-		ids, err := store.RuntimeWork(scanCtx, namespace, cursor, 100)
+		ids, err := store.RuntimeWork(scanCtx, namespace, cursor, schedulerPageSize)
 		scanCancel()
 		if err != nil {
 			slog.Warn("scheduler repair scan failed", "error", err)
@@ -89,7 +119,7 @@ func ServeWithOptions(ctx context.Context, store *state.Store, namespace string,
 					slog.Warn("scheduler pass failed", "workflow_id", id, "error", runErr)
 				}
 			}
-			if len(ids) < 100 {
+			if len(ids) < schedulerPageSize {
 				cursor = ""
 			}
 		}

@@ -372,7 +372,7 @@ func TestJ2MaximumPrecommitFitsBound(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	begin := time.Now()
-	_, err := commitJ2Plan(w, func() error { return nil }, plan, slots, result.ScheduleSHA256, start, clock)
+	_, err := commitJ2Plan(w, func() error { return nil }, plan, slots, result, start, clock)
 	runtime.ReadMemStats(&after)
 	if err != nil || len(slots) != j2DispatchMax || w.bytes > j2PrecommitBytes || w.bytes == 0 {
 		t.Fatalf("invalid bounded precommit: bytes %d, err %v", w.bytes, err)

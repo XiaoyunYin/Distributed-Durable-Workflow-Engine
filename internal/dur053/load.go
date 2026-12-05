@@ -24,6 +24,8 @@ import (
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9-]{1,64}$`)
 
+const pureArm = "pure"
+
 type Config struct {
 	BearerTokenFile string
 	URL             string
@@ -47,7 +49,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid URL or schedule exceeds 72 hours")
 	}
 	switch c.Arm {
-	case "short", "medium", "long", "cpu":
+	case "short", "medium", "long", "cpu", pureArm:
 	default:
 		return fmt.Errorf("invalid arm")
 	}
@@ -59,6 +61,9 @@ func Offset(i int, rate float64) time.Duration {
 	return time.Duration(float64(i) * float64(time.Second) / rate)
 }
 func Activity(i int, arm string) string {
+	if arm == pureArm {
+		return "pure.echo"
+	}
 	if arm == "cpu" {
 		return "dur053.cpu"
 	}
@@ -77,8 +82,11 @@ func Prepare(ctx context.Context, store *state.Store, c Config) error {
 		return err
 	}
 	names := []string{"dur048.sleep", "pure.echo", "pure.add"}
-	if c.Arm == "cpu" {
+	switch c.Arm {
+	case "cpu":
 		names = []string{"dur053.cpu"}
+	case pureArm:
+		names = []string{"pure.echo"}
 	}
 	for _, name := range names {
 		graph, _ := json.Marshal(map[string]any{"entry": name, "nodes": []map[string]string{{"id": name, "kind": "activity", "next": "done"}, {"id": "done", "kind": "success"}}})

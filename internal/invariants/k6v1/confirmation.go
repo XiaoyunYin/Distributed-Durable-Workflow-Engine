@@ -37,6 +37,11 @@ type ControlPod struct {
 // value requires absence from the registered PodSpec.
 var controlLegacyEnv = map[string]string{
 	"RUNTIME_J9A_STAGE_TIMINGS":     "0",
+	"RUNTIME_J6_CLAIM_BEFORE_ACK":   "",
+	"RUNTIME_J6_CONFIG":             "",
+	"RUNTIME_J6_KILL_AT_ACK_FILE":   "",
+	"RUNTIME_J6_RELAY_SCOPE":        "",
+	"RUNTIME_J6_TASK_TRANSPORT":     "",
 	"J4_PROVIDER_RESILIENCE":        "0",
 	"J4_RECORDED_LLM_ACTIVITY":      "0",
 	"RUNTIME_PUBLIC_API_AUTH":       "0",

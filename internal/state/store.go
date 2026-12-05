@@ -97,6 +97,10 @@ func newFromURLConfig(ctx context.Context, databaseURL string, maxConns int32, r
 	if err != nil {
 		return nil, err
 	}
+	j6ClaimWitness, err := j6ClaimWitnessFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database URL: %w", err)
@@ -152,9 +156,11 @@ func newFromURLConfig(ctx context.Context, databaseURL string, maxConns int32, r
 			return nil, fmt.Errorf("lease nonce migration %d is required", leaseNonceMigration)
 		}
 	}
-	return NewWithOptions(pool, StoreOptions{RecordLeaseAcquisitions: ledgerSetting == "1",
+	store := NewWithOptions(pool, StoreOptions{RecordLeaseAcquisitions: ledgerSetting == "1",
 		DUR050Admission: admissionConfig, DUR050TransactionTimings: dur050TransactionTimings,
-		TimeoutRetryPolicy: timeoutRetryPolicy}), nil
+		TimeoutRetryPolicy: timeoutRetryPolicy})
+	store.j6ClaimWitness = j6ClaimWitness
+	return store, nil
 }
 
 func NewID() string {
@@ -1442,6 +1448,14 @@ func (s *Store) ClaimAttempt(ctx context.Context, input ClaimInput) (ClaimResult
 		if input.ExpectedAttempt != 0 && existingNumber != input.ExpectedAttempt {
 			return ClaimResult{}, ErrAttemptNotCurrent
 		}
+		if s.j6ClaimWitness {
+			if existingWorker == nil || *existingWorker != input.WorkerID {
+				return ClaimResult{}, ErrStaleClaim
+			}
+			if err := checkJ6ClaimWitness(ctx, tx, input, existingNumber, *existingToken); err != nil {
+				return ClaimResult{}, err
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return ClaimResult{}, err
 		}
@@ -1501,6 +1515,11 @@ func (s *Store) ClaimAttempt(ctx context.Context, input ClaimInput) (ClaimResult
 		input.WorkflowID, input.NodeID, input.Iteration, attemptNumber, token, input.WorkerID, input.RequestID,
 		durationSeconds(attemptLease)).Scan(&heartbeatDeadline); err != nil {
 		return ClaimResult{}, fmt.Errorf("claim attempt: %w", err)
+	}
+	if s.j6ClaimWitness {
+		if err := appendJ6ClaimWitness(ctx, tx, input, attemptNumber, token); err != nil {
+			return ClaimResult{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return ClaimResult{}, err

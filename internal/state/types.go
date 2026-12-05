@@ -112,6 +112,7 @@ type Store struct {
 	dur050TransactionTimings bool
 	k6Approval               bool
 	timeoutRetryPolicy       bool
+	j6ClaimWitness           bool
 }
 
 // StoreOptions contains opt-in runtime behavior and optional
