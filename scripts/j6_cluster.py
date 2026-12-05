@@ -14,9 +14,11 @@ import ssl
 import subprocess
 import threading
 import time
+import traceback
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from dur053_k3 import TRANSIENT_PULL_ERROR, configure_calico, lock_addon_images
@@ -266,6 +268,44 @@ def tail(raw, limit=TAIL_BYTES, *, cut=False, dropped=0):
 def bounded(text, limit=STOP_CHARS):
     text = scrub(text)
     return text if len(text) <= limit else f"{text[:limit]}...[{len(text) - limit} chars omitted]"
+
+
+UNEXPECTED_MESSAGE_CHARS = 1000
+
+
+def deliberate_stop(error):
+    """A stop the job raises on purpose, whose own text already says what happened."""
+    if isinstance(error, (InterruptedError, StopRequested, subprocess.TimeoutExpired)):
+        return True
+    return isinstance(error, ValueError) and (
+        type(error) is ValueError or type(error).__module__.startswith("j6_")
+    )
+
+
+def innermost_frame(error):
+    """`file:line in function` of the innermost repository frame of a raised exception."""
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        try:
+            where = Path(frame.filename).resolve().relative_to(ROOT)
+        except ValueError:
+            continue
+        return f"{where.as_posix()}:{frame.lineno} in {frame.name}"
+    return "no repository frame" if error.__traceback__ else "no traceback"
+
+
+def stop_text(error):
+    """The stop reason for a job failure: one scrubbed, bounded first line for any bug.
+
+    A deliberate J6 stop keeps its own text. Anything else (a `KeyError` from a field a
+    pod does not carry yet, say) would print only its message, so it names its type and
+    the innermost repository frame, e.g. `KeyError 'containerID' at scripts/x.py:41 in f`.
+    """
+    if deliberate_stop(error):
+        return bounded(error)
+    message = clip(" ".join(str(error).split()), UNEXPECTED_MESSAGE_CHARS)
+    name = type(error).__name__
+    head = f"{name} {message}" if message else name
+    return bounded(f"{head} at {innermost_frame(error)}")
 
 
 def command_text(what, args_text, stdout, stderr):
@@ -598,10 +638,7 @@ class Terminations:
 
     def follow(self, pods):
         with self.lock:
-            self.known = {
-                (p["metadata"]["uid"], p["status"]["containerStatuses"][0]["containerID"]): None
-                for p in pods
-            }
+            self.known = dict.fromkeys(pod_ids(pods))
             self.reasons = {}
 
     def reason(self, uid, cid):
@@ -733,6 +770,34 @@ POD_LISTING = (
     r'{.status.containerStatuses[*].ready}{"\t"}{.status.containerStatuses[*].restartCount}'
     r'{"\n"}{end}'
 )
+
+
+def pod_id(p):
+    """`(pod uid, container ID)`, or None while the container has not started.
+
+    The API omits `containerID` for a container still being created (ContainerCreating),
+    so a status without one, or an empty one, means "not started yet", not a bug.
+    """
+    statuses = (p.get("status") or {}).get("containerStatuses") or []
+    container = statuses[0].get("containerID") if statuses else None
+    return (p["metadata"]["uid"], container) if container else None
+
+
+def pod_ids(pods):
+    """The identities of the pods whose container has started."""
+    return {identity for identity in map(pod_id, pods) if identity is not None}
+
+
+class ContainerNotStarted(ValueError):
+    """A step that needs a started container met one that has no container ID yet."""
+
+
+def started_pod_id(p):
+    identity = pod_id(p)
+    if identity is None:
+        name = p["metadata"].get("name", p["metadata"]["uid"])
+        raise ContainerNotStarted(f"J6 container of pod {clip(name, 80)} has no container ID yet")
+    return identity
 
 
 def clip(value, limit):

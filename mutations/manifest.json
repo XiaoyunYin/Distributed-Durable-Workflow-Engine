@@ -32251,6 +32251,186 @@
       ],
       "expected": "J6 cap stop packet dropped the death proofs",
       "requires_database": false
+    },
+    {
+      "id": "j6-r554-pod-id-unstarted-gets-identity",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "    return (p[\"metadata\"][\"uid\"], container) if container else None",
+      "new": "    return (p[\"metadata\"][\"uid\"], container)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_container_without_an_id_is_not_started_for_every_reader"
+      ],
+      "expected": "J6 gave a container without an ID an identity",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-pod-ids-keeps-unstarted",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "if identity is not None}",
+      "new": "if True}",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_container_without_an_id_is_not_started_for_every_reader"
+      ],
+      "expected": "J6 counted an unstarted pod",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-follow-keeps-unstarted",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "self.known = dict.fromkeys(pod_ids(pods))",
+      "new": "self.known = dict.fromkeys(map(pod_id, pods))",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_container_without_an_id_is_not_started_for_every_reader"
+      ],
+      "expected": "J6 followed an unstarted pod",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-hosted-containers-strict",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "    return pod_ids(pods)",
+      "new": "    return {started_pod_id(p) for p in pods}",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_container_without_an_id_is_not_started_for_every_reader"
+      ],
+      "expected": "has no container ID yet",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-readiness-witness-strict",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "if pod_ids(observer.get(\"pods\")[\"value\"]) != pod_ids(pods):",
+      "new": "if {started_pod_id(p) for p in observer.get(\"pods\")[\"value\"]} != pod_ids(pods):",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_replacement_readiness_poll_survives_a_container_still_being_created"
+      ],
+      "expected": "has no container ID yet",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-stop-text-drops-frame",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "return bounded(f\"{head} at {innermost_frame(error)}\")",
+      "new": "return bounded(head)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_an_unexpected_exception_stop_names_its_type_and_the_repository_frame"
+      ],
+      "expected": "J6 stop text lacks the exception type or location",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-stop-frame-outermost",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "for frame in reversed(traceback.extract_tb(error.__traceback__)):",
+      "new": "for frame in traceback.extract_tb(error.__traceback__):",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_an_unexpected_exception_stop_names_its_type_and_the_repository_frame"
+      ],
+      "expected": "J6 stop text lacks the frame",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-stop-text-multiline",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "message = clip(\" \".join(str(error).split()), UNEXPECTED_MESSAGE_CHARS)",
+      "new": "message = clip(str(error), UNEXPECTED_MESSAGE_CHARS)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_stop_text_of_an_unexpected_exception_is_one_bounded_scrubbed_line"
+      ],
+      "expected": "J6 unexpected stop text spans lines",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-job-stop-bare-message",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "self.stop = report[\"stop\"] = stop_text(error)",
+      "new": "self.stop = report[\"stop\"] = bounded(error)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_job_records_the_frame_of_an_unexpected_exception_as_its_stop"
+      ],
+      "expected": "J6 job stop lacks the exception type or location",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r554-equivalence-id-unchecked",
+      "kind": "behavioral",
+      "file": "scripts/j6_equivalence.py",
+      "old": "require(c.get(\"containerID\"), \"CONTAINER_ID_MISSING\"",
+      "new": "require(True, \"CONTAINER_ID_MISSING\"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_equivalence.py::test_collector_rejects_a_container_without_an_id_with_a_typed_reason"
+      ],
+      "expected": "KeyError",
+      "requires_database": false
     }
   ]
 }

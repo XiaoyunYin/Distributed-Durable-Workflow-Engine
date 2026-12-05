@@ -182,3 +182,30 @@ def test_collector_does_not_mix_pod_generations(monkeypatch):
     )
     with pytest.raises(EvidenceError, match="POD_GENERATION_CHANGED"):
         gate.collect("ctx", "ns", "fixture", "kafka", "exec", {})
+
+
+def test_collector_rejects_a_container_without_an_id_with_a_typed_reason(monkeypatch):
+    import json
+
+    pod = {
+        "metadata": {
+            "uid": "u1",
+            "name": "relay",
+            "labels": {gate.ROLE_LABEL: "task"},
+            "annotations": {"j6.durable-agent/container": "runtime"},
+        },
+        "spec": {"containers": [{"name": "runtime", "image": f"engine@{IMAGE}", "resources": {}}]},
+        "status": {
+            "containerStatuses": [
+                {"name": "runtime", "imageID": IMAGE, "restartCount": 0, "ready": True}
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        gate.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(stdout=json.dumps({"metadata": {}, "items": [pod]})),
+    )
+    with pytest.raises(EvidenceError, match="CONTAINER_ID_MISSING") as caught:
+        gate.collect("ctx", "ns", "fixture", "kafka", "exec", {})
+    assert caught.value.identity == ("u1", "runtime")

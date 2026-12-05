@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 from j2_offline import clock_evidence
 from j2_schedule import timestamp
-from j6_cluster import clip, wait_for
+from j6_cluster import clip, pod_ids, started_pod_id, wait_for
 from j6_overlay import CONSUMERS, ROLE, encode, sha
 from j6_plan import DEATH_SCHEMA, DEATH_TEXT_CHARS, SECOND, require
 from j6_verify import DUPLICATE, STALE, bracket, key, stamp
@@ -34,11 +34,6 @@ def lines(path):
         for line in path.read_bytes().splitlines(keepends=True)
         if line.endswith(b"\n")
     ]
-
-
-def pod_id(p):
-    meta, status = p["metadata"], p["status"]["containerStatuses"][0]
-    return meta["uid"], status["containerID"]
 
 
 def pod_name(p):
@@ -171,9 +166,9 @@ def sleep_until(target):
 
 
 def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
-    initial = {pod_id(p) for p in observer.get("pods", timeout=0.8)["value"]}
+    initial = pod_ids(observer.get("pods", timeout=0.8)["value"])
     require(
-        initial == {pod_id(p) for p in pods} or self_exit in {uid for uid, _ in initial},
+        initial == {started_pod_id(p) for p in pods} or self_exit in {uid for uid, _ in initial},
         "J6 witness could not bind original consumer generations",
     )
 
@@ -192,7 +187,7 @@ def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
                     cid.split("//")[1],
                     timeout=4,
                 )
-                for uid, cid in map(pod_id, pods)
+                for uid, cid in map(started_pod_id, pods)
                 if uid != self_exit
             ]
             scale.result()
@@ -209,7 +204,7 @@ def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
     reader = getattr(cluster, "node_reader", None)
 
     def death():
-        for uid, cid in map(pod_id, pods):
+        for uid, cid in map(started_pod_id, pods):
             if uid not in proofs:
                 row = rows[uid]
                 row["attempts"] += 1
@@ -263,7 +258,7 @@ def death_record(pods, self_exit):
                 "attempts": 0,
                 "found": False,
             }
-            for uid, cid in map(pod_id, pods)
+            for uid, cid in map(started_pod_id, pods)
         ],
     }
 
@@ -337,11 +332,12 @@ def clean_outage(claims, death, restart, original, replacements):
 
 def readiness(arm, observer, pods, worker_paths):
     if len(pods) != 2 or any(
-        not p["status"].get("containerStatuses") or not p["status"]["containerStatuses"][0]["ready"]
+        not p["status"].get("containerStatuses")
+        or not p["status"]["containerStatuses"][0].get("ready")
         for p in pods
     ):
         return None
-    if {pod_id(p) for p in observer.get("pods")["value"]} != {pod_id(p) for p in pods}:
+    if pod_ids(observer.get("pods")["value"]) != pod_ids(pods):
         return None
     workers = {pod_name(p): p["metadata"]["uid"] for p in pods}
     if arm == "pg":

@@ -1746,7 +1746,7 @@ def test_setup_failure_after_a_build_reads_back_as_a_failed_packet(
 ):
     reason = "J6 kind node creation failed"
     job = failing_setup(monkeypatch, tmp_path / "a", registration, reason)
-    campaign, summary = results.read_packet(finish(job, monkeypatch, RuntimeError(reason)))
+    campaign, summary = results.read_packet(finish(job, monkeypatch, ValueError(reason)))
     assert campaign["status"] == "FAIL" and campaign["stop"] == reason and summary == []
     assert campaign["images"] == BUILT
     report = results.results([(campaign, summary)])
@@ -1759,7 +1759,7 @@ def test_setup_failure_after_a_build_reads_back_as_a_failed_packet(
     stream = b"".join(hashlib.sha256(bytes([i % 251, i // 251])).digest() for i in range(12_000))
     (job.path / "samples.bin").write_bytes(stream)
     with pytest.raises(ValueError, match="compressed evidence budget stop"):
-        finish(job, monkeypatch, RuntimeError(reason))
+        finish(job, monkeypatch, ValueError(reason))
     campaign, summary = results.read_packet(tmp_path / "b" / "j6.zip")
     assert campaign["status"] == "FAIL" and summary == []
     assert campaign["stop"] == "J6 compressed evidence budget stop"
@@ -2595,14 +2595,14 @@ def test_a_job_without_a_setup_failure_writes_no_setup_diagnostics(
     monkeypatch, tmp_path, registration
 ):
     job = failing_setup(monkeypatch, tmp_path, registration, "J6 kind node creation failed")
-    archive = finish(job, monkeypatch, RuntimeError("J6 kind node creation failed"))
+    archive = finish(job, monkeypatch, ValueError("J6 kind node creation failed"))
     with zipfile.ZipFile(archive) as packed:
         assert not [n for n in packed.namelist() if n.endswith("setup-diagnostics.json")]
 
 
 def test_the_stop_reason_is_bounded_wherever_it_is_recorded(monkeypatch, tmp_path, registration):
     job = failing_setup(monkeypatch, tmp_path / "a", registration, "J6 stop")
-    huge = RuntimeError("first line\n" + "x" * 50_000)
+    huge = ValueError("first line\n" + "x" * 50_000)
     campaign, summary = results.read_packet(finish(job, monkeypatch, huge))
     assert len(campaign["stop"]) <= cluster_module.STOP_CHARS + 40, "J6 stop reason was unbounded"
     assert "chars omitted" in campaign["stop"] and job.stop == campaign["stop"]
@@ -2964,7 +2964,7 @@ def test_the_teardown_error_is_scrubbed_in_every_hosted_sink(monkeypatch, tmp_pa
     secret = cluster_module.register_secret("z" + "9a4" * 8)
     dsn = f"postgres://u:{secret}@h/db"
     job.cluster.teardown = lambda: {"verified": False, "errors": [f"teardown {dsn}"]}
-    archive = finish(job, monkeypatch, RuntimeError(f"stop {dsn} {representations(secret)['hex']}"))
+    archive = finish(job, monkeypatch, ValueError(f"stop {dsn} {representations(secret)['hex']}"))
     campaign, _summary = results.read_packet(archive)
     assert no_material(campaign["stop"], secret) and "stop" in campaign["stop"]
     with zipfile.ZipFile(archive) as packed:
@@ -3195,7 +3195,7 @@ def test_a_diagnostics_write_failure_never_blocks_teardown_or_the_packet(
         monkeypatch.setattr(hosted.os, "replace", replace)
     else:
         job.cluster.setup_diagnostics = {"schema": object()}
-    archive = finish(job, monkeypatch, RuntimeError("the original setup failure"))
+    archive = finish(job, monkeypatch, ValueError("the original setup failure"))
     assert job.cluster.events[-1] == "teardown"
     campaign, _summary = results.read_packet(archive)
     assert campaign["status"] == "FAIL" and "the original setup failure" in campaign["stop"]
@@ -4320,7 +4320,7 @@ def restarted_job(monkeypatch, tmp_path, registration, **options):
 
 def test_a_restart_is_in_the_packet_and_the_stop_text(monkeypatch, tmp_path, registration):
     job, cluster, _ = restarted_job(monkeypatch, tmp_path, registration)
-    error = RuntimeError("RUNNING_POD_IDENTITY: ('kafka', 'witness', 51521225)")
+    error = ValueError("RUNNING_POD_IDENTITY: ('kafka', 'witness', 51521225)")
     campaign, summary = results.read_packet(finish(job, monkeypatch, error))
     assert campaign["status"] == "FAIL"
     lines = campaign["stop"].split("\n")
@@ -4351,7 +4351,7 @@ def test_restart_evidence_is_not_captured_before_a_cluster_exists(
 ):
     job, _, seen = restarted_job(monkeypatch, tmp_path, registration)
     job.cluster.namespace = None
-    campaign, _ = results.read_packet(finish(job, monkeypatch, RuntimeError("J6 pod identity")))
+    campaign, _ = results.read_packet(finish(job, monkeypatch, ValueError("J6 pod identity")))
     assert not seen and campaign["stop"] == "J6 pod identity"
     assert not (job.path / "pod-restarts.json").exists()
 
@@ -4376,7 +4376,7 @@ def test_a_failing_restart_capture_never_blocks_teardown_or_the_packet(
         raise OSError("kubectl vanished")
 
     job.cluster.restart_evidence = broken
-    campaign, _ = results.read_packet(finish(job, monkeypatch, RuntimeError("J6 pod identity")))
+    campaign, _ = results.read_packet(finish(job, monkeypatch, ValueError("J6 pod identity")))
     assert campaign["status"] == "FAIL" and campaign["stop"] == "J6 pod identity"
     assert "kubectl vanished" in campaign["restart_evidence_error"]
     assert "teardown" in job.cluster.events
@@ -4942,7 +4942,7 @@ def test_the_death_proof_record_is_kept_on_a_failed_run_and_read_back(
     job = failing_setup(monkeypatch, tmp_path, registration, "J6 bounded wait expired: death")
     job.cluster.death_proofs = sample_deaths()
     campaign, _ = results.read_packet(
-        finish(job, monkeypatch, RuntimeError("J6 bounded wait expired: death"))
+        finish(job, monkeypatch, ValueError("J6 bounded wait expired: death"))
     )
     assert campaign["status"] == "FAIL"
     with zipfile.ZipFile(job.args.output.parent / "j6.zip") as packed:
@@ -5047,3 +5047,157 @@ def test_the_cap_stop_packet_keeps_the_death_proofs(tmp_path, monkeypatch, regis
     assert "death-proofs.json" in members, "J6 cap stop packet dropped the death proofs"
     assert "samples.bin" not in members
     assert results.read_packet(tmp_path / "packet.zip")[0]["status"] == "FAIL"
+
+
+def creating_pod(name, uid):
+    """A pod whose container is being created: a status row exists, `containerID` does not."""
+    return {
+        "metadata": {"name": name, "uid": uid},
+        "status": {
+            "containerStatuses": [
+                {"name": "consumer", "ready": False, "state": {"waiting": {"reason": "x"}}}
+            ]
+        },
+    }
+
+
+def ready_pod(name, uid):
+    pod = consumer_pod(name, uid)
+    pod["status"]["containerStatuses"][0].update(name="consumer", ready=True)
+    return pod
+
+
+def test_a_container_without_an_id_is_not_started_for_every_reader():
+    unstarted = "J6 gave a container without an ID an identity"
+    assert cluster_module.pod_id(creating_pod("a", "a" * 36)) is None, unstarted
+    empty = creating_pod("a", "a" * 36)
+    empty["status"]["containerStatuses"][0]["containerID"] = ""
+    assert cluster_module.pod_id(empty) is None, unstarted
+    pending = {"metadata": {"uid": "u"}, "status": {"phase": "Pending"}}
+    assert cluster_module.pod_id(pending) is None, unstarted
+    started = ready_pod("b", "b" * 36)
+    assert cluster_module.pod_id(started) == ("b" * 36, "containerd://" + "b" * 64)
+    pods = [creating_pod("a", "a" * 36), started]
+    assert hosted.containers(pods) == {cluster_module.pod_id(started)}, (
+        "J6 counted an unstarted pod"
+    )
+    # The strict form is typed and names the pod; only identity-needing steps use it.
+    with pytest.raises(cluster_module.ContainerNotStarted, match="pod a has no container ID"):
+        cluster_module.started_pod_id(pods[0])
+    assert cluster_module.started_pod_id(started) == cluster_module.pod_id(started)
+    # The kill, the death proof and the original-pod follow never see a creating pod.
+    reader = cluster_module.Terminations.__new__(cluster_module.Terminations)
+    reader.lock, reader.known, reader.reasons = threading.Lock(), {}, {}
+    reader.follow(pods)
+    assert set(reader.known) == {cluster_module.pod_id(started)}, "J6 followed an unstarted pod"
+
+
+def test_the_replacement_readiness_poll_survives_a_container_still_being_created():
+    uids = ["c" * 36, "d" * 36]
+    names = ["consumer-c", "consumer-d"]
+    final = [ready_pod(n, u) for n, u in zip(names, uids, strict=True)]
+    creating = [creating_pod(names[0], uids[0]), creating_pod(names[1], uids[1])]
+    # (pods the cluster lists, pods the witness lists): still creating, a lagging witness
+    # that has not seen the second container start, then both ready and agreed.
+    polls = iter(
+        [
+            (creating, creating),
+            (final, [final[0], creating[1]]),
+            (final, final),
+        ]
+    )
+
+    class Witness:
+        def __init__(self, listed):
+            self.listed = listed
+
+        def get(self, operation, **query):
+            if operation == "pods":
+                return {"value": self.listed}
+            if operation == "probe":
+                lane = query["lane"]
+                worker = f"{names[lane // 4]}:0"
+                return {
+                    "value": {
+                        "pod_uid": uids[lane // 4],
+                        "worker_id": worker,
+                        "lane": lane,
+                        "slot": lane // 2,
+                    }
+                }
+            return {"value": "clock"}
+
+    seen = []
+
+    def poll():
+        pods, listed = next(polls)
+        found = observe.readiness("pg", Witness(listed), pods, [])
+        seen.append(found)
+        return (pods, found) if found else None
+
+    pods, found = cluster_module.wait_for(poll, time.monotonic() + 5, interval=0, label="ready")
+    assert [bool(row) for row in seen] == [False, False, True], "J6 readiness did not wait"
+    assert found["pods"] == dict(zip(names, uids, strict=True))
+    assert hosted.containers(pods) == {cluster_module.pod_id(p) for p in final}
+
+
+def test_an_unexpected_exception_stop_names_its_type_and_the_repository_frame():
+    def pod_without_an_id():
+        return {"status": {}}["status"]["containerID"]
+
+    with pytest.raises(KeyError) as caught:
+        pod_without_an_id()
+    text = cluster_module.stop_text(caught.value)
+    first = text.split("\n", 1)[0]
+    assert first.startswith("KeyError 'containerID' at tests/test_j6_hosted.py:"), (
+        "J6 stop text lacks the exception type or location"
+    )
+    assert first.endswith(" in pod_without_an_id") and text == first, "J6 stop text lacks the frame"
+    # A real J6 stop keeps its own text, and a bug away from a repository frame says so.
+    assert cluster_module.stop_text(ValueError("J6 stop\nsecond")) == "J6 stop\nsecond"
+    assert cluster_module.stop_text(KeyError("x")).endswith("at no traceback"), (
+        "J6 invented a frame"
+    )
+
+
+def test_the_stop_text_of_an_unexpected_exception_is_one_bounded_scrubbed_line():
+    secret = cluster_module.register_secret("q" + "7c1" * 8)
+    dsn = f"postgres://u:{secret}@h/db"
+
+    def explode():
+        raise RuntimeError(f"connect {dsn} {representations(secret)['hex']}\nsecond " + "x" * 5000)
+
+    with pytest.raises(RuntimeError) as caught:
+        explode()
+    text = cluster_module.stop_text(caught.value)
+    assert "\n" not in text, "J6 unexpected stop text spans lines"
+    assert no_material(text, secret), "J6 unexpected stop text kept a credential"
+    assert text.startswith("RuntimeError connect ") and text.endswith(" in explode")
+    assert len(text) < cluster_module.UNEXPECTED_MESSAGE_CHARS + 200, "J6 stop text unbounded"
+
+
+def test_the_job_records_the_frame_of_an_unexpected_exception_as_its_stop(
+    monkeypatch, tmp_path, registration
+):
+    job, _campaign = job_fixture(monkeypatch, tmp_path, registration)
+    record = evidence(registration)["image-build.json"]
+    job.cluster.build = lambda head, recipe: (dict(BUILT), record)
+
+    def setup(images, head):
+        hosted.containers([{"metadata": {"uid": "u"}, "status": {"containerStatuses": [{}]}}])
+        return {"status": {}}["status"]["containerID"]
+
+    job.cluster.setup = setup
+    with pytest.raises(KeyError) as caught:
+        job.run()
+    campaign, _ = results.read_packet(finish(job, monkeypatch, caught.value))
+    assert campaign["status"] == "FAIL"
+    assert campaign["stop"].startswith("KeyError 'containerID' at tests/test_j6_hosted.py:"), (
+        "J6 job stop lacks the exception type or location"
+    )
+    assert campaign["stop"].endswith(" in setup"), "J6 job stop lacks the frame"
+    assert all(
+        row["reason"].startswith("KeyError 'containerID'")
+        for row in campaign["cell_ledger"].values()
+        if row["reason"]
+    )

@@ -24,11 +24,14 @@ from j6_cluster import (
     Cluster,
     bounded,
     command,
+    pod_ids,
     redact,
     redact_tree,
     register_secret,
     render_diagnostics,
     restart_summary,
+    started_pod_id,
+    stop_text,
     wait_for,
 )
 from j6_equivalence import DB, ROLE_LABEL, SWITCHES, check_arm, collect, compare
@@ -47,7 +50,6 @@ from j6_observe import (
     kill_consumers,
     lines,
     obligations,
-    pod_id,
     pod_name,
     quiet_state,
     readiness,
@@ -174,7 +176,7 @@ def pod_rows(cluster):
 
 
 def containers(pods):
-    return {pod_id(p) for p in pods if p["status"].get("containerStatuses")}
+    return pod_ids(pods)
 
 
 def pair_evidence(left, right):
@@ -828,7 +830,7 @@ print(json.dumps(result))
                     )
 
                 h = wait_for(hook, origin_mono + 40, interval=0.05, label="kill-at-ack hook")
-                (uid,) = [pod_id(p)[0] for p in original_pods if pod_name(p) == h["worker"]]
+                (uid,) = [started_pod_id(p)[0] for p in original_pods if pod_name(p) == h["worker"]]
                 killed, death = kill_consumers(
                     cluster, observer, original_pods, None, self_exit=uid
                 )
@@ -1099,7 +1101,7 @@ print(json.dumps(result))
                     rows, permits, tables, run["death"], run["restarted"], arm["arm"]
                 )
                 write(output / "kill-at-ack-chain.json", chain)
-            pods = {pod_id(p): p for p in run["original"] + run["replacement"]}
+            pods = {started_pod_id(p): p for p in run["original"] + run["replacement"]}
             self.run_checker(
                 state,
                 output,
@@ -1226,7 +1228,7 @@ print(json.dumps(result))
         if error:
             # Command failures carry their own bounded, redacted argument and output
             # tails, so this text is what the job log, results.md and the ledger show.
-            self.stop = report["stop"] = bounded(error)
+            self.stop = report["stop"] = stop_text(error)
         if self.receipt:
             report["qualification_campaign_id"] = self.receipt["campaign_id"]
         try:

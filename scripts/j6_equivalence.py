@@ -322,13 +322,19 @@ def collect(context, namespace, selector, arm, execution_id, observations, sibli
             }
         )
 
+    def container_id(pod, c):
+        # Only after readiness: a container without an ID has not started, so the
+        # generation cannot be compared and the arm is invalid, with a typed reason.
+        require(c.get("containerID"), "CONTAINER_ID_MISSING", (pod["metadata"]["uid"], c["name"]))
+        return c["containerID"]
+
     def generation(data):
         return sorted(
             (
                 pod["metadata"]["uid"],
                 pod["metadata"].get("deletionTimestamp") or "",
                 sorted(
-                    (c["name"], c["containerID"], c["restartCount"], c["ready"])
+                    (c["name"], container_id(pod, c), c["restartCount"], c["ready"])
                     for c in pod["status"]["containerStatuses"]
                 ),
             )
