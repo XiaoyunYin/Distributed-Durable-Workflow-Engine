@@ -81,9 +81,13 @@ mutation reports are still available (CI retains them for 14 days).
 The seal's `build_scan` job reads the run, attempt-specific jobs and
 artifact metadata with the job's Actions read token. It requires each
 Linux/Bash and PowerShell shard's mutation and upload steps to succeed,
-checks the original artifact ZIP SHA-256 and report source SHA, then
-reconciles case IDs, kinds and counts against the candidate manifest and
-shard selection. An invalid, missing or expired report blocks the seal.
+checks the original artifact ZIP SHA-256, and requires each report's
+`git_commit` to match the candidate and `source_basis` to be
+`working-tree overlay` as emitted by hosted CI. It reconciles case IDs,
+kinds and counts against the committed candidate manifest and shard
+selection. Each case's `source_sha256` must match the SHA-256 of its
+committed source blob with line endings normalized to LF, as in the
+mutation runner. An invalid, missing or expired report blocks the seal.
 
 The seal contains the original ZIPs under `mutation-reports/` and
 `mutation-index.json`. To review the index, compare its candidate, tag
