@@ -31262,6 +31262,96 @@
       ],
       "expected": "inspecti\" in args for args in seen) >= 3",
       "requires_database": false
+    },
+    {
+      "id": "j6-r547-tcp-readiness",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "                    \"pg_isready\",\n",
+      "new": "                    \"true\",\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_postgres_readiness_needs_tcp_even_when_the_socket_answers"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r547-consecutive-successes",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "            return streak[0] >= READINESS_SUCCESSES\n",
+      "new": "            return passed\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_postgres_readiness_needs_consecutive_successes"
+      ],
+      "expected": "J6 readiness accepted a single success",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r547-smoke-post-setup-steps",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        [row[\"step\"] for row in cluster.setup_steps] == [*SETUP_STEPS, *POST_SETUP_STEPS]\n",
+      "new": "        [row[\"step\"] for row in cluster.setup_steps][: len(SETUP_STEPS)] == list(SETUP_STEPS)\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_skipping_the_post_setup_steps_fails_the_smoke"
+      ],
+      "expected": "J6 smoke accepted a missing post-setup step",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r547-smoke-runs-post-setup",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        post_setup(cluster)\n    except Exception as err:",
+      "new": "        pass\n    except Exception as err:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_smoke_runs_the_post_setup_database_operations_and_records_each_step"
+      ],
+      "expected": "did not run every post-setup step",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r547-smoke-keeps-post-setup-diagnostics",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        keep_diagnostics(cluster, err)\n        raise",
+      "new": "        raise",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_failing_post_setup_step_leaves_a_diagnosable_failed_smoke"
+      ],
+      "expected": "report[\"setup_diagnostics\"]",
+      "requires_database": false
     }
   ]
 }

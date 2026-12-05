@@ -1814,12 +1814,25 @@ def smoke_run(monkeypatch, tmp_path, *, build=None, teardown=None, work_seconds=
 
     class FakeCluster:
         images = {}
+        setup_diagnostics = None
+        # The real step recorder, so the post-setup steps are recorded as a hosted run records them.
+        step = cluster_module.Cluster.step
 
         def __init__(self, *_args):
             seen["cluster"] = self
+            self.setup_steps = []
 
         def build(self, head, recipe):
             return build()
+
+        def reset_namespace(self):
+            seen.setdefault("order", []).append("reset-namespace")
+            return {}
+
+        def database(self, inventory, witness_password):
+            seen.setdefault("order", []).append("database")
+            seen.setdefault("databases", []).append((inventory, witness_password))
+            return {"database_oid": str(16384 + len(seen["databases"]))}
 
         def setup(self, images, head):
             return setup(self, images, head) if setup else None
@@ -2666,7 +2679,8 @@ def test_smoke_runs_the_shared_setup_and_records_every_step(monkeypatch, tmp_pat
     code, seen, report, _, calls = smoke_setup_run(monkeypatch, tmp_path, registration)
     assert code == 0 and report["status"] == "PASS", "J6 smoke did not pass its shared setup"
     assert calls == [("setup", SETUP_HEAD)]
-    assert [row["step"] for row in report["setup_steps"]] == list(smoke.SETUP_STEPS)
+    expected_steps = [*smoke.SETUP_STEPS, *smoke.POST_SETUP_STEPS]
+    assert [row["step"] for row in report["setup_steps"]] == expected_steps
     assert report["images"]["runtime"]["node_revision"] == SETUP_HEAD
     assert "setup_diagnostics" not in report and seen["teardown"] == 1
     # The fake cluster has no create_node, pull_images or prepare_tools: the smoke reaches
@@ -3438,3 +3452,234 @@ def test_application_images_must_be_known_to_the_cri_store(monkeypatch, tmp_path
     with pytest.raises(ValueError, match="bounded wait expired") as caught:
         cluster.pull_images(BUILT, SETUP_HEAD)
     assert "not in the CRI image store: " + BUILT["runtime"] in str(caught.value)
+
+
+# R547 ----------------------------------------------------------------------
+
+
+def pg_isready_call(args):
+    return args[:2] == ("docker", "exec") and "pg_isready" in args
+
+
+def socket_select(args, kwargs):
+    return "psql" in args and kwargs.get("input") == b"SELECT 1;"
+
+
+def test_postgres_readiness_needs_tcp_even_when_the_socket_answers(monkeypatch, tmp_path):
+    """The image's temporary init server answers on the Unix socket and refuses TCP."""
+
+    def script(args, _kwargs):
+        if pg_isready_call(args):
+            return completed(args, 2, b"127.0.0.1:5432 - no response")
+
+    monkeypatch.setattr(cluster_module, "READINESS_SECONDS", 1)
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    with pytest.raises(ValueError, match="bounded wait expired") as caught:
+        cluster.setup(BUILT, SETUP_HEAD)
+    text = str(caught.value)
+    assert "last PostgreSQL readiness error" in text and "no response" in text, (
+        "J6 readiness passed or lost its reason while TCP was refused"
+    )
+    assert not [args for args, kwargs in calls if socket_select(args, kwargs)], (
+        "J6 readiness ran the socket query while TCP was refused"
+    )
+    assert cluster.setup_steps[-1] == {
+        "step": "postgres-ready",
+        "status": "FAILED",
+        "seconds": cluster.setup_steps[-1]["seconds"],
+    }
+
+
+def test_postgres_readiness_passes_after_tcp_and_the_socket_both_answer(monkeypatch, tmp_path):
+    refused = {"left": 3}
+
+    def script(args, _kwargs):
+        if pg_isready_call(args) and refused["left"]:
+            refused["left"] -= 1
+            return completed(args, 2, b"no response")
+
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    cluster.setup(BUILT, SETUP_HEAD)
+    assert [row["step"] for row in cluster.setup_steps] == list(smoke.SETUP_STEPS)
+    assert cluster.setup_diagnostics is None
+    ready = [
+        ("tcp" if pg_isready_call(args) else "socket")
+        for args, kwargs in calls
+        if pg_isready_call(args) or socket_select(args, kwargs)
+    ]
+    # Three refusals, then two consecutive passes, each a TCP check and then the socket query.
+    assert ready == ["tcp"] * 3 + ["tcp", "socket", "tcp", "socket"]
+    probe = next(args for args, _ in calls if pg_isready_call(args))
+    assert probe == (
+        "docker",
+        "exec",
+        cluster.postgres,
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-p",
+        "5432",
+        "-U",
+        "durable",
+        "-d",
+        "postgres",
+    )
+
+
+def test_postgres_readiness_needs_consecutive_successes(monkeypatch, tmp_path):
+    """One lucky poll between failures is not readiness: a pass, a refusal, then two passes."""
+    answers = iter([0, 2, 0, 0])
+
+    def script(args, _kwargs):
+        if pg_isready_call(args):
+            return completed(args, next(answers), b"")
+
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    cluster.setup(BUILT, SETUP_HEAD)
+    assert sum(pg_isready_call(args) for args, _ in calls) == 4, (
+        "J6 readiness accepted a single success"
+    )
+
+
+def test_a_failing_socket_query_still_fails_readiness_after_tcp_answers(monkeypatch, tmp_path):
+    def script(args, kwargs):
+        if socket_select(args, kwargs):
+            return completed(args, 2, b"", b"socket-gone-marker")
+
+    monkeypatch.setattr(cluster_module, "READINESS_SECONDS", 1)
+    cluster, _ = setup_cluster(monkeypatch, tmp_path, script)
+    with pytest.raises(ValueError, match="socket-gone-marker"):
+        cluster.setup(BUILT, SETUP_HEAD)
+
+
+MIGRATION_VERSIONS = "\n".join(str(row["version"]) for row in overlay.migrations())
+
+
+def database_script(*, fail_reset=None):
+    """psql answers for `Cluster.database`, with a new database id per reset."""
+    seen = {"resets": 0}
+
+    def script(args, kwargs):
+        if not (args[:2] == ("docker", "exec") and "psql" in args):
+            return None
+        sql = (kwargs.get("input") or b"").decode()
+        if "DROP DATABASE" in sql:
+            seen["resets"] += 1
+            if fail_reset == seen["resets"]:
+                return completed(
+                    args,
+                    2,
+                    b"",
+                    b'psql: error: connection to server on socket "/var/run/postgresql/'
+                    b'.s.PGSQL.5432" failed: No such file or directory',
+                )
+        if "schema_migrations" in sql:
+            return completed(args, 0, MIGRATION_VERSIONS.encode() + b"\n")
+        if "count(*)" in sql:
+            return completed(args, 0, b"0\n" * 8)
+        if "pg_database" in sql:
+            return completed(args, 0, str(16384 + seen["resets"]).encode() + b"\n")
+        return None
+
+    return script, seen
+
+
+def real_smoke_run(monkeypatch, tmp_path, registration, script):
+    """`j6_smoke.main` over a real `Cluster` and a scripted process runner."""
+    record, inventory = smoke_inventory(registration)
+    recipe = planning.build_registration()  # reads git, which the scripted runner would answer
+    cluster, calls = setup_cluster(monkeypatch, tmp_path / "real", script)
+    monkeypatch.setattr(smoke, "build_registration", lambda: recipe)
+    cluster.build = lambda head, recipe: (dict(BUILT), record)
+    monkeypatch.setattr(
+        cluster, "pull_images", lambda images, head: cluster.images.update(inventory)
+    )
+    monkeypatch.setattr(smoke, "Cluster", lambda *_a: cluster)
+    monkeypatch.setattr(
+        smoke,
+        "subprocess",
+        SimpleNamespace(run=lambda *_a, **_k: SimpleNamespace(stdout=SETUP_HEAD + chr(10))),
+    )
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    output = tmp_path / "out" / "smoke.json"
+    code = smoke.main(
+        [
+            "--scratch",
+            str(tmp_path / "smoke-scratch"),
+            "--output",
+            str(output),
+            "--work-seconds",
+            "600",
+        ]
+    )
+    return code, json.loads(output.read_bytes()), cluster, calls
+
+
+def test_smoke_runs_the_post_setup_database_operations_and_records_each_step(
+    monkeypatch, tmp_path, registration
+):
+    script, seen = database_script()
+    code, report, cluster, calls = real_smoke_run(monkeypatch, tmp_path, registration, script)
+    assert report["status"] == "PASS" and code == 0, report.get("error")
+    assert [row["step"] for row in report["setup_steps"]] == [
+        *smoke.SETUP_STEPS,
+        *smoke.POST_SETUP_STEPS,
+    ]
+    assert {row["status"] for row in report["setup_steps"]} == {"ok"}
+    assert seen["resets"] == 2, "J6 smoke did not reset the arm database twice"
+    # Setup comes first, and nothing needs the broker or an engine pod.
+    run = next(i for i, (args, _) in enumerate(calls) if args[:2] == ("docker", "run"))
+    drops = [
+        i for i, (_, kwargs) in enumerate(calls) if b"DROP DATABASE" in (kwargs.get("input") or b"")
+    ]
+    assert len(drops) == 2 and run < drops[0] < drops[1]
+    after = [args for args, _ in calls[run + 1 :]]
+    assert not [args for args in after if kubectl_verb(args) or cluster.kafka in args]
+    assert not [args for args in after if args[:2] in (("docker", "run"), ("docker", "pull"))]
+    assert "setup_diagnostics" not in report
+
+
+def test_smoke_skipping_the_post_setup_steps_fails_the_smoke(monkeypatch, tmp_path, registration):
+    script, _ = database_script()
+    monkeypatch.setattr(smoke, "post_setup", lambda cluster: None)
+    code, report, _, _ = real_smoke_run(monkeypatch, tmp_path, registration, script)
+    assert code == 1 and report["status"] == "FAIL", "J6 smoke accepted a missing post-setup step"
+    assert "did not run every post-setup step" in report["error"]
+
+
+def test_a_failing_post_setup_step_leaves_a_diagnosable_failed_smoke(
+    monkeypatch, tmp_path, registration, capsys
+):
+    script, seen = database_script(fail_reset=1)
+    code, report, cluster, _ = real_smoke_run(monkeypatch, tmp_path, registration, script)
+    assert code == 1 and report["status"] == "FAIL"
+    steps = {row["step"]: row["status"] for row in report["setup_steps"]}
+    assert steps["postgres-ready"] == "ok" and steps["reset-namespace"] == "ok"
+    assert steps["database-reset"] == "FAILED" and "database-recreate" not in steps
+    assert "No such file or directory" in report["error"] and "psql" in report["error"]
+    diag = report["setup_diagnostics"]
+    assert diag["schema"] == planning.DIAGNOSTICS_SCHEMA and diag["error_type"] == "CommandError"
+    assert [row["name"] for row in diag["commands"]][-1] == "postgres-log"
+    assert {row["step"] for row in diag["steps"]} >= {"postgres-ready", "database-reset"}
+    assert report["cleanup"]["verified"], "J6 smoke did not tear down after a post-setup failure"
+    assert "--- postgres-log:" in capsys.readouterr().out
+    assert seen["resets"] == 1
+
+
+def test_a_runner_signal_during_a_post_setup_step_skips_the_probes(
+    monkeypatch, tmp_path, registration
+):
+    script, _ = database_script()
+    cluster_stop = smoke.SmokeStop("J6 smoke stopped by SIGTERM", diagnose=False)
+
+    def raising(args, kwargs):
+        if b"DROP DATABASE" in (kwargs.get("input") or b""):
+            raise cluster_stop
+        return script(args, kwargs)
+
+    code, report, _, _ = real_smoke_run(monkeypatch, tmp_path, registration, raising)
+    assert code == 1 and report["status"] == "FAIL"
+    assert "setup_diagnostics" not in report, "J6 smoke probed after a runner stop"
+    assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM"

@@ -5,7 +5,11 @@ bytes, pushes them to a job-local registry, and then runs the full
 `Cluster.setup()` that a hosted job runs: the checker build, the pinned kind
 node, the Calico apply and `calico-node` rollout, node Ready, the digest pulls
 through the `hosts.toml` and `ctr --hosts-dir` route, the sibling image pulls
-and PostgreSQL readiness. It checks that each pushed reference is one
+and PostgreSQL readiness. It then runs the first operations a hosted job
+performs on the database before an arm starts and that need neither Kafka nor
+the engine pods: the namespace reset and the arm database reset (drop, create,
+migrations, witness grants and the fresh-database checks), twice, so the second
+run takes the drop path. It checks that each pushed reference is one
 linux/amd64 image manifest (not an index), records the image IDs and the time
 of every setup step, and removes the registry, cluster and PostgreSQL. On a
 setup failure it keeps the same bounded diagnostics a hosted packet would. It
@@ -28,10 +32,11 @@ from j6_cluster import (
     StopRequested,
     bounded,
     redact_tree,
+    register_secret,
     render_diagnostics,
 )
-from j6_overlay import encode
-from j6_plan import PLATFORM_MANIFESTS, build_registration, require
+from j6_overlay import encode, migrations
+from j6_plan import DIAGNOSTICS_SCHEMA, PLATFORM_MANIFESTS, build_registration, require
 
 SCHEMA = "j6.build-smoke.v1"
 # The workflow job is capped at 35 minutes and the work budget is counted from the
@@ -41,8 +46,10 @@ SCHEMA = "j6.build-smoke.v1"
 # is under 10 minutes: the image build and push (about 70-100 s), the checker
 # build, the node and the pulls, the Calico rollout (bounded at 240 s) and node
 # Ready (120 s), the PostgreSQL and Kafka image pulls (180 s each at worst) and
-# PostgreSQL readiness (90 s). Work stops 26 minutes after the job started. The 9
-# minutes that remain are reserved, in the worst case, for what follows the work:
+# PostgreSQL readiness (90 s), then the two database resets (a few seconds each,
+# one `docker exec psql` per migration; about 40 s together). Work stops 26
+# minutes after the job started. The 9 minutes that remain are reserved, in the
+# worst case, for what follows the work:
 #   setup diagnostics after a deadline stop         90 s  (DIAGNOSTIC_BUDGET)
 #   teardown, every command at its timeout         310 s  (see TEARDOWN_WORST_SECONDS)
 #   report write and the artifact upload            60 s
@@ -72,6 +79,12 @@ SETUP_STEPS = (
     "sibling-images",
     "postgres-start",
     "postgres-ready",
+)
+# The first operations of a hosted arm reset (`Job.reset`) that need no broker and no pods.
+POST_SETUP_STEPS = (
+    "reset-namespace",
+    "database-reset",
+    "database-recreate",
 )
 
 
@@ -144,6 +157,53 @@ def stop_handler(state):
     return handle
 
 
+def post_setup(cluster):
+    """Run the first database operations of an arm reset, over the shared cluster code.
+
+    This is `Job.reset` up to, and not including, the broker: the namespace reset, then
+    the arm database reset. It runs twice, as consecutive arms do, so the second run
+    drops a database that exists and must produce a different one.
+    """
+    with cluster.step("reset-namespace"):
+        cluster.reset_namespace()
+    inventory = migrations()
+    witness_password = register_secret(os.urandom(24).hex())
+    oids = []
+    for name in POST_SETUP_STEPS[1:]:
+        with cluster.step(name):
+            oid = cluster.database(inventory, witness_password)["database_oid"]
+            require(oid and oid not in oids, "J6 smoke database was not recreated")
+            oids.append(oid)
+
+
+def keep_diagnostics(cluster, err):
+    """Keep the bounded setup diagnostics for a failure after `Cluster.setup` returned.
+
+    The same rule as `Cluster.setup`: a runner signal skips the probes so that cleanup is
+    not delayed. `Cluster.diagnose` stores its record as it grows, so a stop that ends the
+    probing leaves what was gathered.
+    """
+    if isinstance(err, InterruptedError) or (isinstance(err, StopRequested) and not err.diagnose):
+        return
+    try:
+        cluster.setup_diagnostics = cluster.diagnose(err)
+    except (InterruptedError, StopRequested) as stop:
+        if cluster.setup_diagnostics is not None:
+            cluster.setup_diagnostics["diagnostics_error"] = bounded(
+                f"probing stopped: {type(stop).__name__}: {stop}", 500
+            )
+        raise
+    except Exception as inner:
+        cluster.setup_diagnostics = {
+            "schema": DIAGNOSTICS_SCHEMA,
+            "error": bounded(err),
+            "error_type": type(err).__name__,
+            "diagnostics_error": bounded(f"{type(inner).__name__}: {inner}", 500),
+            "steps": cluster.setup_steps,
+            "commands": [],
+        }
+
+
 def work(cluster, head, report, state):
     # A stop recorded before the work began means there is nothing to start.
     if state["stop"]:
@@ -155,6 +215,18 @@ def work(cluster, head, report, state):
         [row["step"] for row in cluster.setup_steps] == list(SETUP_STEPS)
         and all(row["status"] == "ok" for row in cluster.setup_steps),
         "J6 smoke did not run every setup step to completion",
+    )
+    try:
+        post_setup(cluster)
+    except Exception as err:
+        report["setup_steps"] = cluster.setup_steps
+        keep_diagnostics(cluster, err)
+        raise
+    report["setup_steps"] = cluster.setup_steps
+    require(
+        [row["step"] for row in cluster.setup_steps] == [*SETUP_STEPS, *POST_SETUP_STEPS]
+        and {row["status"] for row in cluster.setup_steps} == {"ok"},
+        "J6 smoke did not run every post-setup step to completion",
     )
     report["images"] = check(images, build, cluster.images)
     report["docker"] = build["docker"].get("Server", {}).get("Version")

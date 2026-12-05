@@ -101,6 +101,7 @@ KIND_DELETE_SECONDS = 120
 ADDON_PULL_SECONDS = 180
 ADDON_PULL_BACKOFF = (5, 15, None)
 READINESS_SECONDS = 90
+READINESS_SUCCESSES = 2
 CRI_REGISTRATION_SECONDS = 30
 
 
@@ -1011,14 +1012,39 @@ class Cluster:
             )
 
         last = {}
+        streak = [0]
 
         def ready():
             try:
-                return self.sql("SELECT 1;").strip() == "1"
+                # The official image first starts a temporary server that listens on the
+                # Unix socket only (listen_addresses=''), runs initdb and the init
+                # scripts, stops it and starts the real server. A socket query can pass on
+                # the temporary server and the next command then lands in the restart gap,
+                # so the real server must also accept TCP connections, which the temporary
+                # one cannot.
+                command(
+                    "docker",
+                    "exec",
+                    self.postgres,
+                    "pg_isready",
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                    "5432",
+                    "-U",
+                    "durable",
+                    "-d",
+                    "postgres",
+                    timeout=15,
+                )
+                passed = self.sql("SELECT 1;").strip() == "1"
             except (ValueError, subprocess.TimeoutExpired) as err:
                 # Keep the newest (already scrubbed) reason for the stop and the diagnostics.
                 last["error"] = bounded(err, TAIL_BYTES * 2)
-                return False
+                passed = False
+            # Consecutive successes, one poll interval apart, so one lucky poll is not enough.
+            streak[0] = streak[0] + 1 if passed else 0
+            return streak[0] >= READINESS_SUCCESSES
 
         with self.step("postgres-ready"):
             try:
