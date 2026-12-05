@@ -1,0 +1,167 @@
+name: j8-release
+x-runtime: &runtime
+  image: ${J8_RUNTIME_IMAGE:?supply digest-pinned runtime image}
+  platform: linux/amd64
+  depends_on:
+    postgres:
+      condition: service_healthy
+    kafka-init:
+      condition: service_completed_successfully
+x-runtime-env: &runtime-env
+  DATABASE_URL: postgresql://j8:${J8_DATABASE_PASSWORD:?generate local fixture password}@postgres:5432/j8?sslmode=disable
+  RUNTIME_ADDR: 0.0.0.0:8080
+  RUNTIME_NAMESPACE: j8-quickstart
+  RUNTIME_SHUTDOWN_MODE: drain
+  RUNTIME_PUBLIC_API_AUTH: "1"
+  RUNTIME_TIMEOUT_RETRY_POLICY: "1"
+  RUNTIME_RELAY_FULL_BATCH_LOOP: "1"
+  KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+x-worker: &worker
+  image: ${J8_WORKER_IMAGE:?supply digest-pinned worker image}
+  platform: linux/amd64
+  depends_on:
+    worker-control:
+      condition: service_started
+x-worker-env: &worker-env
+  WORKER_ADDR: 0.0.0.0:8081
+  WORKER_SLOTS: "1"
+  CONTROL_API_URL: http://worker-control:8080
+  KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+  WORKER_TOKEN_FILE: /identity/caller.token
+
+services:
+  postgres:
+    platform: linux/amd64
+    image: postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af
+    environment:
+      POSTGRES_USER: j8
+      POSTGRES_DB: j8
+      POSTGRES_PASSWORD: ${J8_DATABASE_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "j8", "-d", "j8"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    ports:
+      - "127.0.0.1::5432"
+  kafka:
+    platform: linux/amd64
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:9093,INTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 8
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:19092 --list >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 24
+  kafka-init:
+    platform: linux/amd64
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic durable-agent.tasks.v1 --partitions 8 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic durable-agent.events.v1 --partitions 8 --replication-factor 1
+
+  api:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      RUNTIME_ROLE: api
+      RUNTIME_ROLES: api
+      RUNTIME_PUBLIC_JWT_ISSUER: https://j8-fixture.invalid
+      RUNTIME_PUBLIC_JWT_AUDIENCE: durable-j8-api
+      RUNTIME_PUBLIC_JWT_JWKS_FILE: /identity/jwks.json
+    ports:
+      - "127.0.0.1::8080"
+    volumes:
+      - ${J8_FIXTURE_DIR:?generate fixture material}/jwks.json:/identity/jwks.json:ro
+  scheduler-a:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      RUNTIME_ROLE: scheduler-a
+      RUNTIME_ROLES: scheduler,relay,ingestor
+  scheduler-b:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      RUNTIME_ROLE: scheduler-b
+      RUNTIME_ROLES: scheduler,relay,ingestor
+  # Compose-only TokenReview fixture. J12 owns real Kubernetes evidence.
+  tokenreview-fixture:
+    image: ${J8_RUNTIME_IMAGE}
+    platform: linux/amd64
+    entrypoint: ["/helpers/j8-release", "review", "-root", "/identity"]
+    volumes:
+      - ${J8_RELEASE_ROOT:?release root}/bin:/helpers:ro
+      - ${J8_FIXTURE_DIR}/tls.pem:/identity/tls.pem:ro
+      - ${J8_FIXTURE_DIR}/tls-key.pem:/identity/tls-key.pem:ro
+      - ${J8_FIXTURE_DIR}/worker.pem:/identity/worker.pem:ro
+      - ${J8_FIXTURE_DIR}/reviewer.token:/identity/reviewer.token:ro
+  worker-control:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      RUNTIME_ROLE: worker-control
+      RUNTIME_ROLES: worker-control
+      RUNTIME_TOKEN_AUTH: enabled
+      RUNTIME_TOKEN_REVIEW_URL: https://tokenreview-fixture:8443
+      RUNTIME_TOKEN_REVIEW_CA: /identity/tls.pem
+      RUNTIME_TOKEN_REVIEW_TOKEN_FILE: /identity/reviewer.token
+      RUNTIME_TOKEN_ISSUER: https://compose-tokenreview-fixture.invalid
+      RUNTIME_TOKEN_AUDIENCE: j8-fixture-worker
+      RUNTIME_TOKEN_NAMESPACE: j8-quickstart
+      RUNTIME_TOKEN_SERVICE_ACCOUNT: fixture-worker
+    volumes:
+      - ${J8_FIXTURE_DIR}/tls.pem:/identity/tls.pem:ro
+      - ${J8_FIXTURE_DIR}/reviewer.token:/identity/reviewer.token:ro
+  worker-a:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-a
+    volumes:
+      - ${J8_FIXTURE_DIR}/worker-a.token:/identity/caller.token:ro
+  worker-b:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-b
+    volumes:
+      - ${J8_FIXTURE_DIR}/worker-b.token:/identity/caller.token:ro
+  # Used explicitly by the quickstart to prove the private credential boundary.
+  probe:
+    profiles: ["probe"]
+    image: ${J8_RUNTIME_IMAGE}
+    platform: linux/amd64
+    entrypoint: ["/helpers/j8-release", "worker-probe", "-base", "http://worker-control:8080", "-token-file", "/identity/worker-a.token", "-other", "/identity/tenant.token"]
+    volumes:
+      - ${J8_RELEASE_ROOT}/bin:/helpers:ro
+      - ${J8_FIXTURE_DIR}/worker-a.token:/identity/worker-a.token:ro
+      - ${J8_FIXTURE_DIR}/tenant.token:/identity/tenant.token:ro
+
+volumes:
+  postgres-data:
+  kafka-data:

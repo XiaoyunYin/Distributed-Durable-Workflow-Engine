@@ -1,0 +1,1018 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Durable Engine tenant API",
+    "version": "1",
+    "description": "J8 profile route inventory. The release quickstart applies engine migrations 1 through 23, J12 requester migration 26, and runtime lease-nonce migration 27 before starting the listeners."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Tenant API. Use trusted TLS at production ingress."
+    }
+  ],
+  "x-operational-endpoints": {
+    "/healthz": "Process liveness",
+    "/readyz": "Dependencies and drain readiness",
+    "/metrics": "Operational Prometheus metrics"
+  },
+  "paths": {
+    "/v1/workflows": {
+      "post": {
+        "operationId": "submitWorkflow",
+        "description": "Canonical execution inputs and payload bind to namespace, submission key and the authenticated requester. The JWT supplies the namespace and actor. An equal replay returns the original workflow; changed input conflicts. Admission responses apply only when the corresponding limits are enabled.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "x-error-codes": [
+              "NAMESPACE_FORBIDDEN"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "DEFINITION_NOT_FOUND",
+              "NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "PAYLOAD_CONFLICT",
+              "WORKFLOW_ID_CONFLICT"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "x-error-codes": [
+              "UNKNOWN_INITIAL_NODE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Active admission limit",
+            "x-error-codes": [
+              "ADMISSION_LIMIT"
+            ],
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pending-event backpressure or dependency unavailable",
+            "x-error-codes": [
+              "BACKPRESSURE"
+            ],
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}": {
+      "get": {
+        "operationId": "getWorkflow",
+        "description": "Uses the stored workflow namespace. An absent or foreign workflow returns the same response.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "STALE_REVISION"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headWorkflow",
+        "description": "Uses the stored workflow namespace. An absent or foreign workflow returns the same response.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ]
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ]
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "NOT_FOUND"
+            ]
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "STALE_REVISION"
+            ]
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}/history": {
+      "get": {
+        "operationId": "getWorkflowHistory",
+        "description": "Returns ordered history for the stored workflow namespace.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "STALE_REVISION"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headWorkflowHistory",
+        "description": "Returns ordered history for the stored workflow namespace.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ]
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ]
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "NOT_FOUND"
+            ]
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "STALE_REVISION"
+            ]
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflowID}/cancel-request": {
+      "post": {
+        "operationId": "requestCancellation",
+        "description": "Uses the workflow ID from the path and stored namespace. Stable request identity on same-key replay.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflowID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cancel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cancellation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "x-error-codes": [
+              "STALE_REVISION",
+              "CANCELLATION_CONFLICT"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals/{intentID}/decision": {
+      "post": {
+        "operationId": "recordApprovalDecision",
+        "description": "Uses the authenticated subject and the stored intent/workflow namespace. Self-approval and requester-less legacy intents are denied; successful responses redact grant credentials.",
+        "x-listener": "api",
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8080",
+            "description": "Tenant API. Use trusted TLS at production ingress."
+          }
+        ],
+        "security": [
+          {
+            "TenantJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "intentID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Decide"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "x-error-codes": [
+              "INVALID_REQUEST"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential denied",
+            "x-error-codes": [
+              "UNAUTHENTICATED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "x-error-codes": [
+              "APPROVAL_UNAUTHORIZED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource or route unavailable",
+            "x-error-codes": [
+              "APPROVAL_NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid transition, state, or resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TenantJWT": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT (RS256)",
+        "description": "The exact issuer, audience, subject, namespace and expiry are verified against the configured JWKS."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "current_revision": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Workflow": {
+        "type": "object",
+        "required": [
+          "workflow",
+          "created"
+        ],
+        "properties": {
+          "workflow": {
+            "type": "object",
+            "required": [
+              "workflow_id",
+              "namespace",
+              "definition_id",
+              "definition_version",
+              "state",
+              "revision"
+            ],
+            "properties": {
+              "workflow_id": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "definition_id": {
+                "type": "string"
+              },
+              "definition_version": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer"
+              }
+            }
+          },
+          "created": {
+            "type": "boolean"
+          }
+        }
+      },
+      "History": {
+        "type": "object",
+        "required": [
+          "workflow_id",
+          "entries"
+        ],
+        "properties": {
+          "workflow_id": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "revision",
+                "transition_id"
+              ],
+              "properties": {
+                "revision": {
+                  "type": "integer"
+                },
+                "transition_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next_after_revision": {
+            "type": "integer"
+          }
+        }
+      },
+      "Cancellation": {
+        "type": "object",
+        "required": [
+          "RequestID",
+          "WorkflowID",
+          "ClientKey",
+          "ObservedRevision",
+          "Status",
+          "CreatedAt"
+        ],
+        "properties": {
+          "RequestID": {
+            "type": "string"
+          },
+          "WorkflowID": {
+            "type": "string"
+          },
+          "ClientKey": {
+            "type": "string"
+          },
+          "ObservedRevision": {
+            "type": "integer"
+          },
+          "Status": {
+            "type": "string"
+          },
+          "CreatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "required": [
+          "IntentID",
+          "WorkflowID",
+          "ProposalHash",
+          "Decision",
+          "ApproverID"
+        ],
+        "properties": {
+          "IntentID": {
+            "type": "string"
+          },
+          "WorkflowID": {
+            "type": "string"
+          },
+          "ProposalHash": {
+            "type": "string"
+          },
+          "Decision": {
+            "type": "string"
+          },
+          "ApproverID": {
+            "type": "string"
+          }
+        }
+      },
+      "Submit": {
+        "type": "object",
+        "required": [
+          "definition_id",
+          "definition_version",
+          "submission_key",
+          "initial_node_id"
+        ],
+        "properties": {
+          "definition_id": {
+            "type": "string"
+          },
+          "definition_version": {
+            "type": "integer"
+          },
+          "submission_key": {
+            "type": "string"
+          },
+          "initial_node_id": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "description": "Legacy field. The authenticated subject determines the actor."
+          },
+          "payload": {},
+          "initial_input": {}
+        }
+      },
+      "Cancel": {
+        "type": "object",
+        "required": [
+          "client_key",
+          "observed_revision"
+        ],
+        "properties": {
+          "client_key": {
+            "type": "string"
+          },
+          "observed_revision": {
+            "type": "integer"
+          }
+        }
+      },
+      "Decide": {
+        "type": "object",
+        "required": [
+          "proposal_hash",
+          "decision"
+        ],
+        "properties": {
+          "proposal_hash": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "approver_id": {
+            "type": "string",
+            "description": "Legacy field. The authenticated subject determines the approver."
+          },
+          "decision_reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

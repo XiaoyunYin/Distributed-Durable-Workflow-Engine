@@ -1,10 +1,24 @@
 # API
 
-DUR-006 adds the first versioned client API. The runtime serves these routes
-when `DATABASE_URL` is configured. This is a development-only API: it has no
-authentication, and the standalone runtime binds to `127.0.0.1` by default.
-The local Compose ports are also published only on localhost; do not expose
-the API directly to an untrusted network.
+The runtime serves these versioned routes when `DATABASE_URL` is configured.
+It has two modes:
+
+- **Authenticated mode (opt-in, `RUNTIME_PUBLIC_API_AUTH=1`).** Routes are
+  split across listeners. The public listener accepts tenant RS256 JWTs
+  verified against a local JWKS, with exact issuer and audience and required
+  `sub`, `namespace` and `exp` claims, and authorizes each request against the
+  token's namespace. The approver of a decision is the token subject, and
+  self-approval is denied. Operator and worker-control routes are served on
+  private listeners that require Kubernetes TokenReview identity, and the
+  demand route uses a dedicated bearer token. A wrong or missing credential
+  returns `401` before any body handling or storage access. A hosted
+  qualification passed all 389 registered controls.
+  [Authentication results](../experiments/portfolio/public-api-auth/46307787503/results.md)
+  · [Protocol and route matrix](../experiments/portfolio/public-api-auth/protocol.md)
+- **Local development mode (the default; switch unset or `0`).** There is no
+  authentication. The standalone runtime binds to `127.0.0.1` by default and
+  the local Compose ports are published only on localhost. Do not expose
+  this mode to an untrusted network.
 
 - `POST /v1/workflows` submits a workflow. The server canonicalizes and hashes
   the execution-defining submission `{definition_id, definition_version,
@@ -42,15 +56,15 @@ The worker control seam is:
 Claim retries reuse
   `request_id`; result retries reuse the attempt number and token.
 
-M4 approval/cancellation control is lease-fenced and development-only:
+M4 approval/cancellation control is lease-fenced:
 
 - `POST /v1/workflows/{workflow_id}/nodes/{node_id}/iterations/{iteration}/approval`
   creates an exact canonical proposal, including the target resource and the
   state/arguments to apply, while the scheduler holds the lease.
 - `POST /v1/approvals/{intent_id}/decision` records an approver decision for
-  the exact proposal hash. The approver identity is explicit in the request;
-  production authentication and identity binding are required before exposing
-  this write-capable path beyond localhost.
+  the exact proposal hash. In authenticated mode the approver is the
+  tenant token's subject. In local development mode the approver identity is
+  taken from the request, so that mode must stay on localhost.
 - `POST /v1/approvals/{intent_id}/apply` lets the lease owner apply an approved
   proposal and issue a bounded dispatch grant for one stable logical effect
   key. The effect service rejects a mutation without that exact grant.
@@ -93,11 +107,11 @@ unknown outcome; both choices are actor-attributed in the effect-resolution
 audit ledger.
 
 The claim/heartbeat/result routes remain the authoritative control seam; the
-delivery route connects the local Kafka worker to the durable inbox.
-They are unauthenticated and accept caller-declared `worker_id` because this
-is a localhost-bound development API only. Authentication and identity
-binding are still prerequisites for exposing approval/effect work; do not
-expose this write-capable API to an untrusted network.
+delivery route connects the local Kafka worker to the durable inbox. In
+authenticated mode they are served only on the private worker-control
+listener behind TokenReview. In local development mode they are
+unauthenticated and accept a caller-declared `worker_id`, so that mode must
+not be exposed to an untrusted network.
 
 If a response is lost after commit, retry the same execution-defining
 submission and idempotency key. The API returns the existing workflow with

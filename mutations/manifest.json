@@ -29243,6 +29243,294 @@
       ],
       "expected": "report passed after a stop at finalization",
       "requires_database": false
+    },
+    {
+      "id": "j8-r3-missing-shard",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "if len(rows) != len(names) or {row[\"name\"] for row in rows} != names:",
+      "new": "if len(rows) != len({row[\"name\"] for row in rows}):",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "test_shard_metadata_requires_every_report"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-wrong-report-sha",
+      "kind": "behavioral",
+      "file": "scripts/mutation_shards.py",
+      "old": "or report.get(\"git_commit\") != commit",
+      "new": "or not report.get(\"git_commit\")",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "wrong-sha"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-count-mismatch",
+      "kind": "behavioral",
+      "file": "scripts/mutation_shards.py",
+      "old": "if missing:",
+      "new": "if len(missing) > 1:",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_mutation_shards.py",
+        "-k",
+        "missing-case"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-rerun",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "or run.get(\"run_attempt\") != 1",
+      "new": "or run.get(\"run_attempt\") not in {1, 2}",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "unqualified_evidence and rerun and not rerun-job"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-failed-job",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "not completed(job)",
+      "new": "job.get(\"status\") != \"completed\"",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "failed-job"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-artifact-checksum",
+      "kind": "behavioral",
+      "file": "scripts/j8_mutation_index.py",
+      "old": "if artifact[\"digest\"] != f\"sha256:{hashlib.sha256(archive.read_bytes()).hexdigest()}\":",
+      "new": "if not artifact[\"digest\"]:",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_mutation_index.py",
+        "-k",
+        "bad-checksum"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-duplicate-index",
+      "kind": "behavioral",
+      "file": "internal/j8release/grant.go",
+      "old": "if byName[a.Name].Name != \"\" {",
+      "new": "if byName[a.Name].Name != \"\" && a.Name != MutationIndexFile {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8SingleGrant$/^duplicate-index$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "grant did not reject duplicate-index",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-wrong-producer",
+      "kind": "behavioral",
+      "file": "internal/j8release/grant.go",
+      "old": "RequiredAssets[a.Name] == \"\" || RequiredAssets[a.Name] != a.Producer ||",
+      "new": "RequiredAssets[a.Name] == \"\" || (a.Name != MutationIndexFile && RequiredAssets[a.Name] != a.Producer) ||",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8SingleGrant$/^wrong-index-producer$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "grant did not reject wrong-index-producer",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-missing-index-hash",
+      "kind": "behavioral",
+      "file": "internal/j8release/grant.go",
+      "old": "if !sha.MatchString(assets[MutationIndexFile].SHA256) {",
+      "new": "if assets[MutationIndexFile].SHA256 != \"\" && !sha.MatchString(assets[MutationIndexFile].SHA256) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8SingleGrant$/^missing-index-hash$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "grant accepted an unspecified mutation index SHA-256",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r3-wrong-grant-hash",
+      "kind": "behavioral",
+      "file": "internal/j8release/grant.go",
+      "old": "if a.Name == MutationIndexFile && a.SHA256 == build.Files[MutationIndexFile] {",
+      "new": "if a.Name == MutationIndexFile {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8SealedMutationIndex$/^wrong-grant-hash$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "sealed mutation index verdict mismatch",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r518-missing-27",
+      "kind": "behavioral",
+      "file": "internal/j8release/profile.go",
+      "old": "if i >= len(paths) || !strings.HasPrefix(filepath.Base(paths[i]), fmt.Sprintf(\"%06d_\", version)) {",
+      "new": "if i < len(paths) && !strings.HasPrefix(filepath.Base(paths[i]), fmt.Sprintf(\"%06d_\", version)) {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8ProfileAdmission$/^missing-27$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "expected profile rejection",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r518-extra-base",
+      "kind": "behavioral",
+      "file": "internal/j8release/profile.go",
+      "old": "if len(paths) > len(baseVersions) {",
+      "new": "if len(paths) > len(baseVersions)+1 {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8ProfileAdmission$/^extra-base$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "expected profile rejection",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r518-wrong-base-version",
+      "kind": "behavioral",
+      "file": "internal/j8release/profile.go",
+      "old": "!strings.HasPrefix(filepath.Base(paths[i]), fmt.Sprintf(\"%06d_\", version))",
+      "new": "(version != 27 && !strings.HasPrefix(filepath.Base(paths[i]), fmt.Sprintf(\"%06d_\", version)))",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8ProfileAdmission$/^wrong-base-version$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "expected profile rejection",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r518-registry-versions",
+      "kind": "behavioral",
+      "file": "internal/j8release/profile.go",
+      "old": "base.Versions != \"000001-000023 and 000027\"",
+      "new": "(base.Versions != \"000001-000023 and 000027\" && base.Versions != \"000001-000023 inclusive\")",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8ProfileAdmission$/^registry-versions$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "expected profile rejection",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r518-apply-order",
+      "kind": "behavioral",
+      "file": "internal/j8release/profile.go",
+      "old": "return slices.Insert(paths, contiguousBaseMigrations, path), nil",
+      "new": "return append(paths, path), nil",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j8release",
+        "-run",
+        "^TestJ8ProfileAdmission$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "migration apply order:",
+      "requires_database": false
     }
   ]
 }

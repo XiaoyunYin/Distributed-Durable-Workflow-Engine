@@ -75,6 +75,7 @@ var envOutsideK6Deployment = map[string]string{
 	"HOSTNAME":                          "process-environment fallback, absent from the PodSpec inventory",
 	"INCIDENT_LIVE_APPROVED":            "incident-agent execution entry point",
 	"J2_CHECKER_PHASES":                 "J2 checker phase diagnostics outside the control topology",
+	"J8_SCAN_REVIEW":                    "J8 release workflow detached scan review, outside the K6 entry points",
 	"KAFKA_BROKERS":                     "local demo command",
 	"LC_CTYPE":                          "J4 isolated provider caller's pinned locale, outside the K6 entry points",
 	"OPENAI_API_KEY":                    "incident-agent provider entry point",
