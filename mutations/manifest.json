@@ -29950,7 +29950,7 @@
       "id": "j6-r532-stop-reason-bound",
       "kind": "behavioral",
       "file": "scripts/j6_hosted.py",
-      "old": "            self.stop = report[\"stop\"] = bounded(error)\n",
+      "old": "            self.stop = report[\"stop\"] = stop_text(error)\n",
       "new": "            self.stop = report[\"stop\"] = str(error)\n",
       "command": [
         "uv",
@@ -31698,8 +31698,8 @@
       "id": "j6-r549-cap-stop-keeps-restarts",
       "kind": "behavioral",
       "file": "scripts/j6_hosted.py",
-      "old": "                    \"pod-restarts.json\",\n                    \"setup-diagnostics.json\",\n",
-      "new": "                    \"setup-diagnostics.json\",\n",
+      "old": "                    \"pod-restarts.json\",\n                    \"death-proofs.json\",\n",
+      "new": "                    \"death-proofs.json\",\n",
       "command": [
         "uv",
         "run",
@@ -32430,6 +32430,24 @@
         "tests/test_j6_equivalence.py::test_collector_rejects_a_container_without_an_id_with_a_typed_reason"
       ],
       "expected": "KeyError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r555-claim-lower-bound-instant",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and stamp(proof[\"claim\"][\"lower_bound\"]) == stamp(claims[a][\"lower_bound\"])",
+      "new": "and proof[\"claim\"][\"lower_bound\"] == claims[a][\"lower_bound\"]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_claimed_permit_lower_bound_compares_instants"
+      ],
+      "expected": "PERMIT_CLAIM_BINDING",
       "requires_database": false
     }
   ]

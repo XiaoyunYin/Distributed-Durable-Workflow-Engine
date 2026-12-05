@@ -505,3 +505,20 @@ def test_claim_commit_uses_the_first_positive_independent_read():
     rows[1]["data"]["proof"]["read_upper"] = CREATED
     with pytest.raises(j6.EvidenceError, match="CLAIM_COMMIT_BRACKET"):
         j6.claim_brackets(rows, terminal)
+
+
+def test_claimed_permit_lower_bound_compares_instants():
+    sender, restart, terminal, worker, permits = packets("pg")
+    claims = terminal["snapshot"]["tables"]["claims"]
+    permits[0]["proof"]["claim"] = copy.deepcopy(permits[0]["proof"]["claim"])
+    permits[0]["proof"]["claim"]["lower_bound"] = "2026-12-02T00:00:02Z"
+    claims[0]["lower_bound"] = "2026-12-02T00:00:02+00:00"
+
+    result = j6.verify("pg", sender, restart, terminal, worker, permits)
+    assert result["status"] == "PASS"
+
+    sender, restart, terminal, worker, permits = packets("pg")
+    permits[0]["proof"]["claim"] = copy.deepcopy(permits[0]["proof"]["claim"])
+    permits[0]["proof"]["claim"]["lower_bound"] = CREATED
+    with pytest.raises(j6.EvidenceError, match="PERMIT_CLAIM_BINDING"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)

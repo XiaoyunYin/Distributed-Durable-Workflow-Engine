@@ -547,7 +547,7 @@ def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed
             require(
                 a in claims
                 and key(proof["claim"], CLAIM) == key(binding, CLAIM) == key(claims[a], CLAIM)
-                and proof["claim"]["lower_bound"] == claims[a]["lower_bound"]
+                and stamp(proof["claim"]["lower_bound"]) == stamp(claims[a]["lower_bound"])
                 and stamp(claims[a]["lower_bound"]) <= stamp(proof["read_upper"]),
                 "PERMIT_CLAIM_BINDING",
                 a,
