@@ -30,6 +30,10 @@ RESTARTS_SCHEMA = "j6.pod-restarts.v1"
 RESTART_ROWS = 16
 RESTART_NAME_CHARS = 253
 RESTART_MESSAGE_CHARS = 2_000
+# Per-pod death proof attempts of the consumer kill, kept when the 5 s proof wait fails.
+DEATH_SCHEMA = "j6.death-proofs.v1"
+DEATH_ROWS = 8
+DEATH_TEXT_CHARS = 500
 SECOND = 10**9
 BRANCH = re.compile(r"refs/heads/codex/j6-[a-z0-9-]+")
 COMMIT = re.compile(r"[a-f0-9]{40}")

@@ -1,9 +1,11 @@
 """Exercise J6 admission, overlay and lifecycle rules without live services."""
 
+import ast
 import base64
 import functools
 import hashlib
 import inspect
+import io
 import ipaddress
 import json
 import os
@@ -11,8 +13,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tracemalloc
+import urllib.error
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -4630,3 +4634,416 @@ def test_event_clock_bounds_a_hostile_label_and_stamp_in_its_failure(monkeypatch
     assert "late_s=none" in observe.clock_failure(
         "none", 0, None, {"db_lower": "a", "db_upper": "b"}
     )
+
+
+# R551 ----------------------------------------------------------------------
+
+CONTAINER = "c" * 64
+FINISHED = "2026-12-05T20:27:36.123456789Z"
+
+
+def consumer_pod(name, uid):
+    return {
+        "metadata": {"name": name, "uid": uid},
+        "status": {"containerStatuses": [{"containerID": "containerd://" + uid[0] * 64}]},
+    }
+
+
+def http_error(code, body=b"observation unavailable"):
+    return urllib.error.HTTPError(
+        "http://w/v1/j6/termination", code, "Conflict", {}, io.BytesIO(body)
+    )
+
+
+class DeathObserver:
+    """A fake witness: a scripted termination lookup per pod and a pod listing."""
+
+    def __init__(self, pods, lookups, listings, age=4.8):
+        self.pods, self.lookups, self.listings, self.age = pods, lookups, listings, age
+        self.calls = []
+
+    def event_clock(self, target, action, label):
+        return {"monotonic": time.monotonic() - self.age, "target": target, "label": label}
+
+    def get(self, operation, *, timeout=5.5, **query):
+        self.calls.append(operation)
+        if operation == "pods":
+            if len(self.calls) == 1:
+                return {"value": self.pods}
+            return {"value": self.listings(self.calls.count("pods"))}
+        if operation == "clock":
+            return {"value": "2026-12-05T20:27:41.000000000Z"}
+        assert operation == "termination"
+        outcome = self.lookups(query["pod_uid"], self.calls.count("termination"))
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return {"value": {"exit_code": outcome, "finished_at": FINISHED, **query}}
+
+
+def killed_pods():
+    return [consumer_pod("consumer-a", "a" * 36), consumer_pod("consumer-b", "b" * 36)]
+
+
+def run_kill(observer, pods, **options):
+    cluster = SimpleNamespace(
+        scale=lambda *_a: None,
+        delete_consumers=lambda *_a: None,
+        node_exec=lambda *_a, **_k: b"",
+    )
+    cluster.__dict__.update(options.pop("cluster", {}))
+    try:
+        return cluster, observe.kill_consumers(cluster, observer, pods, None, **options), None
+    except ValueError as err:
+        return cluster, None, str(err)
+
+
+def test_a_death_lookup_that_fails_then_succeeds_within_five_seconds_passes():
+    pods = killed_pods()
+    seen = {}
+
+    def lookups(uid, _calls):
+        seen[uid] = seen.get(uid, 0) + 1
+        return http_error(409) if seen[uid] < 3 else 137
+
+    observer = DeathObserver(pods, lookups, lambda n: [] if n > 4 else pods)
+    cluster, outcome, error = run_kill(observer, pods)
+    assert error is None, error
+    receipts = outcome[1]["receipts"]
+    assert {r["value"]["exit_code"] for r in receipts.values()} == {137}
+    rows = cluster.death_proofs["pods"]
+    assert all(row["found"] and row["attempts"] == 3 for row in rows)
+    assert all(row["last_error"] == "" and row["http_status"] is None for row in rows)
+    assert cluster.death_proofs["pods_remaining"] == 0
+
+
+def test_a_persistent_death_lookup_error_names_the_wait_the_pod_and_the_status():
+    pods = killed_pods()
+    reasons = {("a" * 36, "containerd://" + "a" * 64): "state is CONTAINER_RUNNING"}
+    node_reader = SimpleNamespace(reason=lambda uid, cid: reasons.get((uid, cid), ""))
+    observer = DeathObserver(
+        pods,
+        lambda uid, _n: 137 if uid == "a" * 36 else http_error(409, b"observation unavailable"),
+        lambda _n: [],
+    )
+    cluster, _, error = run_kill(observer, pods, cluster={"node_reader": node_reader})
+    assert error and error.startswith("J6 bounded wait expired: consumer death proof"), (
+        f"J6 death wait did not name itself: {error}"
+    )
+    assert "pod aaaaaaaa exit 137" in error and "pod bbbbbbbb no proof after" in error, (
+        f"J6 death wait lost its per-pod summary: {error}"
+    )
+    assert "HTTPError 409" in error and "observation unavailable" in error, (
+        f"J6 death wait lost the lookup error: {error}"
+    )
+    assert "0 pods listed" in error
+    assert len(error) < 1_800
+    row = next(r for r in cluster.death_proofs["pods"] if r["pod_uid"] == "b" * 36)
+    assert row["http_status"] == 409 and not row["found"] and row["attempts"] > 1
+    results.verify_deaths(cluster.death_proofs)
+
+
+def test_the_reader_reason_and_a_pod_listing_error_survive_an_expired_death_wait():
+    pods = killed_pods()
+    node_reader = SimpleNamespace(reason=lambda uid, cid: "ValueError: unrecognised finishedAt")
+    observer = DeathObserver(pods, lambda *_a: TimeoutError("timed out"), lambda _n: [])
+    real = observer.get
+
+    def get(operation, **kwargs):
+        if operation == "pods" and observer.calls:
+            observer.calls.append(operation)
+            raise urllib.error.URLError("connection refused")
+        return real(operation, **kwargs)
+
+    observer.get = get
+    cluster, _, error = run_kill(observer, pods, cluster={"node_reader": node_reader})
+    assert "unrecognised finishedAt" in error and "TimeoutError" in error, (
+        f"J6 death wait lost the reader reason: {error}"
+    )
+    assert "URLError" in error and "connection refused" in error, (
+        f"J6 death wait lost the pod listing error: {error}"
+    )
+    assert cluster.death_proofs["pods_error"].startswith("URLError")
+
+
+def test_a_wrong_death_exit_code_still_fails_as_before():
+    pods = killed_pods()
+    observer = DeathObserver(pods, lambda *_a: 1, lambda _n: [])
+    cluster, _, error = run_kill(observer, pods)
+    assert error == "J6 consumer death was not the requested kill", (
+        f"J6 death proof accepted a wrong exit code: {error}"
+    )
+    row = cluster.death_proofs["pods"][0]
+    assert row["exit_code"] == 1 and not row["found"] and row["expected_exit_code"] == 137
+
+
+def test_a_self_exit_consumer_must_have_exited_86():
+    pods = killed_pods()
+    observer = DeathObserver(pods, lambda uid, _n: 86 if uid == "a" * 36 else 137, lambda n: [])
+    cluster, outcome, error = run_kill(observer, pods, self_exit="a" * 36)
+    assert error is None, error
+    expected = {r["pod_uid"]: r["expected_exit_code"] for r in cluster.death_proofs["pods"]}
+    assert expected == {"a" * 36: 86, "b" * 36: 137}
+    wrong = DeathObserver(pods, lambda *_a: 137, lambda n: [])
+    _, _, error = run_kill(wrong, pods, self_exit="a" * 36)
+    assert error == "J6 consumer death was not the requested kill", (
+        f"J6 death proof accepted exit 137 for a self-exit consumer: {error}"
+    )
+
+
+def test_a_death_proof_after_the_five_second_bound_is_refused():
+    pods = killed_pods()
+    observer = DeathObserver(pods, lambda *_a: 137, lambda _n: [], age=5.5)
+    _, outcome, error = run_kill(observer, pods)
+    assert outcome is None and error and error.startswith("J6 bounded wait expired"), (
+        f"J6 death proof was accepted after the five second bound: {error}"
+    )
+
+
+def test_an_expired_wait_reports_its_label_and_last_observation(monkeypatch):
+    monkeypatch.setattr(cluster_module.time, "sleep", lambda _s: None)
+    state = {"n": 0}
+
+    def never():
+        state["n"] += 1
+        return None
+
+    with pytest.raises(ValueError) as caught:
+        cluster_module.wait_for(
+            never,
+            time.monotonic() + 0.05,
+            label="the thing",
+            last=lambda: f"polled {state['n']} times password=hunter2hunter2",
+        )
+    text = str(caught.value)
+    assert text.startswith("J6 bounded wait expired: the thing"), "J6 expired wait lost its label"
+    assert "; last observation: polled " in text, "J6 expired wait lost its last observation"
+    assert "hunter2hunter2" not in text, "J6 expired wait leaked a credential"
+
+    def broken():
+        raise RuntimeError("boom")
+
+    with pytest.raises(ValueError, match="bounded wait expired: x; last observation: unavailable"):
+        cluster_module.wait_for(never, time.monotonic() - 1, label="x", last=broken)
+    with pytest.raises(ValueError) as plain:
+        cluster_module.wait_for(never, time.monotonic() - 1)
+    assert str(plain.value) == "J6 bounded wait expired"
+
+
+def test_every_wait_for_caller_passes_a_label():
+    unlabelled = []
+    for name in ("j6_cluster", "j6_hosted", "j6_observe", "j6_smoke"):
+        path = Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "wait_for"
+                and "label" not in {k.arg for k in node.keywords}
+            ):
+                unlabelled.append(f"{name}.py:{node.lineno}")
+    assert not unlabelled, f"J6 wait_for callers without a label: {unlabelled}"
+
+
+def crictl_status(**fields):
+    status = {
+        "id": CONTAINER,
+        "metadata": {"name": "consumer"},
+        "labels": {"io.kubernetes.pod.uid": "u" * 36},
+        "state": "CONTAINER_EXITED",
+        "finishedAt": FINISHED,
+        "exitCode": 137,
+    }
+    return json.dumps({"status": {**status, **fields}, "info": {}}).encode()
+
+
+def node_reader(inspected):
+    reader = cluster_module.Terminations.__new__(cluster_module.Terminations)
+    identity = ("u" * 36, "containerd://" + CONTAINER)
+    reader.known, reader.reasons = {identity: None}, {}
+    reader.lock = threading.Lock()
+    calls = []
+
+    def node_exec(*args, **kwargs):
+        calls.append(args)
+        if isinstance(inspected, BaseException):
+            raise inspected
+        return inspected
+
+    reader.cluster = SimpleNamespace(node_exec=node_exec)
+    return reader, identity, calls
+
+
+def test_the_node_reader_accepts_the_rfc3339_finished_time_crictl_prints():
+    reader, (uid, cid), calls = node_reader(crictl_status())
+    receipt = reader.read(uid, cid)
+    assert receipt == {
+        "pod_uid": uid,
+        "container_id": cid,
+        "finished_at": FINISHED,
+        "exit_code": 137,
+    }, "J6 node reader refused crictl's RFC 3339 finishedAt"
+    assert reader.read(uid, cid) is receipt and len(calls) == 1, "J6 receipt was not cached"
+    assert reader.reason(uid, cid) == ""
+    nanoseconds = str(1_764_966_456_123_456_789)
+    reader, (uid, cid), _ = node_reader(crictl_status(finishedAt=nanoseconds))
+    assert reader.read(uid, cid)["finished_at"] == "2025-12-05T20:27:36.123456789Z"
+    reader, (uid, cid), _ = node_reader(crictl_status(finishedAt="2026-12-06T04:27:36+08:00"))
+    assert reader.read(uid, cid)["finished_at"] == "2026-12-05T20:27:36.000000000Z"
+
+
+def test_the_node_reader_answers_no_proof_and_keeps_the_reason_for_every_refusal():
+    cases = {
+        "zero time": (crictl_status(finishedAt="0001-01-01T00:00:00Z"), "zero time"),
+        "still running": (crictl_status(state="CONTAINER_RUNNING"), "CONTAINER_RUNNING"),
+        "other pod": (crictl_status(labels={"io.kubernetes.pod.uid": "x"}), "pod uid label"),
+        "other container": (crictl_status(metadata={"name": "sidecar"}), "not the consumer"),
+        "other id": (crictl_status(id="d" * 64), "container id differs"),
+        "no exit code": (crictl_status(exitCode=None), "exitCode"),
+        "bad time": (crictl_status(finishedAt="yesterday"), "ValueError"),
+        "not json": (b"time=error", "JSONDecodeError"),
+        "missing key": (json.dumps({"status": {}}).encode(), "KeyError"),
+        "removed": (
+            cluster_module.CommandError("crictl inspect", 1, b"", b"not found"),
+            "CommandError",
+        ),
+        "slow": (subprocess.TimeoutExpired("crictl", 2), "TimeoutExpired"),
+    }
+    for label, (inspected, reason) in cases.items():
+        reader, (uid, cid), _ = node_reader(inspected)
+        assert reader.read(uid, cid) is None, f"J6 node reader gave a receipt for {label}"
+        assert reason in reader.reason(uid, cid), f"J6 node reader lost its reason for {label}"
+    reader, _, calls = node_reader(crictl_status())
+    assert reader.read("other", "containerd://" + CONTAINER) is None and not calls
+
+
+def sample_deaths():
+    return {
+        "schema": planning.DEATH_SCHEMA,
+        "bound_seconds": 5,
+        "pods_remaining": 0,
+        "pods": [
+            {
+                "pod_uid": "b" * 36,
+                "container_id": "containerd://" + "b" * 64,
+                "expected_exit_code": 137,
+                "attempts": 7,
+                "found": False,
+                "http_status": 409,
+                "last_error": "HTTPError 409 Conflict: observation unavailable",
+                "reader": "ValueError: unrecognised finishedAt",
+            }
+        ],
+    }
+
+
+def test_the_death_proof_record_is_kept_on_a_failed_run_and_read_back(
+    monkeypatch, tmp_path, registration
+):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 bounded wait expired: death")
+    job.cluster.death_proofs = sample_deaths()
+    campaign, _ = results.read_packet(
+        finish(job, monkeypatch, RuntimeError("J6 bounded wait expired: death"))
+    )
+    assert campaign["status"] == "FAIL"
+    with zipfile.ZipFile(job.args.output.parent / "j6.zip") as packed:
+        member = next(n for n in packed.namelist() if n.endswith("/death-proofs.json"))
+        kept = json.loads(packed.read(member))
+    assert kept["pods"][0]["http_status"] == 409 and kept["pods"][0]["attempts"] == 7
+
+
+def test_a_run_without_an_error_keeps_no_death_proof_record(monkeypatch, tmp_path, registration):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 pod identity")
+    job.cluster.death_proofs = sample_deaths()
+    monkeypatch.setattr(hosted, "command", lambda *_a, **_k: b"f" * 40 + bytes([10]))
+    job.finalize(None)
+    assert not (job.path / "death-proofs.json").exists(), (
+        "J6 kept a death proof record for a run that passed"
+    )
+
+
+def test_the_reader_accepts_death_proofs_only_on_a_failed_bounded_packet(tmp_path, registration):
+    campaign, _ = results.read_packet(
+        packet(
+            tmp_path / "ok",
+            registration,
+            with_diagnostics(sample_deaths(), "death-proofs.json"),
+            status="FAIL",
+        )
+    )
+    assert campaign["status"] == "FAIL"
+    base = sample_deaths()
+    row = base["pods"][0]
+    refused = {
+        "a passing packet": (sample_deaths(), {}, "passing packet holds death proof"),
+        "a wrong schema": (base | {"schema": "x"}, {"status": "FAIL"}, "attempts are malformed"),
+        "an unknown member key": (base | {"x": 1}, {"status": "FAIL"}, "attempts are malformed"),
+        "a loosened bound": (base | {"bound_seconds": 60}, {"status": "FAIL"}, "malformed"),
+        "too many rows": (
+            base | {"pods": [row] * (planning.DEATH_ROWS + 1)},
+            {"status": "FAIL"},
+            "attempts are malformed",
+        ),
+        "an unknown row key": (
+            base | {"pods": [{**row, "env": "x"}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text",
+        ),
+        "an oversized error": (
+            base | {"pods": [{**row, "last_error": "x" * (planning.DEATH_TEXT_CHARS + 1)}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text",
+        ),
+        "an unexpected exit code": (
+            base | {"pods": [{**row, "expected_exit_code": 0}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text",
+        ),
+        "a non-integer status": (
+            base | {"pods": [{**row, "http_status": "409"}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text",
+        ),
+    }
+    for number, (label, (value, options, message)) in enumerate(refused.items()):
+        with pytest.raises(ValueError, match=message):
+            results.read_packet(
+                packet(
+                    tmp_path / f"r{number}",
+                    registration,
+                    with_diagnostics(value, "death-proofs.json"),
+                    **options,
+                )
+            )
+        assert label
+    with pytest.raises(ValueError, match="failed-before-seal record"):
+        results.read_packet(
+            packet(
+                tmp_path / "unsealed",
+                registration,
+                lambda files: (
+                    before_seal()(files),
+                    with_diagnostics(sample_deaths(), "death-proofs.json")(files),
+                ),
+            )
+        )
+
+
+def test_the_cap_stop_packet_keeps_the_death_proofs(tmp_path, monkeypatch, registration):
+    cap = 150_000
+    monkeypatch.setattr(hosted, "PACKET_CAP", cap)
+    monkeypatch.setattr(results, "PACKET_CAP", cap)
+
+    def oversized(files):
+        stream = b"".join(
+            hashlib.sha256(bytes([i % 251, i // 251])).digest() for i in range(12_000)
+        )
+        files["samples.bin"] = stream
+        files["death-proofs.json"] = sample_deaths()
+
+    with pytest.raises(ValueError, match="compressed evidence budget stop"):
+        packet(tmp_path, registration, oversized, status="FAIL")
+    with zipfile.ZipFile(tmp_path / "packet.zip") as archive:
+        members = {name.rsplit("/", 1)[-1] for name in archive.namelist()}
+    assert "death-proofs.json" in members, "J6 cap stop packet dropped the death proofs"
+    assert "samples.bin" not in members
+    assert results.read_packet(tmp_path / "packet.zip")[0]["status"] == "FAIL"

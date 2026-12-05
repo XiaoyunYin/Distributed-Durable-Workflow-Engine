@@ -8,6 +8,9 @@ from pathlib import Path, PurePosixPath
 
 from j6_overlay import encode, sha
 from j6_plan import (
+    DEATH_ROWS,
+    DEATH_SCHEMA,
+    DEATH_TEXT_CHARS,
     DIAGNOSTIC_COMMANDS,
     DIAGNOSTIC_FIELD_CHARS,
     DIAGNOSTIC_MEMBER_BYTES,
@@ -130,6 +133,11 @@ def verify_identity(archive, base, campaign, summary):
     if restarts is not None:
         require(campaign["status"] == "FAIL", "J6 passing packet holds pod restart evidence")
         verify_restarts(restarts)
+    # The consumer kill's per-pod death proof attempts. A packet that passed has none.
+    deaths = load("death-proofs.json", False, DIAGNOSTIC_MEMBER_BYTES)
+    if deaths is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds death proof attempts")
+        verify_deaths(deaths)
     sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
     if campaign.get("identity_precommit_sha256") is None:
         # A run that stopped before it could seal anything: nothing may claim a seal.
@@ -141,6 +149,7 @@ def verify_identity(archive, base, campaign, summary):
             and not sealed & names
             and diagnostics is None
             and restarts is None
+            and deaths is None
             and not {str(base / "image-build.json"), str(base / "image-inventory.json")} & names
             and summary == []
             and all(row["status"] == "UNPERFORMED" for row in campaign["cell_ledger"].values())
@@ -278,6 +287,42 @@ def verify_restarts(value):
                 )
             ),
             "J6 pod restart evidence holds an unbounded, unknown or non-text field",
+        )
+
+
+def verify_deaths(value):
+    """Death proof attempts are closed-schema, bounded data: keys, types and lengths are checked."""
+    require(
+        isinstance(value, dict)
+        and set(value) <= {"schema", "bound_seconds", "pods", "pods_remaining", "pods_error"}
+        and {"schema", "bound_seconds", "pods"} <= set(value)
+        and value["schema"] == DEATH_SCHEMA
+        and value["bound_seconds"] == 5
+        and (value.get("pods_remaining") is None or is_int(value["pods_remaining"]))
+        and is_text(value.get("pods_error", ""), DEATH_TEXT_CHARS)
+        and isinstance(value["pods"], list)
+        and len(value["pods"]) <= DEATH_ROWS,
+        "J6 death proof attempts are malformed",
+    )
+    required = {"pod_uid", "container_id", "expected_exit_code", "attempts", "found"}
+    optional = {"exit_code", "finished_at", "http_status", "last_error", "reader"}
+    texts = ("last_error", "reader", "finished_at")
+    for row in value["pods"]:
+        require(
+            isinstance(row, dict)
+            and required <= set(row) <= required | optional
+            and is_text(row["pod_uid"], RESTART_NAME_CHARS)
+            and is_text(row["container_id"], RESTART_NAME_CHARS)
+            and row["expected_exit_code"] in {86, 137}
+            and is_int(row["attempts"])
+            and 0 <= row["attempts"] <= 1_000_000
+            and isinstance(row["found"], bool)
+            and all(is_text(row.get(name, ""), DEATH_TEXT_CHARS) for name in texts)
+            and all(
+                row.get(name) is None or is_int(row[name]) for name in ("exit_code", "http_status")
+            )
+            and abs(row.get("exit_code") or 0) <= 1 << 16,
+            "J6 death proof attempts hold an unbounded, unknown or non-text field",
         )
 
 

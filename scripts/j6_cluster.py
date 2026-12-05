@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -455,15 +456,37 @@ def platform_manifest(fetch, ref):
     }
 
 
-def wait_for(fn, end, *, interval=0.2):
+WAIT_LAST_CHARS = 1_500
+
+
+def expired_wait(label, last):
+    """The failure of a wait that ran out: its name and, if known, its last observation."""
+    text = "J6 bounded wait expired"
+    if label:
+        text += f": {clip(label, 128)}"
+    if last is not None:
+        try:
+            observed = clip(str(last()), WAIT_LAST_CHARS)
+        except Exception as err:
+            observed = clip(f"unavailable ({type(err).__name__})", 128)
+        if observed:
+            text += f"; last observation: {observed}"
+    return ValueError(text)
+
+
+def wait_for(fn, end, *, interval=0.2, label=None, last=None):
+    """Poll `fn` until it is truthy. An expired wait names itself and reports `last()`."""
     while True:
-        require(time.monotonic() < end, "J6 bounded wait expired")
+        if time.monotonic() >= end:
+            raise expired_wait(label, last)
         result = fn()
         if result:
-            require(time.monotonic() <= end, "J6 bounded wait expired")
+            if time.monotonic() > end:
+                raise expired_wait(label, last)
             return result
         remaining = end - time.monotonic()
-        require(remaining > 0, "J6 bounded wait expired")
+        if remaining <= 0:
+            raise expired_wait(label, last)
         time.sleep(min(interval, remaining))
 
 
@@ -498,12 +521,45 @@ def tls_files(directory, ip):
     return directory
 
 
+FINISHED_AT = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})"
+)
+
+
+def finished_ns(value):
+    """Nanoseconds since the epoch of a CRI `finishedAt`, or 0 for the zero time.
+
+    `crictl inspect` prints RFC 3339 text (the CRI field is nanoseconds, which crictl
+    reformats); an integer or digit string is accepted too. Anything else raises.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(value, 0)
+    text = str(value)
+    if re.fullmatch(r"\d{1,19}", text):
+        return int(text)
+    match = FINISHED_AT.fullmatch(text)
+    if match is None:
+        raise ValueError(f"unrecognised finishedAt {clip(text, 40)!r}")
+    year, month, day, hour, minute, second = (int(match[i]) for i in range(1, 7))
+    zone = match[8]
+    offset = timedelta(0)
+    if zone != "Z":
+        offset = timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
+        offset = offset if zone[0] == "+" else -offset
+    moment = datetime(year, month, day, hour, minute, second, tzinfo=timezone(offset))
+    seconds = int(moment.timestamp())
+    if seconds <= 0:
+        return 0
+    return seconds * 10**9 + int((match[7] or "").ljust(9, "0"))
+
+
 class Terminations:
     def __init__(self, cluster, gateway):
         self.cluster = cluster
         self.token = register_secret(secrets.token_hex(32))
         self.tls = tls_files(cluster.scratch / "node-tls", gateway)
         self.known = {}
+        self.reasons = {}
         self.lock = threading.Lock()
         source = self
 
@@ -546,6 +602,12 @@ class Terminations:
                 (p["metadata"]["uid"], p["status"]["containerStatuses"][0]["containerID"]): None
                 for p in pods
             }
+            self.reasons = {}
+
+    def reason(self, uid, cid):
+        """Why the last lookup of a followed container gave no receipt (empty if it did)."""
+        with self.lock:
+            return self.reasons.get((uid, cid), "")
 
     def read(self, uid, cid):
         identity = (uid, cid)
@@ -555,31 +617,44 @@ class Terminations:
             if self.known[identity] is not None:
                 return self.known[identity]
         try:
-            status = json.loads(
-                self.cluster.node_exec("crictl", "inspect", cid.split("//")[1], timeout=2)
-            )["status"]
-        except (ValueError, subprocess.TimeoutExpired, KeyError):
-            return None
-        if (
-            status["id"] != cid.split("//")[1]
-            or status["labels"]["io.kubernetes.pod.uid"] != uid
-            or status["metadata"]["name"] != "consumer"
-            or status["state"] != "CONTAINER_EXITED"
-            or not int(status["finishedAt"])
-        ):
-            return None
-        from j2_schedule import timestamp
-
-        receipt = {
-            "pod_uid": uid,
-            "container_id": cid,
-            "finished_at": timestamp(int(status["finishedAt"])),
-            "exit_code": status["exitCode"],
-        }
+            receipt, reason = self.inspect(uid, cid)
+        except Exception as err:
+            # Whatever the node or crictl returned, the lookup answers "no proof yet" and
+            # keeps the reason; an exception here would drop the connection unexplained.
+            receipt, reason = None, f"{type(err).__name__}: {err}"
         with self.lock:
             if identity in self.known:
                 self.known[identity] = receipt
+                self.reasons[identity] = "" if receipt else clip(reason, RESTART_MESSAGE_CHARS)
         return receipt
+
+    def inspect(self, uid, cid):
+        status = json.loads(
+            self.cluster.node_exec("crictl", "inspect", cid.split("//")[1], timeout=2)
+        )["status"]
+        checks = (
+            (status["id"] == cid.split("//")[1], "container id differs"),
+            (status["labels"]["io.kubernetes.pod.uid"] == uid, "pod uid label differs"),
+            (status["metadata"]["name"] == "consumer", "container is not the consumer"),
+            (status["state"] == "CONTAINER_EXITED", f"state is {clip(status['state'], 64)}"),
+        )
+        for held, reason in checks:
+            if not held:
+                return None, reason
+        finished = finished_ns(status["finishedAt"])
+        if not finished:
+            return None, "finishedAt is the zero time"
+        code = status.get("exitCode")
+        if not isinstance(code, int) or isinstance(code, bool):
+            return None, "exitCode is absent or not an integer"
+        from j2_schedule import timestamp
+
+        return {
+            "pod_uid": uid,
+            "container_id": cid,
+            "finished_at": timestamp(finished),
+            "exit_code": code,
+        }, ""
 
     def close(self):
         self.server.shutdown()
@@ -1090,6 +1165,7 @@ class Cluster:
                     lambda image=image: self.cri_known(image),
                     time.monotonic() + CRI_REGISTRATION_SECONDS,
                     interval=1,
+                    label="CRI image registration",
                 )
             except ValueError as err:
                 raise ValueError(f"{err}: image is not in the CRI image store: {image}") from None
@@ -1271,7 +1347,7 @@ class Cluster:
 
         with self.step("postgres-ready"):
             try:
-                wait_for(ready, time.monotonic() + READINESS_SECONDS)
+                wait_for(ready, time.monotonic() + READINESS_SECONDS, label="postgres-ready")
             except ValueError as err:
                 if "error" not in last:
                     raise
@@ -1601,7 +1677,7 @@ class Cluster:
             except (ValueError, subprocess.TimeoutExpired):
                 return False
 
-        wait_for(healthy, time.monotonic() + 85, interval=1)
+        wait_for(healthy, time.monotonic() + 85, interval=1, label="kafka-healthy")
         for topic in TOPICS:
             args = [arg for k, v in KAFKA_CONFIG.items() for arg in ("--config", f"{k}={v}")]
             self.kafka_cli(

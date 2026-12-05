@@ -13,9 +13,9 @@ from urllib.parse import urlencode
 
 from j2_offline import clock_evidence
 from j2_schedule import timestamp
-from j6_cluster import wait_for
+from j6_cluster import clip, wait_for
 from j6_overlay import CONSUMERS, ROLE, encode, sha
-from j6_plan import SECOND, require
+from j6_plan import DEATH_SCHEMA, DEATH_TEXT_CHARS, SECOND, require
 from j6_verify import DUPLICATE, STALE, bracket, key, stamp
 
 SELECT = f"{ROLE}=consumer"
@@ -94,7 +94,7 @@ class Observer:
                     return int(line.split(":")[1].split()[0])
             return None
 
-        self.port = wait_for(bound, time.monotonic() + 10)
+        self.port = wait_for(bound, time.monotonic() + 10, label="witness port-forward bound")
 
     def get(self, operation, *, timeout=5.5, **query):
         suffix = "?" + urlencode(query) if query else ""
@@ -203,27 +203,98 @@ def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
     event = observer.event_clock(target, stop, "kill-consumers")
     deadline = event["monotonic"] + 5
     proofs = {}
+    record = death_record(pods, self_exit)
+    cluster.death_proofs = record
+    rows = {row["pod_uid"]: row for row in record["pods"]}
+    reader = getattr(cluster, "node_reader", None)
 
     def death():
         for uid, cid in map(pod_id, pods):
             if uid not in proofs:
+                row = rows[uid]
+                row["attempts"] += 1
                 try:
                     found = observer.get("termination", pod_uid=uid, container_id=cid, timeout=0.8)
-                except (urllib.error.URLError, TimeoutError):
+                except (urllib.error.URLError, TimeoutError) as err:
+                    row["last_error"], row["http_status"] = lookup_error(err)
+                    row["reader"] = (
+                        clip(reader.reason(uid, cid), DEATH_TEXT_CHARS) if reader else ""
+                    )
                     continue
-                expected = 86 if uid == self_exit else 137
+                row["exit_code"] = found["value"]["exit_code"]
+                row["finished_at"] = found["value"].get("finished_at", "")
+                row["last_error"], row["http_status"], row["reader"] = "", None, ""
                 require(
-                    found["value"]["exit_code"] == expected,
+                    row["exit_code"] == row["expected_exit_code"],
                     "J6 consumer death was not the requested kill",
                 )
+                row["found"] = True
                 proofs[uid] = found
-        no_pods = not observer.get("pods", timeout=0.8)["value"]
-        return len(proofs) == len(pods) and no_pods
+        try:
+            record["pods_remaining"] = len(observer.get("pods", timeout=0.8)["value"])
+            record.pop("pods_error", None)
+        except (urllib.error.URLError, TimeoutError) as err:
+            record["pods_error"] = lookup_error(err)[0]
+            return False
+        return len(proofs) == len(pods) and record["pods_remaining"] == 0
 
-    wait_for(death, deadline, interval=0.05)
+    wait_for(
+        death,
+        deadline,
+        interval=0.05,
+        label="consumer death proof within five seconds",
+        last=lambda: death_summary(record),
+    )
     confirmation = observer.get("clock", timeout=0.8)
     require(time.monotonic() <= deadline, "J6 consumer death was not witnessed within five seconds")
     return event, {"confirmation": confirmation, "receipts": proofs}
+
+
+def death_record(pods, self_exit):
+    """The per-pod proof attempts of one consumer kill, bounded and kept when the wait fails."""
+    return {
+        "schema": DEATH_SCHEMA,
+        "bound_seconds": 5,
+        "pods": [
+            {
+                "pod_uid": uid,
+                "container_id": cid,
+                "expected_exit_code": 86 if uid == self_exit else 137,
+                "attempts": 0,
+                "found": False,
+            }
+            for uid, cid in map(pod_id, pods)
+        ],
+    }
+
+
+def lookup_error(err):
+    """The type, HTTP status and redacted body tail of a failed proof lookup."""
+    status = getattr(err, "code", None)
+    text = type(err).__name__
+    if isinstance(err, urllib.error.HTTPError):
+        try:
+            body = err.read(200).decode("utf-8", "replace").strip()
+        except (OSError, ValueError):
+            body = ""
+        text += f" {status} {err.reason}" + (f": {body}" if body else "")
+    else:
+        text += f": {getattr(err, 'reason', err)}"
+    return clip(text, DEATH_TEXT_CHARS), status if isinstance(status, int) else None
+
+
+def death_summary(record):
+    """One bounded line per pod for the expired-wait error."""
+    bits = []
+    for row in record["pods"]:
+        state = f"exit {row['exit_code']}" if row["found"] else "no proof"
+        detail = "; ".join(x for x in (row.get("last_error"), row.get("reader")) if x)
+        bits.append(
+            f"pod {row['pod_uid'][:8]} {state} after {row['attempts']} lookups"
+            + (f" ({detail[:250]})" if detail else "")
+        )
+    listing = record.get("pods_error") or f"{record.get('pods_remaining', '?')} pods listed"
+    return "; ".join(bits) + f"; {listing}"
 
 
 def warmup_bound(before, after):

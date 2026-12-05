@@ -415,6 +415,7 @@ class Job:
             lambda: readiness(arm["arm"], observer, cluster.consumer_pods(), worker_paths(base)),
             time.monotonic() + 30,
             interval=0.25,
+            label="initial consumer readiness",
         )
         write(output / "initial-ready.json", startup)
         reset.update(
@@ -800,7 +801,7 @@ print(json.dumps(result))
                 ]
                 return rows if any(r["event"] == "precommit" for r in rows) else None
 
-            preflight = wait_for(sealed_plan, origin_mono - 2)
+            preflight = wait_for(sealed_plan, origin_mono - 2, label="sealed plan preflight")
             planned = preflight[0]["plan"]["rows"]
             self.check_plan(pair, planned)
             write(
@@ -826,7 +827,7 @@ print(json.dumps(result))
                         (r for p in paths for r in lines(p) if r["stage"] == "kill_at_ack"), None
                     )
 
-                h = wait_for(hook, origin_mono + 40, interval=0.05)
+                h = wait_for(hook, origin_mono + 40, interval=0.05, label="kill-at-ack hook")
                 (uid,) = [pod_id(p)[0] for p in original_pods if pod_name(p) == h["worker"]]
                 killed, death = kill_consumers(
                     cluster, observer, original_pods, None, self_exit=uid
@@ -897,7 +898,9 @@ print(json.dumps(result))
                         return pods, found
                     return None
 
-                replacement, ready = wait_for(ready_pods, max_ready, interval=0.5)
+                replacement, ready = wait_for(
+                    ready_pods, max_ready, interval=0.5, label="replacement consumer readiness"
+                )
                 write(output / "restart-ready.json", ready)
                 for old, p in zip(ledger_prefixes, paths, strict=True):
                     retain(old, p)
@@ -1248,6 +1251,12 @@ print(json.dumps(result))
             if failed:
                 report["restart_write_error"] = failed
             self.stop = report["stop"] = "\n".join([report["stop"], *restart_summary(restarts)])
+        # Each killed consumer's proof attempts, so a missing death proof is explained.
+        proofs = getattr(self.cluster, "death_proofs", None)
+        if error and proofs is not None:
+            failed = write_best_effort(self.path / "death-proofs.json", proofs)
+            if failed:
+                report["death_proofs_write_error"] = failed
         # Captured inside `Cluster.setup` while the cluster still existed.
         diagnostics = getattr(self.cluster, "setup_diagnostics", None)
         if diagnostics is not None:
@@ -1333,6 +1342,7 @@ def package(output, destination, root):
                     "paired-summary.json",
                     "packet-stop.json",
                     "pod-restarts.json",
+                    "death-proofs.json",
                     "setup-diagnostics.json",
                     *SEALED_MEMBERS,
                 )
