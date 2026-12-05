@@ -41,6 +41,7 @@ BINDING = (
     *CLAIM[4:],
 )
 BLANK = {"cut": None, "status": "INVALID"}
+OUTBOX_LINEAGE = ("event_type", "workflow_id", "payload", "created_at", "aggregate_revision")
 
 
 class EvidenceError(ValueError):
@@ -87,6 +88,36 @@ def stamp(value):
     return int(datetime.fromisoformat(whole + zone).timestamp()) * 10**9 + int(
         (fraction or "").ljust(9, "0")
     )
+
+
+# SQL exports spell an instant "...+00:00" while the Go witness writes RFC 3339
+# "...Z", and fractional zeros may differ. A row that crosses that boundary is
+# only compared through canonical()/same_row(); every other field stays exact.
+TIME_FIELDS = frozenset(
+    {
+        "lower_bound",
+        "created_at",
+        "published_at",
+        "read_lower",
+        "read_upper",
+        "db_lower",
+        "db_upper",
+    }
+)
+
+
+def canonical(row, fields=None):
+    """Map the timestamp fields of a flat row to integer nanoseconds."""
+    return {
+        k: stamp(row[k]) if k in TIME_FIELDS and isinstance(row[k], str) else row[k]
+        for k in (row.keys() if fields is None else fields)
+    }
+
+
+def same_row(left, right, fields=None):
+    # Compared as JSON so that 1 vs "1", 1 vs true, or null vs a missing key differ.
+    a, b = canonical(left, fields), canonical(right, fields)
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 def bracket(row):
@@ -335,17 +366,7 @@ def restart_report(arm, restart, final_rows, cut_views):
     for event, row in rows.items():
         final = final_rows.get(event)
         require(
-            final is not None
-            and all(
-                final[k] == row[k]
-                for k in (
-                    "event_type",
-                    "workflow_id",
-                    "payload",
-                    "created_at",
-                    "aggregate_revision",
-                )
-            ),
+            final is not None and same_row(final, row, OUTBOX_LINEAGE),
             "RESTART_OUTBOX_LINEAGE",
             event,
         )
@@ -547,7 +568,7 @@ def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed
             require(
                 a in claims
                 and key(proof["claim"], CLAIM) == key(binding, CLAIM) == key(claims[a], CLAIM)
-                and stamp(proof["claim"]["lower_bound"]) == stamp(claims[a]["lower_bound"])
+                and same_row(proof["claim"], claims[a])
                 and stamp(claims[a]["lower_bound"]) <= stamp(proof["read_upper"]),
                 "PERMIT_CLAIM_BINDING",
                 a,
@@ -695,6 +716,9 @@ def check_relay_trace(rows, publications):
         require(pass_id in passes, "MISSING_RELAY_PASS", pass_id)
         expected_owner, topic, batch = passes[pass_id]
         require(owner == expected_owner and row["topic"] == topic, "RELAY_PASS_BINDING", pass_id)
+        if stage in {"claim_end", "pass_end"}:
+            # Pass boundaries carry no event: they only have to belong to their pass.
+            continue
         event = row["event_id"], row["relay_attempt"]
         order = stamp(row["created_at"]), row["event_id"]
         member = row["batch_index"]
@@ -798,7 +822,8 @@ def verify(arm, sender, restart, close, worker_rows, permit_rows):
                 require(
                     publication
                     and publication["broker_acknowledged"]
-                    and publication == final_publications.get(k),
+                    and k in final_publications
+                    and same_row(publication, final_publications[k]),
                     "RESTART_FINALISATION_JOIN",
                     k,
                 )
@@ -876,7 +901,7 @@ def claim_brackets(rows, close):
         for claim in claims:
             identity = key(claim)
             require(
-                identity in durable and durable[identity] == claim,
+                identity in durable and same_row(durable[identity], claim),
                 "CLAIM_WITNESS_HISTORY",
                 identity,
             )

@@ -522,3 +522,146 @@ def test_claimed_permit_lower_bound_compares_instants():
     permits[0]["proof"]["claim"]["lower_bound"] = CREATED
     with pytest.raises(j6.EvidenceError, match="PERMIT_CLAIM_BINDING"):
         j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("2026-12-05T21:09:07.46145Z", "2026-12-05T21:09:07.46145+00:00"),
+        ("2026-12-05T21:09:07.46145Z", "2026-12-05T21:09:07.461450+00:00"),
+        ("2026-12-05T21:09:07Z", "2026-12-05T21:09:07.000000+00:00"),
+        ("2026-12-05T21:09:07.461450123Z", "2026-12-05T23:09:07.461450123+02:00"),
+    ],
+)
+@pytest.mark.parametrize("field", sorted(j6.TIME_FIELDS))
+def test_same_row_treats_every_timestamp_spelling_of_one_instant_as_equal(field, left, right):
+    base = {"workflow_id": ID, "iteration": 0}
+    assert j6.same_row(dict(base, **{field: left}), dict(base, **{field: right}))
+    assert j6.canonical({field: left}) == j6.canonical({field: right})
+
+
+@pytest.mark.parametrize(
+    "other",
+    ["2026-12-05T21:09:07.461451+00:00", "2026-12-05T21:09:07.46145+00:01", "2026-12-05T21:09:08Z"],
+)
+def test_same_row_rejects_a_different_instant(other):
+    left = {"lower_bound": "2026-12-05T21:09:07.46145Z", "worker_id": "w"}
+    assert not j6.same_row(left, dict(left, lower_bound=other))
+
+
+@pytest.mark.parametrize(
+    ("field", "other"),
+    [
+        ("worker_id", "w2"),
+        ("event_id", EVENT.replace("1", "A").upper()),
+        ("iteration", "0"),
+        ("iteration", False),
+        ("claim_token_sha256", "A" * 64),
+    ],
+)
+def test_same_row_keeps_every_other_field_exact(field, other):
+    row = {
+        "worker_id": "w",
+        "event_id": EVENT,
+        "iteration": 0,
+        "claim_token_sha256": "a" * 64,
+        "lower_bound": "2026-12-05T21:09:07Z",
+    }
+    twin = dict(row, lower_bound="2026-12-05T21:09:07+00:00")
+    assert j6.same_row(row, twin)
+    assert not j6.same_row(row, dict(twin, **{field: other}))
+
+
+def test_same_row_distinguishes_null_from_missing_and_a_stamp_from_null():
+    row = {"published_at": None, "event_id": EVENT}
+    assert j6.same_row(row, dict(row))
+    assert not j6.same_row(row, {"event_id": EVENT})
+    assert not j6.same_row(row, dict(row, published_at="2026-12-05T21:09:07Z"))
+    assert not j6.same_row(dict(row, published_at="2026-12-05T21:09:07Z"), row)
+
+
+def test_same_row_with_fields_ignores_the_others_but_not_a_missing_one():
+    left = {"created_at": "2026-12-05T21:09:07Z", "published_at": None, "x": 1}
+    right = {"created_at": "2026-12-05T21:09:07+00:00", "published_at": "2026-12-06T00:00:00Z"}
+    assert j6.same_row(left, right, ("created_at",))
+    with pytest.raises(KeyError):
+        j6.same_row(left, right, ("x",))
+
+
+def test_claim_witness_history_accepts_the_two_serializations_of_one_claim():
+    _, _, terminal, _, permits = packets("pg")
+    durable = terminal["snapshot"]["tables"]["claims"]
+    durable[0] = dict(durable[0], lower_bound="2026-12-02T00:00:03+00:00")
+    permits[0]["proof"]["claim"] = dict(permits[0]["proof"]["claim"], lower_bound=PROOF)
+    rows = [{"kind": "cut", "data": terminal}, {"kind": "permit", "data": permits[0]}]
+    assert j6.claim_brackets(rows, terminal)[0]["lower_bound"] == "2026-12-02T00:00:03+00:00"
+    snapshot = copy.deepcopy(terminal["snapshot"])
+    snapshot["tables"]["claims"][0]["lower_bound"] = "2026-12-02T00:00:03.000+00:00"
+    rows.append({"kind": "snapshot", "data": {"value": snapshot, **bracket_of(snapshot)}})
+    rows.append(
+        {"kind": "claims", "data": {"value": [permits[0]["proof"]["claim"]]} | bracket_of(snapshot)}
+    )
+    assert len(j6.claim_brackets(rows, terminal)) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"lower_bound": "2026-12-02T00:00:02Z"},
+        {"worker_id": "other"},
+        {"claim_token_sha256": "b" * 64},
+    ],
+)
+def test_claim_witness_history_rejects_a_real_difference_in_a_mixed_serialization(change):
+    _, _, terminal, _, permits = packets("pg")
+    terminal["snapshot"]["tables"]["claims"][0] = dict(
+        terminal["snapshot"]["tables"]["claims"][0], lower_bound="2026-12-02T00:00:03+00:00"
+    )
+    claim = dict(permits[0]["proof"]["claim"], lower_bound=PROOF)
+    permits[0]["proof"]["claim"] = dict(claim, **change)
+    rows = [{"kind": "cut", "data": terminal}, {"kind": "permit", "data": permits[0]}]
+    with pytest.raises(j6.EvidenceError, match="CLAIM_WITNESS_HISTORY"):
+        j6.claim_brackets(rows, terminal)
+
+
+def bracket_of(snapshot):
+    return {"db_lower": snapshot["db_lower"], "db_upper": snapshot["db_upper"]}
+
+
+def test_restart_lineage_and_finalisation_compare_instants_not_spellings():
+    sender, restart, terminal, worker, permits = packets("pg")
+    row = restart["snapshot"]["tables"]["outbox"][0]
+    row.update(publish_state="PUBLISHED", published_at=FINALIZED)
+    publication = copy.deepcopy(terminal["snapshot"]["tables"]["publications"][0])
+    restart["snapshot"]["tables"]["publications"] = [publication]
+    terminal["snapshot"]["tables"]["publications"][0]["published_at"] = "2026-12-02T00:00:04+00:00"
+    publication["published_at"] = FINALIZED
+    row["created_at"] = "2026-12-02T00:00:01+00:00"
+    assert j6.verify("pg", sender, restart, terminal, worker, permits)["status"] == "PASS"
+    row["created_at"] = "2026-12-02T00:00:02Z"
+    with pytest.raises(j6.EvidenceError, match="RESTART_OUTBOX_LINEAGE"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+    row["created_at"] = "2026-12-02T00:00:01+00:00"
+    publication["published_at"] = RESTART
+    with pytest.raises(j6.EvidenceError, match="RESTART_FINALISATION_JOIN"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+def test_relay_pass_boundaries_without_an_event_belong_to_their_pass_and_are_not_events():
+    boundary = {
+        "relay_owner": "owner",
+        "pass_id": "pass",
+        "topic": "durable-agent.tasks.v1",
+        "at": PROOF,
+        "batch_index": -1,
+    }
+    rows = [
+        dict(boundary, stage="pass_start"),
+        dict(boundary, stage="claim_end"),
+        dict(boundary, stage="pass_end"),
+    ]
+    j6.check_relay_trace(rows, [])
+    with pytest.raises(j6.EvidenceError, match="MISSING_RELAY_PASS"):
+        j6.check_relay_trace(rows[:1] + [dict(rows[2], pass_id="other")], [])
+    with pytest.raises(j6.EvidenceError, match="RELAY_PASS_BINDING"):
+        j6.check_relay_trace(rows[:2] + [dict(rows[2], relay_owner="intruder")], [])

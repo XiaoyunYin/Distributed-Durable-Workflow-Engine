@@ -32436,8 +32436,8 @@
       "id": "j6-r555-claim-lower-bound-instant",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and stamp(proof[\"claim\"][\"lower_bound\"]) == stamp(claims[a][\"lower_bound\"])",
-      "new": "and proof[\"claim\"][\"lower_bound\"] == claims[a][\"lower_bound\"]",
+      "old": "and same_row(proof[\"claim\"], claims[a])",
+      "new": "and proof[\"claim\"] == claims[a]",
       "command": [
         "uv",
         "run",
@@ -32448,6 +32448,132 @@
         "tests/test_j6_verify.py::test_claimed_permit_lower_bound_compares_instants"
       ],
       "expected": "PERMIT_CLAIM_BINDING",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-canonical-leaves-timestamps-as-text",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "k: stamp(row[k]) if k in TIME_FIELDS and isinstance(row[k], str) else row[k]",
+      "new": "k: row[k]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_same_row_treats_every_timestamp_spelling_of_one_instant_as_equal"
+      ],
+      "expected": "j6.same_row(",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-canonical-ignores-field-selection",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "for k in (row.keys() if fields is None else fields)",
+      "new": "for k in row.keys()",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_same_row_with_fields_ignores_the_others_but_not_a_missing_one"
+      ],
+      "expected": "same_row(left, right",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-same-row-uses-python-equality",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)",
+      "new": "return a == b",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_same_row_keeps_every_other_field_exact"
+      ],
+      "expected": "not j6.same_row(row, dict(twin",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-claim-witness-history-exact-equality",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "identity in durable and same_row(durable[identity], claim),",
+      "new": "identity in durable and durable[identity] == claim,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_claim_witness_history_accepts_the_two_serializations_of_one_claim"
+      ],
+      "expected": "CLAIM_WITNESS_HISTORY",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-restart-lineage-exact-equality",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "final is not None and same_row(final, row, OUTBOX_LINEAGE),",
+      "new": "final is not None and all(final[k] == row[k] for k in OUTBOX_LINEAGE),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_lineage_and_finalisation_compare_instants_not_spellings"
+      ],
+      "expected": "RESTART_OUTBOX_LINEAGE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r556-restart-finalisation-exact-equality",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and same_row(publication, final_publications[k]),",
+      "new": "and publication == final_publications[k],",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_restart_lineage_and_finalisation_compare_instants_not_spellings"
+      ],
+      "expected": "RESTART_FINALISATION_JOIN",
+      "requires_database": false
+    },
+    {
+      "id": "j6-relay-boundary-stage-read-as-event",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "if stage in {\"claim_end\", \"pass_end\"}:",
+      "new": "if stage == \"never\":",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_relay_pass_boundaries_without_an_event_belong_to_their_pass_and_are_not_events"
+      ],
+      "expected": "KeyError",
       "requires_database": false
     }
   ]
