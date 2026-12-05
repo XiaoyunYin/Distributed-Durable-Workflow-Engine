@@ -4,6 +4,7 @@ import base64
 import functools
 import hashlib
 import inspect
+import ipaddress
 import json
 import os
 import shutil
@@ -1834,6 +1835,11 @@ def smoke_run(monkeypatch, tmp_path, *, build=None, teardown=None, work_seconds=
             seen.setdefault("databases", []).append((inventory, witness_password))
             return {"database_oid": str(16384 + len(seen["databases"]))}
 
+        def broker(self, execution, group_password):
+            seen.setdefault("order", []).append("broker")
+            seen.setdefault("brokers", []).append((execution, group_password))
+            return "172.18.255.253", None
+
         def setup(self, images, head):
             return setup(self, images, head) if setup else None
 
@@ -3240,13 +3246,14 @@ def test_the_work_budget_counts_from_the_job_start():
 def test_teardown_command_timeouts_fit_the_smoke_reserve(monkeypatch, tmp_path):
     """Every teardown command that can hang hangs for its full timeout."""
     cluster = cluster_module.Cluster(tmp_path, "42")
-    cluster.bootstrap_started = cluster.registry_started = True
+    cluster.bootstrap_started = cluster.registry_started = cluster.kind_network_created = True
     timeouts = []
 
     def runner(args, **kwargs):
         timeouts.append(kwargs["timeout"])
         if args[:2] == ("docker", "ps"):
-            return completed(args, 0, f"{cluster.registry}\n{cluster.postgres}\n".encode())
+            names = (cluster.registry, cluster.postgres, cluster.kafka)
+            return completed(args, 0, "".join(f"{name}\n" for name in names).encode())
         if args[:3] == ("docker", "volume", "ls"):
             return completed(args, 0, f"{cluster.pg_volume}\n".encode())
         if args[:3] == ("docker", "network", "ls"):
@@ -3586,11 +3593,28 @@ def database_script(*, fail_reset=None):
     return script, seen
 
 
-def real_smoke_run(monkeypatch, tmp_path, registration, script):
-    """`j6_smoke.main` over a real `Cluster` and a scripted process runner."""
+def real_smoke_run(monkeypatch, tmp_path, registration, script, docker=None):
+    """`j6_smoke.main` over a real `Cluster` and a scripted process runner.
+
+    `docker` models the Docker network and container rules the broker depends on; the
+    default is a `kind` network that carries a user-configured subnet.
+    """
     record, inventory = smoke_inventory(registration)
     recipe = planning.build_registration()  # reads git, which the scripted runner would answer
-    cluster, calls = setup_cluster(monkeypatch, tmp_path / "real", script)
+    docker = docker or FakeDocker(networks={"kind": {"subnet": "172.18.0.0/16"}})
+
+    def combined(args, kwargs):
+        answer = script(args, kwargs)
+        return answer if answer is not None else docker(args, kwargs)
+
+    cluster, calls = setup_cluster(monkeypatch, tmp_path / "real", combined)
+    cluster.docker = docker
+    cluster.kind_network = {
+        "subnet": "172.18.0.0/16",
+        "gateway": "172.18.0.1",
+        "mtu": 1500,
+        "occupied": [],
+    }
     monkeypatch.setattr(smoke, "build_registration", lambda: recipe)
     cluster.build = lambda head, recipe: (dict(BUILT), record)
     monkeypatch.setattr(
@@ -3629,15 +3653,24 @@ def test_smoke_runs_the_post_setup_database_operations_and_records_each_step(
     ]
     assert {row["status"] for row in report["setup_steps"]} == {"ok"}
     assert seen["resets"] == 2, "J6 smoke did not reset the arm database twice"
-    # Setup comes first, and nothing needs the broker or an engine pod.
+    # Setup comes first; after the PostgreSQL start the smoke runs the broker and nothing else
+    # that starts a container, pulls an image or needs an engine pod.
     run = next(i for i, (args, _) in enumerate(calls) if args[:2] == ("docker", "run"))
     drops = [
         i for i, (_, kwargs) in enumerate(calls) if b"DROP DATABASE" in (kwargs.get("input") or b"")
     ]
     assert len(drops) == 2 and run < drops[0] < drops[1]
     after = [args for args, _ in calls[run + 1 :]]
-    assert not [args for args in after if kubectl_verb(args) or cluster.kafka in args]
-    assert not [args for args in after if args[:2] in (("docker", "run"), ("docker", "pull"))]
+    assert not [args for args in after if kubectl_verb(args)]
+    assert not [args for args in after if args[:2] == ("docker", "pull")]
+    started = [args for args in after if args[:2] == ("docker", "run")]
+    assert len(started) == 1 and cluster.kafka in started[0], "J6 smoke started something but Kafka"
+    kafka_run = next(
+        i
+        for i, (args, _) in enumerate(calls)
+        if args[:2] == ("docker", "run") and cluster.kafka in args
+    )
+    assert kafka_run > drops[1], "J6 smoke started the broker before the database resets"
     assert "setup_diagnostics" not in report
 
 
@@ -3683,3 +3716,375 @@ def test_a_runner_signal_during_a_post_setup_step_skips_the_probes(
     assert code == 1 and report["status"] == "FAIL"
     assert "setup_diagnostics" not in report, "J6 smoke probed after a runner stop"
     assert report["error"] == "SmokeStop: J6 smoke stopped by SIGTERM"
+
+
+# R548 ----------------------------------------------------------------------
+
+NO_IP_MESSAGE = (
+    "docker: Error response from daemon: user specified IP address is supported only "
+    "when connecting to networks with user configured subnets"
+)
+
+
+class FakeDocker:
+    """The Docker and kind rules that the kind network and the broker depend on.
+
+    The rule that failed `j6-q3` is modelled exactly: `docker run --ip` is refused (exit
+    125) on a network whose subnet was not configured by the user, which is the kind that
+    `kind create cluster` makes when none exists. Containers, networks and their members
+    are tracked, so removing a network that still has a member fails as Docker does.
+    """
+
+    def __init__(self, networks=None, node=None):
+        self.networks = {}
+        self.containers = {}
+        self.node = node
+        self.events = []
+        for name, spec in (networks or {}).items():
+            self.add_network(name, **spec)
+
+    def add_network(self, name, subnet, user=True, options=None):
+        net = ipaddress.ip_network(subnet)
+        self.networks[name] = {
+            "Name": name,
+            "Id": "id-" + name,
+            "Options": options or {},
+            "IPAM": {"Config": [{"Subnet": subnet, "Gateway": str(next(net.hosts()))}]},
+            "user": user,
+            "members": {},
+        }
+
+    def subnet(self, name):
+        return ipaddress.ip_network(self.networks[name]["IPAM"]["Config"][0]["Subnet"])
+
+    def attach(self, network, name, ip=None):
+        members = self.networks[network]["members"]
+        net = self.subnet(network)
+        taken = set(members.values()) | {self.networks[network]["IPAM"]["Config"][0]["Gateway"]}
+        ip = ip or next(str(host) for host in net.hosts() if str(host) not in taken)
+        members[name] = ip
+        self.containers[name] = network
+        return ip
+
+    def detach(self, name):
+        network = self.containers.pop(name, None)
+        if network in self.networks:
+            self.networks[network]["members"].pop(name, None)
+
+    def describe(self, name):
+        net = self.networks[name]
+        listing = {
+            k: {"Name": k, "IPv4Address": f"{v}/{self.subnet(name).prefixlen}"}
+            for k, v in net["members"].items()
+        }
+        return {k: v for k, v in net.items() if k not in ("user", "members")} | {
+            "Containers": listing
+        }
+
+    def network(self, args):
+        verb = args[2]
+        if verb == "ls":
+            names = [
+                n["Name"] if args[4] == "{{.Name}}" else n["Id"] for n in self.networks.values()
+            ]
+            return completed(args, 0, "".join(f"{n}\n" for n in names).encode())
+        if verb == "inspect":
+            found = [
+                self.describe(n["Name"])
+                for n in self.networks.values()
+                if n["Name"] in args[3:] or n["Id"] in args[3:]
+            ]
+            if not found:
+                return completed(args, 1, b"[]", b"Error: No such network: " + args[-1].encode())
+            return completed(args, 0, json.dumps(found).encode())
+        if verb == "create":
+            name = args[-1]
+            if name in self.networks:
+                return completed(args, 1, b"", b"network with name already exists")
+            options = dict(
+                item.split("=", 1)
+                for flag, item in zip(args, args[1:], strict=False)
+                if flag == "-o"
+            )
+            self.add_network(
+                name,
+                args[args.index("--subnet") + 1],
+                options={k: v for k, v in options.items() if k.endswith("driver.mtu")},
+            )
+            assert (
+                self.networks[name]["IPAM"]["Config"][0]["Gateway"]
+                == args[args.index("--gateway") + 1]
+            )
+            self.events.append(("network-create", name))
+            return completed(args, 0, b"id\n")
+        if verb == "rm":
+            name = args[3]
+            if self.networks[name]["members"]:
+                return completed(
+                    args, 1, b"", b"error while removing network: has active endpoints"
+                )
+            del self.networks[name]
+            self.events.append(("network-rm", name))
+            return completed(args, 0, b"kind\n")
+        return None
+
+    def run(self, args):
+        name = args[args.index("--name") + 1]
+        network = args[args.index("--network") + 1]
+        ip = args[args.index("--ip") + 1] if "--ip" in args else None
+        if ip and not self.networks[network]["user"]:
+            return completed(args, 125, b"", NO_IP_MESSAGE.encode())
+        if ip and (
+            ipaddress.ip_address(ip) not in self.subnet(network)
+            or ip in self.networks[network]["members"].values()
+        ):
+            return completed(args, 125, b"", b"Invalid address " + ip.encode())
+        self.attach(network, name, ip)
+        self.events.append(("run", name, network, ip))
+        return completed(args, 0, b"container-id\n")
+
+    def __call__(self, args, kwargs):
+        if args[:2] == ("docker", "network"):
+            return self.network(args)
+        if args[0] == "openssl":
+            for flag, path in zip(args, args[1:], strict=False):
+                if flag in ("-keyout", "-out"):
+                    Path(path).write_bytes(b"pem")
+            return completed(args)
+        if args[:2] == ("docker", "run"):
+            return self.run(args)
+        if args[:2] == ("docker", "ps"):
+            return completed(args, 0, "".join(f"{n}\n" for n in self.containers).encode())
+        if args[:3] == ("docker", "rm", "-fv"):
+            self.detach(args[3])
+            self.events.append(("rm", args[3]))
+            return completed(args)
+        if args[:3] == ("docker", "volume", "ls"):
+            return completed(args)
+        if args[0].endswith("kind") and args[1:3] == ("create", "cluster"):
+            if "kind" not in self.networks:
+                self.add_network("kind", "172.31.0.0/16", user=False)
+            self.attach("kind", self.node)
+            self.events.append(("kind-create", self.node))
+            return completed(args)
+        if args[0].endswith("kind") and args[1:3] == ("delete", "cluster"):
+            self.detach(self.node)
+            self.events.append(("kind-delete", self.node))
+            return completed(args)
+        if args[:2] == ("docker", "inspect") and args[2] == self.node:
+            network = self.containers[self.node]
+            info = {
+                "Image": "sha256:" + "9" * 64,
+                "NetworkSettings": {
+                    "Networks": {
+                        network: {
+                            "Gateway": self.networks[network]["IPAM"]["Config"][0]["Gateway"],
+                            "IPAddress": self.networks[network]["members"][self.node],
+                        }
+                    }
+                },
+            }
+            return completed(args, 0, json.dumps([info]).encode())
+        if args[:3] == ("docker", "image", "inspect"):
+            digest = cluster_module.image_digest(cluster_module.LOCK["node"])
+            return completed(args, 0, json.dumps([{"RepoDigests": ["node@" + digest]}]).encode())
+        return None
+
+
+def docker_cluster(monkeypatch, tmp_path, docker):
+    """A real `Cluster` whose Docker and kind commands are answered by `docker`."""
+    cluster = cluster_module.Cluster(tmp_path / "scratch", "42")
+    cluster.scratch.mkdir(parents=True)
+    docker.node = cluster.node
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(tuple(args))
+        answer = docker(tuple(args), kwargs)
+        return answer if answer is not None else completed(args)
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    return cluster, calls
+
+
+def calls_of(calls, *prefix):
+    return [i for i, args in enumerate(calls) if args[: len(prefix)] == prefix]
+
+
+def kind_create_index(calls):
+    return next(
+        i for i, args in enumerate(calls) if args[0].endswith("kind") and args[1] == "create"
+    )
+
+
+def test_the_kind_network_is_created_with_an_explicit_subnet_before_kind_runs(
+    monkeypatch, tmp_path
+):
+    docker = FakeDocker()
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    made = calls_of(calls, "docker", "network", "create")
+    assert len(made) == 1, "J6 did not create the kind network before kind"
+    assert made[0] < kind_create_index(calls), "J6 created the kind network after kind"
+    assert calls[made[0]][3:] == (
+        "-d",
+        "bridge",
+        "--subnet",
+        "172.18.0.0/16",
+        "--gateway",
+        "172.18.0.1",
+        "-o",
+        "com.docker.network.bridge.enable_ip_masquerade=true",
+        "-o",
+        "com.docker.network.driver.mtu=1500",
+        "kind",
+    )
+    assert docker.networks["kind"]["user"] is True
+    assert cluster.kind_network == {
+        "subnet": "172.18.0.0/16",
+        "gateway": "172.18.0.1",
+        "mtu": 1500,
+        "occupied": [],
+    }
+    assert cluster.kind_network_created and not cluster.existing_kind_network
+    assert cluster.bootstrap_started
+
+
+def test_the_kind_subnet_avoids_existing_networks_and_follows_the_bridge_mtu(monkeypatch, tmp_path):
+    docker = FakeDocker(
+        networks={
+            "bridge": {
+                "subnet": "172.17.0.0/16",
+                "user": False,
+                "options": {"com.docker.network.driver.mtu": "1400"},
+            },
+            "other": {"subnet": "172.18.0.0/16"},
+            "third": {"subnet": "172.19.1.0/24"},
+        }
+    )
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    made = calls[calls_of(calls, "docker", "network", "create")[0]]
+    assert made[made.index("--subnet") + 1] == "172.20.0.0/16"
+    assert made[made.index("--gateway") + 1] == "172.20.0.1"
+    assert "com.docker.network.driver.mtu=1400" in made
+    assert cluster.kind_network["occupied"] == ["172.17.0.0/16", "172.18.0.0/16", "172.19.1.0/24"]
+    assert docker.subnet("kind") == ipaddress.ip_network("172.20.0.0/16")
+
+
+def test_no_free_private_subnet_stops_before_kind_with_a_clear_error(monkeypatch, tmp_path):
+    docker = FakeDocker(
+        networks={"wide": {"subnet": "172.16.0.0/12"}, "other": {"subnet": "10.200.0.0/13"}}
+    )
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    with pytest.raises(ValueError, match="no free private /16 for the kind network"):
+        cluster.create_node()
+    assert not calls_of(calls, "docker", "network", "create")
+    assert not [args for args in calls if args[0].endswith("kind")]
+    assert not cluster.kind_network_created
+
+
+def test_an_existing_kind_network_is_reused_and_never_created_or_removed(monkeypatch, tmp_path):
+    docker = FakeDocker(networks={"kind": {"subnet": "172.22.0.0/16", "user": False}})
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    assert not calls_of(calls, "docker", "network", "create"), "J6 recreated an existing network"
+    assert cluster.existing_kind_network and not cluster.kind_network_created
+    assert cluster.kind_network is None
+    result = cluster.teardown()
+    assert "kind" in docker.networks, "J6 teardown removed a kind network it did not create"
+    assert not calls_of(calls, "docker", "network", "rm")
+    assert result["verified"], result
+
+
+def test_teardown_removes_the_kind_network_it_created_after_the_node_and_broker(
+    monkeypatch, tmp_path
+):
+    docker = FakeDocker()
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    cluster.broker("exec-1", "group-password-1")
+    result = cluster.teardown()
+    assert result["verified"], result
+    assert "kind" not in docker.networks, "J6 left the kind network it created"
+    events = [event[:2] for event in docker.events]
+    assert events.index(("rm", cluster.kafka)) < events.index(("kind-delete", cluster.node))
+    assert events.index(("kind-delete", cluster.node)) < events.index(("network-rm", "kind"))
+
+
+def test_a_network_that_cannot_be_removed_is_a_diagnosable_unverified_teardown(
+    monkeypatch, tmp_path
+):
+    docker = FakeDocker()
+    cluster, _ = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    docker.attach("kind", "j6-stranger")
+    result = cluster.teardown()
+    assert not result["verified"] and "active endpoints" in " ".join(result["errors"])
+
+
+def test_the_broker_takes_its_static_address_inside_the_created_subnet(monkeypatch, tmp_path):
+    docker = FakeDocker()
+    cluster, calls = docker_cluster(monkeypatch, tmp_path, docker)
+    cluster.create_node()
+    address, _ = cluster.broker("exec-1", "group-password-1")
+    run = calls[calls_of(calls, "docker", "run")[0]]
+    assert run[run.index("--network") + 1] == "kind" and run[run.index("--ip") + 1] == address
+    assert ipaddress.ip_address(address) in ipaddress.ip_network(cluster.kind_network["subnet"])
+    assert address not in (
+        cluster.kind_network["gateway"],
+        docker.networks["kind"]["members"][cluster.node],
+    )
+    assert ("run", cluster.kafka, "kind", address) in docker.events
+
+
+def test_without_the_created_network_the_broker_start_is_refused_as_in_j6_q3(monkeypatch, tmp_path):
+    """The failure that R548 records: kind's own network has no user-configured subnet."""
+    docker = FakeDocker()
+    cluster, _ = docker_cluster(monkeypatch, tmp_path, docker)
+    monkeypatch.setattr(cluster, "create_kind_network", lambda: None)
+    cluster.create_node()
+    assert docker.networks["kind"]["user"] is False
+    with pytest.raises(cluster_module.CommandError, match="user configured subnets") as caught:
+        cluster.broker("exec-1", "group-password-1")
+    assert "--ip" in str(caught.value) and "docker run" in str(caught.value)
+
+
+def test_the_smoke_runs_the_broker_and_records_the_step_and_the_network(
+    monkeypatch, tmp_path, registration
+):
+    script, seen = database_script()
+    code, report, cluster, calls = real_smoke_run(monkeypatch, tmp_path, registration, script)
+    assert report["status"] == "PASS" and code == 0, report.get("error")
+    steps = {row["step"]: row for row in report["setup_steps"]}
+    assert "broker-start" in steps, "J6 smoke did not start the broker"
+    assert steps["broker-start"]["status"] == "ok" and steps["broker-start"]["seconds"] >= 0
+    assert [row["step"] for row in report["setup_steps"]][-1] == "broker-start"
+    address = report["broker"]["address"]
+    assert ("run", cluster.kafka, "kind", address) in cluster.docker.events, (
+        "J6 smoke did not start the broker"
+    )
+    # The broker is torn down with the rest, and the smoke never reaches the engine pods.
+    assert cluster.kafka not in cluster.docker.containers and report["cleanup"]["verified"]
+    topics = [args for args, _ in calls if "--create" in args and "--topic" in args]
+    assert len(topics) == len(cluster_module.TOPICS)
+
+
+def test_a_failing_broker_start_leaves_a_diagnosable_failed_smoke(
+    monkeypatch, tmp_path, registration, capsys
+):
+    # kind's own network (no user-configured subnet): the refusal that j6-q3 recorded.
+    docker = FakeDocker(networks={"kind": {"subnet": "172.18.0.0/16", "user": False}})
+    script, _ = database_script()
+    code, report, cluster, _ = real_smoke_run(monkeypatch, tmp_path, registration, script, docker)
+    assert code == 1 and report["status"] == "FAIL"
+    steps = {row["step"]: row["status"] for row in report["setup_steps"]}
+    assert steps["database-recreate"] == "ok" and steps["broker-start"] == "FAILED"
+    assert "user configured subnets" in report["error"] and "--ip" in report["error"]
+    diag = report["setup_diagnostics"]
+    names = [row["name"] for row in diag["commands"]]
+    assert names[-3:] == ["postgres-log", "kafka-log", "kind-network"], names
+    assert diag["error_type"] == "CommandError"
+    assert report["cleanup"]["verified"], "J6 smoke did not tear down after a broker failure"
+    log = capsys.readouterr().out
+    assert "--- kafka-log:" in log and "--- kind-network:" in log

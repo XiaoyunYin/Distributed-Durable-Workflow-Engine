@@ -6,10 +6,12 @@ bytes, pushes them to a job-local registry, and then runs the full
 node, the Calico apply and `calico-node` rollout, node Ready, the digest pulls
 through the `hosts.toml` and `ctr --hosts-dir` route, the sibling image pulls
 and PostgreSQL readiness. It then runs the first operations a hosted job
-performs on the database before an arm starts and that need neither Kafka nor
-the engine pods: the namespace reset and the arm database reset (drop, create,
-migrations, witness grants and the fresh-database checks), twice, so the second
-run takes the drop path. It checks that each pushed reference is one
+performs before an arm starts and that need no engine pod: the namespace reset,
+the arm database reset (drop, create, migrations, witness grants and the
+fresh-database checks), twice, so the second run takes the drop path, and the
+Kafka broker (static address on the explicitly configured `kind` network, TLS
+files, start, readiness, topics and ACLs). It stops before the engine pods and the
+overlay. It checks that each pushed reference is one
 linux/amd64 image manifest (not an index), records the image IDs and the time
 of every setup step, and removes the registry, cluster and PostgreSQL. On a
 setup failure it keeps the same bounded diagnostics a hosted packet would. It
@@ -17,6 +19,7 @@ runs no workload, so it never counts toward a J6 campaign ledger.
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import shutil
@@ -47,21 +50,24 @@ SCHEMA = "j6.build-smoke.v1"
 # build, the node and the pulls, the Calico rollout (bounded at 240 s) and node
 # Ready (120 s), the PostgreSQL and Kafka image pulls (180 s each at worst) and
 # PostgreSQL readiness (90 s), then the two database resets (a few seconds each,
-# one `docker exec psql` per migration; about 40 s together). Work stops 26
-# minutes after the job started. The 9 minutes that remain are reserved, in the
-# worst case, for what follows the work:
+# one `docker exec psql` per migration; about 40 s together) and the broker (the
+# network is created before the node; Kafka starts in 30-60 s, then four short
+# `docker exec` JVM calls for topics and ACLs, about 90 s together, bounded at 85 s
+# for readiness). Work stops 25 minutes after the job started. The 10 minutes that
+# remain are reserved, in the worst case, for what follows the work:
 #   setup diagnostics after a deadline stop         90 s  (DIAGNOSTIC_BUDGET)
-#   teardown, every command at its timeout         310 s  (see TEARDOWN_WORST_SECONDS)
+#   teardown, every command at its timeout         355 s  (see TEARDOWN_WORST_SECONDS)
 #   report write and the artifact upload            60 s
 #   job set-up before the first step, and the
 #   runner's cancellation grace                      60 s
-# which is 520 s of the 540 s. The reserve is enforced by a test.
+# which is 565 s of the 600 s. The reserve is enforced by a test.
 JOB_CAP_SECONDS = 35 * 60
-WORK_SECONDS = 26 * 60
+WORK_SECONDS = 25 * 60
 # registry (10 + 30), PostgreSQL (10 + 30), kind delete (120), volume (10 + 30),
 # network (10 + 30), then the residual container and volume listings (10 + 10) and
-# the namespace probe (10): the sum of the per-command timeouts in Cluster.teardown.
-TEARDOWN_WORST_SECONDS = 310
+# the namespace probe (10), and the broker container's removal (45): the sum of the
+# per-command timeouts in Cluster.teardown.
+TEARDOWN_WORST_SECONDS = 355
 UPLOAD_RESERVE_SECONDS = 60
 SLACK_RESERVE_SECONDS = 60
 RESERVE_SECONDS = (
@@ -80,12 +86,14 @@ SETUP_STEPS = (
     "postgres-start",
     "postgres-ready",
 )
-# The first operations of a hosted arm reset (`Job.reset`) that need no broker and no pods.
+# The operations of a hosted arm reset (`Job.reset`) up to the broker, inclusive; none needs a pod.
 POST_SETUP_STEPS = (
     "reset-namespace",
     "database-reset",
     "database-recreate",
+    "broker-start",
 )
+SMOKE_EXECUTION = "j6-smoke-execution"
 
 
 def check(images, build, inventory):
@@ -158,22 +166,32 @@ def stop_handler(state):
 
 
 def post_setup(cluster):
-    """Run the first database operations of an arm reset, over the shared cluster code.
+    """Run the operations of an arm reset that precede the engine pods, over the shared code.
 
-    This is `Job.reset` up to, and not including, the broker: the namespace reset, then
-    the arm database reset. It runs twice, as consecutive arms do, so the second run
-    drops a database that exists and must produce a different one.
+    This is `Job.reset` through `Cluster.broker`: the namespace reset, the arm database
+    reset (twice, as consecutive arms do, so the second run drops a database that exists
+    and must produce a different one), and the broker start with its readiness wait,
+    topics and ACLs. It stops before the sibling evidence, the pods and the overlay.
     """
     with cluster.step("reset-namespace"):
         cluster.reset_namespace()
     inventory = migrations()
     witness_password = register_secret(os.urandom(24).hex())
     oids = []
-    for name in POST_SETUP_STEPS[1:]:
+    for name in ("database-reset", "database-recreate"):
         with cluster.step(name):
             oid = cluster.database(inventory, witness_password)["database_oid"]
             require(oid and oid not in oids, "J6 smoke database was not recreated")
             oids.append(oid)
+    with cluster.step("broker-start"):
+        address, _ = cluster.broker(SMOKE_EXECUTION, register_secret(os.urandom(24).hex()))
+        network = getattr(cluster, "kind_network", None)
+        require(
+            network is None
+            or ipaddress.ip_address(address) in ipaddress.ip_network(network["subnet"]),
+            "J6 smoke broker address is outside the created kind network",
+        )
+    return {"address": address, "kind_network": network}
 
 
 def keep_diagnostics(cluster, err):
@@ -217,7 +235,7 @@ def work(cluster, head, report, state):
         "J6 smoke did not run every setup step to completion",
     )
     try:
-        post_setup(cluster)
+        report["broker"] = post_setup(cluster)
     except Exception as err:
         report["setup_steps"] = cluster.setup_steps
         keep_diagnostics(cluster, err)
@@ -258,6 +276,8 @@ def finish(cluster, scratch, output, report, error, state):
         report["setup_steps"] = cluster.setup_steps
     if diagnostics is not None:
         report["setup_diagnostics"] = diagnostics
+    if getattr(cluster, "kind_network", None):
+        report["kind_network"] = cluster.kind_network
     while True:
         stop = state["stop"]
         failure = error

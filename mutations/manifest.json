@@ -28906,7 +28906,7 @@
       "id": "j6-i7-smoke-work-budget",
       "kind": "behavioral",
       "file": "scripts/j6_smoke.py",
-      "old": "WORK_SECONDS = 26 * 60",
+      "old": "WORK_SECONDS = 25 * 60",
       "new": "WORK_SECONDS = 34 * 60",
       "command": [
         "uv",
@@ -30519,8 +30519,8 @@
       "id": "j6-r535-teardown-error-scrub",
       "kind": "behavioral",
       "file": "scripts/j6_cluster.py",
-      "old": "            except (ValueError, OSError, subprocess.SubprocessError) as err:\n                errors.append(bounded(err, 2000))\n        if self.bootstrap_started and not",
-      "new": "            except (ValueError, OSError, subprocess.SubprocessError) as err:\n                errors.append(str(err))\n        if self.bootstrap_started and not",
+      "old": "            except (ValueError, OSError, subprocess.SubprocessError) as err:\n                errors.append(bounded(err, 2000))\n        # Only a network that J6 created",
+      "new": "            except (ValueError, OSError, subprocess.SubprocessError) as err:\n                errors.append(str(err))\n        # Only a network that J6 created",
       "command": [
         "uv",
         "run",
@@ -31321,7 +31321,7 @@
       "id": "j6-r547-smoke-runs-post-setup",
       "kind": "behavioral",
       "file": "scripts/j6_smoke.py",
-      "old": "        post_setup(cluster)\n    except Exception as err:",
+      "old": "        report[\"broker\"] = post_setup(cluster)\n    except Exception as err:",
       "new": "        pass\n    except Exception as err:",
       "command": [
         "uv",
@@ -31351,6 +31351,60 @@
         "tests/test_j6_hosted.py::test_a_failing_post_setup_step_leaves_a_diagnosable_failed_smoke"
       ],
       "expected": "report[\"setup_diagnostics\"]",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r548-create-kind-network",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        if not self.existing_kind_network:\n            self.create_kind_network()\n",
+      "new": "        if False:\n            self.create_kind_network()\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_kind_network_is_created_with_an_explicit_subnet_before_kind_runs"
+      ],
+      "expected": "J6 did not create the kind network before kind",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r548-remove-only-created-network",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        if self.kind_network_created:\n            try:",
+      "new": "        if self.bootstrap_started:\n            try:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_an_existing_kind_network_is_reused_and_never_created_or_removed"
+      ],
+      "expected": "J6 teardown removed a kind network it did not create",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r548-smoke-broker-step",
+      "kind": "behavioral",
+      "file": "scripts/j6_smoke.py",
+      "old": "        address, _ = cluster.broker(SMOKE_EXECUTION, register_secret(os.urandom(24).hex()))\n",
+      "new": "        address = \"172.18.255.253\"\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_smoke_runs_the_broker_and_records_the_step_and_the_network"
+      ],
+      "expected": "J6 smoke did not start the broker",
       "requires_database": false
     }
   ]

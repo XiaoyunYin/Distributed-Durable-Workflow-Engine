@@ -101,6 +101,17 @@ KIND_DELETE_SECONDS = 120
 ADDON_PULL_SECONDS = 180
 ADDON_PULL_BACKOFF = (5, 15, None)
 READINESS_SECONDS = 90
+# The `kind` Docker network is created by J6 with an explicit subnet: Docker accepts
+# `docker run --ip` only on a network whose subnet was configured by the user, and the
+# network that `kind create cluster` makes has none. The broker needs its static address
+# (certificate SAN, witness egress rule, advertised listeners). The first candidate that
+# overlaps no existing Docker network is used, so the choice is deterministic.
+KIND_SUBNETS = (
+    *(f"172.{n}.0.0/16" for n in range(18, 32)),
+    *(f"10.{n}.0.0/16" for n in range(200, 208)),
+)
+KIND_MTU = 1500
+KIND_NETWORK_SECONDS = 30
 READINESS_SUCCESSES = 2
 CRI_REGISTRATION_SECONDS = 30
 
@@ -646,6 +657,9 @@ class Cluster:
         self.forwarders = []
         self.bootstrap_started = False
         self.existing_kind_network = False
+        self.kind_network_created = False
+        self.kind_network = None
+        self.broker_attempted = False
         self.images = {}
         self.setup_steps = []
         self.setup_diagnostics = None
@@ -764,10 +778,15 @@ class Cluster:
         config["nodes"][0]["extraMounts"] = [{"hostPath": str(self.state), "containerPath": STATE}]
         cfg = self.scratch / "kind.json"
         cfg.write_bytes(encode(config))
-        self.existing_kind_network = b"kind\n" in command(
-            "docker", "network", "ls", "--format", "{{.Name}}"
+        self.existing_kind_network = (
+            b"kind"
+            in command(
+                "docker", "network", "ls", "--format", "{{.Name}}", timeout=TEARDOWN_LIST_SECONDS
+            ).splitlines()
         )
         self.bootstrap_started = True
+        if not self.existing_kind_network:
+            self.create_kind_network()
         command(
             str(self.tools / "kind"),
             "create",
@@ -795,6 +814,85 @@ class Cluster:
             "J6 kind node digest drift",
         )
         return config, node
+
+    def create_kind_network(self):
+        """Create the `kind` Docker network with an explicit IPv4 subnet and gateway.
+
+        `kind create cluster` reuses a network of that name. The network it would create
+        itself has no user-configured subnet, so Docker refuses `docker run --ip` on it
+        (exit 125) and the broker could not take its static address. The subnet is the
+        first of `KIND_SUBNETS` that overlaps no existing Docker network; the MTU is the
+        default bridge's, else 1500. Teardown removes the network because J6 made it.
+        """
+        ids = command(
+            "docker", "network", "ls", "--format", "{{.ID}}", timeout=TEARDOWN_LIST_SECONDS
+        ).split()
+        existing = (
+            json.loads(
+                command(
+                    "docker",
+                    "network",
+                    "inspect",
+                    *(item.decode() for item in ids),
+                    timeout=KIND_NETWORK_SECONDS,
+                )
+            )
+            if ids
+            else []
+        )
+        used, mtu = [], KIND_MTU
+        for item in existing:
+            for entry in (item.get("IPAM") or {}).get("Config") or []:
+                if entry.get("Subnet") and ":" not in entry["Subnet"]:
+                    used.append(ipaddress.ip_network(entry["Subnet"], strict=False))
+            if item.get("Name") == "bridge":
+                mtu = int((item.get("Options") or {}).get("com.docker.network.driver.mtu") or mtu)
+        require(576 <= mtu <= 9216, f"J6 kind network MTU is implausible: {mtu}")
+        subnet = next(
+            (
+                net
+                for net in map(ipaddress.ip_network, KIND_SUBNETS)
+                if not any(net.overlaps(other) for other in used)
+            ),
+            None,
+        )
+        require(subnet is not None, "J6 found no free private /16 for the kind network")
+        gateway = str(next(subnet.hosts()))
+        self.kind_network = {
+            "subnet": str(subnet),
+            "gateway": gateway,
+            "mtu": mtu,
+            "occupied": sorted(str(net) for net in used),
+        }
+        # Set before the command: a create that times out may still have made the network.
+        self.kind_network_created = True
+        command(
+            "docker",
+            "network",
+            "create",
+            "-d",
+            "bridge",
+            "--subnet",
+            str(subnet),
+            "--gateway",
+            gateway,
+            "-o",
+            "com.docker.network.bridge.enable_ip_masquerade=true",
+            "-o",
+            f"com.docker.network.driver.mtu={mtu}",
+            "kind",
+            timeout=KIND_NETWORK_SECONDS,
+        )
+        made = json.loads(
+            command("docker", "network", "inspect", "kind", timeout=KIND_NETWORK_SECONDS)
+        )[0]
+        require(
+            any(
+                entry.get("Subnet") == str(subnet) and entry.get("Gateway") == gateway
+                for entry in (made.get("IPAM") or {}).get("Config") or []
+            ),
+            "J6 kind network does not carry the requested subnet and gateway",
+        )
 
     def pull_addon(self, image):
         """Pull one add-on image through CRI and confirm the kubelet will find it.
@@ -1131,6 +1229,11 @@ class Cluster:
             ),
             ("postgres-log", ["docker", "logs", "--tail", "50", self.postgres], True),
         )
+        if self.broker_attempted:
+            probes += (
+                ("kafka-log", ["docker", "logs", "--tail", "50", self.kafka], True),
+                ("kind-network", ["docker", "network", "inspect", "kind"], False),
+            )
         record = {
             "schema": DIAGNOSTICS_SCHEMA,
             "error": bounded(error),
@@ -1217,6 +1320,7 @@ class Cluster:
         ).decode()
 
     def broker(self, execution, group_password):
+        self.broker_attempted = True
         network = json.loads(command("docker", "network", "inspect", "kind"))[0]
         subnet = next(
             ipaddress.ip_network(s["Subnet"])
@@ -1511,7 +1615,8 @@ class Cluster:
                 step()
             except (ValueError, OSError, subprocess.SubprocessError) as err:
                 errors.append(bounded(err, 2000))
-        if self.bootstrap_started and not self.existing_kind_network:
+        # Only a network that J6 created is removed, after the containers and the node are gone.
+        if self.kind_network_created:
             try:
                 if (
                     b"kind"

@@ -82,9 +82,10 @@ jobs:
     # Out of campaign: it runs no workload and is not a hosted J6 job, so it never
     # counts toward the J6 ledger. It runs the same Cluster.build and Cluster.setup
     # that qualification uses (checker, kind node, Calico, node Ready, digest pulls,
-    # PostgreSQL), and then the first database operations of an arm reset (namespace
-    # reset, database reset twice), before any hosted dispatch. The work budget in
-    # scripts/j6_smoke.py ends 26 minutes after the job started (J6_JOB_STARTED,
+    # PostgreSQL), and then the operations of an arm reset that precede the engine
+    # pods (namespace reset, database reset twice, the Kafka broker on the explicitly
+    # configured kind network), before any hosted dispatch. The work budget in
+    # scripts/j6_smoke.py ends 25 minutes after the job started (J6_JOB_STARTED,
     # recorded first) so that diagnostics, teardown and the upload fit inside this cap.
     if: github.event_name == 'pull_request' || inputs.mode == 'tooling'
     runs-on: ubuntu-24.04
