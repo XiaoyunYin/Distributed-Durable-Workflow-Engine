@@ -866,7 +866,9 @@ print(json.dumps(result))
                 except (ValueError, OSError) as err:
                     cut_error = err
                 cluster_consumer["phase"] = "transition"
-                restarted = observer.event_clock(restart_target, lambda: cluster.scale(1))
+                restarted = observer.event_clock(
+                    restart_target, lambda: cluster.scale(1), "restart-scale-up"
+                )
                 write(output / "restart-command.json", restarted)
                 if cut_error:
                     raise cut_error

@@ -116,10 +116,11 @@ class Observer:
             "observer_after": timestamp(time.time_ns()),
         }
 
-    def event_clock(self, target, action):
-        before = self.get("clock", timeout=0.8)
+    def event_clock(self, target, action, label=None):
         if target is not None:
             sleep_until(target)
+        # The lower read follows the sleep so the bracket spans only the command.
+        before = self.get("clock", timeout=0.8)
         actual = time.monotonic()
         with ThreadPoolExecutor(max_workers=1) as pool:
             issued = threading.Event()
@@ -139,14 +140,29 @@ class Observer:
             "target": target,
         }
         lo, hi = bracket(result)
+        late = None if target is None else actual - target
         require(
-            hi - lo <= SECOND and (target is None or 0 <= actual - target <= 1),
-            "J6 command clock bracket or target bound failed",
+            hi - lo <= SECOND and (late is None or 0 <= late <= 1),
+            "J6 command clock bracket or target bound failed: "
+            + clock_failure(label or getattr(action, "__name__", "command"), hi - lo, late, result),
         )
         return result
 
     def cut(self, label, timeout=5.5):
         return self.get("cut", label=label, timeout=timeout)["value"]
+
+
+def clock_failure(label, width, late, result):
+    """Name a failed command bracket with bounded, non-secret values."""
+
+    def bounded(value):
+        return str(value)[:64]
+
+    lateness = "none" if late is None else f"{late:.6f}"
+    return (
+        f"event={bounded(label)} width_ns={width} late_s={lateness} "
+        f"db_lower={bounded(result['db_lower'])} db_upper={bounded(result['db_upper'])}"
+    )
 
 
 def sleep_until(target):
@@ -184,7 +200,7 @@ def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
             for command in kills:
                 command.result()
 
-    event = observer.event_clock(target, stop)
+    event = observer.event_clock(target, stop, "kill-consumers")
     deadline = event["monotonic"] + 5
     proofs = {}
 

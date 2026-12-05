@@ -31711,6 +31711,114 @@
       ],
       "expected": "J6 cap stop packet dropped the restart evidence",
       "requires_database": false
+    },
+    {
+      "id": "j6-r550-lower-read-before-sleep",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "        if target is not None:\n            sleep_until(target)\n        # The lower read follows the sleep so the bracket spans only the command.\n        before = self.get(\"clock\", timeout=0.8)\n",
+      "new": "        before = self.get(\"clock\", timeout=0.8)\n        if target is not None:\n            sleep_until(target)\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_lower_read_follows_the_sleep_to_a_distant_target"
+      ],
+      "expected": "J6 command clock bracket or target bound failed",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r550-width-bound-widened",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "hi - lo <= SECOND and (late is None",
+      "new": "hi - lo <= 100 * SECOND and (late is None",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_names_the_command_and_values_when_the_bracket_is_wide"
+      ],
+      "expected": "J6 event clock accepted a failing command bracket",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r550-lateness-bound-widened",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "0 <= late <= 1)",
+      "new": "0 <= late <= 10)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_fails_when_dispatch_is_more_than_a_second_late"
+      ],
+      "expected": "J6 event clock accepted a failing command bracket",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r550-failure-omits-width",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "f\"event={bounded(label)} width_ns={width} late_s={lateness} \"",
+      "new": "f\"event={bounded(label)} late_s={lateness} \"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_names_the_command_and_values_when_the_bracket_is_wide"
+      ],
+      "expected": "J6 event clock failure omits the bracket width",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r550-failure-omits-event",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "f\"event={bounded(label)} width_ns",
+      "new": "f\"width_ns",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_names_the_command_and_values_when_the_bracket_is_wide"
+      ],
+      "expected": "J6 event clock failure omits the event",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r550-failure-unbounded-values",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "return str(value)[:64]",
+      "new": "return str(value)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_event_clock_bounds_a_hostile_label_and_stamp_in_its_failure"
+      ],
+      "expected": "assert len(text) < 400",
+      "requires_database": false
     }
   ]
 }

@@ -4523,3 +4523,110 @@ def test_the_cap_stop_packet_keeps_the_restart_evidence(tmp_path, monkeypatch, r
     assert "pod-restarts.json" in members, "J6 cap stop packet dropped the restart evidence"
     assert "samples.bin" not in members
     assert results.read_packet(tmp_path / "packet.zip")[0]["status"] == "FAIL"
+
+
+class ClockHarness:
+    """A fake monotonic clock and witness clock for Observer.event_clock."""
+
+    EPOCH_NS = 1_800_000_000 * 10**9
+
+    def __init__(self, monkeypatch, *, latencies=(0.0, 0.0), overshoot=0.0):
+        self.now = 100.0
+        self.latencies = list(latencies)
+        self.overshoot = overshoot
+        self.order = []
+        self.observer = observe.Observer(None, None, "token")
+        self.observer.get = self.get
+        monkeypatch.setattr(
+            observe,
+            "time",
+            SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep, time_ns=lambda: 0),
+        )
+
+    def stamp(self):
+        ns = self.EPOCH_NS + int(round(self.now * 10**9))
+        whole, fraction = divmod(ns, 10**9)
+        text = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole))
+        return f"{text}.{fraction:09d}Z"
+
+    def sleep(self, seconds):
+        self.order.append("sleep")
+        self.now += seconds + self.overshoot
+
+    def get(self, operation, *, timeout=5.5, **query):
+        assert operation == "clock"
+        self.order.append("get")
+        self.now += self.latencies.pop(0)
+        return {"value": self.stamp()}
+
+    def action(self):
+        self.order.append("action")
+
+
+def clock_failure_text(call):
+    try:
+        call()
+    except ValueError as err:
+        return str(err)
+    pytest.fail("J6 event clock accepted a failing command bracket")
+
+
+def test_event_clock_lower_read_follows_the_sleep_to_a_distant_target(monkeypatch):
+    harness = ClockHarness(monkeypatch)
+    target = harness.now + 5
+    result = harness.observer.event_clock(target, harness.action, "restart-scale-up")
+    assert harness.order[0] == "sleep", "J6 event clock lower read preceded the sleep"
+    assert harness.order.index("get") > harness.order.index("sleep")
+    lo, hi = observe.bracket(result)
+    assert hi - lo <= planning.SECOND, "J6 event clock bracket spans the sleep"
+    assert lo >= harness.EPOCH_NS + int(target * 10**9), "J6 event clock lower read predates target"
+    assert result["monotonic"] == target
+    assert result["target"] == target
+    assert result["db_lower"] <= result["db_upper"]
+
+
+def test_event_clock_without_a_target_skips_the_sleep(monkeypatch):
+    harness = ClockHarness(monkeypatch)
+    result = harness.observer.event_clock(None, harness.action)
+    assert "sleep" not in harness.order
+    assert result["target"] is None
+    assert harness.order.count("get") == 2
+
+
+def test_event_clock_names_the_command_and_values_when_the_bracket_is_wide(monkeypatch):
+    harness = ClockHarness(monkeypatch, latencies=(0.0, 1.25))
+    target = harness.now + 5
+    text = clock_failure_text(
+        lambda: harness.observer.event_clock(target, harness.action, "restart-scale-up")
+    )
+    assert text.startswith("J6 command clock bracket or target bound failed"), text
+    assert "event=restart-scale-up" in text, "J6 event clock failure omits the event"
+    assert "width_ns=1250000000" in text, "J6 event clock failure omits the bracket width"
+    assert "late_s=0.000000" in text, "J6 event clock failure omits the dispatch lateness"
+    assert f"db_lower={harness.stamp()[:13]}" in text
+    assert "db_upper=" in text
+    assert len(text) < 400
+
+
+def test_event_clock_fails_when_dispatch_is_more_than_a_second_late(monkeypatch):
+    harness = ClockHarness(monkeypatch, overshoot=2.0)
+    target = harness.now + 5
+
+    def named_action():
+        harness.order.append("action")
+
+    text = clock_failure_text(lambda: harness.observer.event_clock(target, named_action))
+    assert "late_s=2.000000" in text, text
+    assert "event=named_action" in text, "J6 event clock failure omits the default event name"
+    assert "width_ns=0" in text
+
+
+def test_event_clock_bounds_a_hostile_label_and_stamp_in_its_failure(monkeypatch):
+    text = observe.clock_failure(
+        "x" * 500, 2 * planning.SECOND, 0.5, {"db_lower": "y" * 500, "db_upper": "z" * 500}
+    )
+    assert len(text) < 400
+    assert "late_s=0.500000" in text
+    assert "late_s=none" in observe.clock_failure(
+        "none", 0, None, {"db_lower": "a", "db_upper": "b"}
+    )
