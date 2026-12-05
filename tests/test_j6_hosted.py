@@ -4088,3 +4088,438 @@ def test_a_failing_broker_start_leaves_a_diagnosable_failed_smoke(
     assert report["cleanup"]["verified"], "J6 smoke did not tear down after a broker failure"
     log = capsys.readouterr().out
     assert "--- kafka-log:" in log and "--- kind-network:" in log
+
+
+# ---------------------------------------------------------------------------
+# R549: a pod that restarted or is not Ready leaves its last termination and the tail of
+# its previous log in the packet and the stop text; the zero-restart rule is unchanged.
+# ---------------------------------------------------------------------------
+
+RESTART_LISTING = (
+    "api-6d8f\tRunning\ttrue\t0\n"
+    "witness-5b7c\tRunning\ttrue\t1\n"
+    "consumer-9a1e\tPending\t\t\n"
+    "task-2c4d\tRunning\ttrue true\t0 0\n"
+)
+
+
+def restart_status(restarts, message="start failed"):
+    return json.dumps(
+        [
+            {
+                "name": "witness",
+                "ready": True,
+                "restartCount": restarts,
+                "imageID": "docker.io/library/witness@sha256:" + "a" * 64,
+                "containerID": "containerd://" + "b" * 64,
+                "state": {"running": {"startedAt": "2026-12-05T10:00:10Z"}},
+                "lastState": {
+                    "terminated": {
+                        "reason": "Error",
+                        "exitCode": 1,
+                        "message": message,
+                        "startedAt": "2026-12-05T10:00:00Z",
+                        "finishedAt": "2026-12-05T10:00:05Z",
+                        "containerID": "containerd://" + "c" * 64,
+                    }
+                },
+            }
+        ]
+    ).encode()
+
+
+def restart_script(password, *, listing=RESTART_LISTING, logs=None, seen=None):
+    def script(args, _kwargs):
+        if seen is not None:
+            seen.append(args)
+        if "get" in args and "pods" in args:
+            return completed(args, 0, listing.encode())
+        if "get" in args and "pod" in args and "witness-5b7c" in args:
+            return completed(
+                args,
+                0,
+                restart_status(
+                    1,
+                    "start failed for " + password + chr(10) + "authorization header was rejected",
+                ),
+            )
+        if "get" in args and "pod" in args and "consumer-9a1e" in args:
+            waiting = [{"name": "consumer", "ready": False, "restartCount": 0}]
+            waiting[0]["state"] = {"waiting": {"reason": "ImagePullBackOff"}}
+            return completed(args, 0, json.dumps(waiting).encode())
+        if "logs" in args:
+            if logs is not None:
+                return logs(args)
+            body = (
+                b"J6 witness startup database attempt 1 failed, retrying in 500ms: refused\n"
+                b"witness: SASL authentication failed\n"
+                b"config password=" + password.encode() + b"\n"
+                b"dial tcp 10.0.0.9:9093: i/o timeout " + password.encode() + b"\n"
+            )
+            return completed(args, 0, body)
+        return None
+
+    return script
+
+
+def restart_cluster(monkeypatch, tmp_path, **options):
+    holder, seen = {}, []
+
+    def script(args, kwargs):
+        return restart_script(holder["cluster"].password, seen=seen, **options)(args, kwargs)
+
+    cluster, calls = setup_cluster(monkeypatch, tmp_path, script)
+    holder["cluster"] = cluster
+    cluster.namespace = "j6-q4"
+    return cluster, seen
+
+
+def test_a_restarted_pod_yields_its_last_termination_and_previous_log(monkeypatch, tmp_path):
+    cluster, seen = restart_cluster(monkeypatch, tmp_path)
+    record = cluster.restart_evidence()
+    assert record["schema"] == planning.RESTARTS_SCHEMA
+    by_pod = {row["pod"]: row for row in record["pods"]}
+    # Healthy pods are not listed; a restarted pod is listed first.
+    assert set(by_pod) == {"witness-5b7c", "consumer-9a1e"}, (
+        "J6 restart evidence skipped a restarted pod"
+    )
+    assert record["pods"][0]["pod"] == "witness-5b7c"
+    witness = by_pod["witness-5b7c"]
+    assert witness["container"] == "witness" and witness["restart_count"] == 1
+    assert witness["ready"] is True and witness["phase"] == "Running"
+    assert witness["terminated"]["reason"] == "Error", "J6 restart evidence lost lastState"
+    assert witness["terminated"]["exit_code"] == 1, "J6 restart evidence lost the exit code"
+    assert witness["terminated"]["started_at"] == "2026-12-05T10:00:00Z"
+    assert witness["terminated"]["finished_at"] == "2026-12-05T10:00:05Z"
+    assert "SASL authentication failed" in witness["previous_log"], (
+        "J6 restart evidence lost the previous container's log"
+    )
+    # A pod that never restarted has no previous log to ask for.
+    waiting = by_pod["consumer-9a1e"]
+    assert waiting["waiting_reason"] == "ImagePullBackOff" and "previous_log" not in waiting
+    logs = [args for args in seen if "logs" in args]
+    assert len(logs) == 1 and "--tail=200" in logs[0]
+    assert "--previous" in logs[0], "J6 restart evidence did not read the previous container log"
+    assert all(not any(a == "describe" for a in args) for args in seen)
+    # Fields are an allowlist: container and image identifiers are not copied.
+    assert "containerd://" not in json.dumps(record) and "sha256:" not in json.dumps(record)
+
+
+def test_restart_evidence_redacts_secrets_in_messages_and_previous_logs(monkeypatch, tmp_path):
+    cluster, _ = restart_cluster(monkeypatch, tmp_path)
+    record = cluster.restart_evidence()
+    text = json.dumps(record) + "\n".join(cluster_module.restart_summary(record))
+    assert not leaks(text, cluster.password), "J6 restart evidence leaked a credential"
+    assert cluster_module.REDACTED in text
+    witness = record["pods"][0]
+    assert cluster_module.REDACTED in witness["terminated"]["message"]
+    assert "authorization header" not in witness["terminated"]["message"], (
+        "J6 restart evidence published a credential-like message line"
+    )
+    assert cluster_module.WITHHELD in witness["terminated"]["message"]
+    assert "i/o timeout" in witness["previous_log"]
+    # A line that looks like a credential is replaced, not published, even in a message.
+    assert cluster_module.WITHHELD in witness["previous_log"]
+    assert "password=" not in witness["previous_log"]
+    assert cluster_module.withhold(cluster_module.clip("token=abc12345", 100)) == (
+        cluster_module.WITHHELD
+    )
+
+
+def test_restart_summary_names_the_pod_reason_exit_code_and_last_log_line(monkeypatch, tmp_path):
+    cluster, _ = restart_cluster(monkeypatch, tmp_path)
+    lines = cluster_module.restart_summary(cluster.restart_evidence())
+    assert lines[0].startswith("J6 pod witness-5b7c container witness: phase Running")
+    assert "restarts 1" in lines[0] and "reason Error, exit code 1" in lines[0]
+    assert "last log line: dial tcp 10.0.0.9:9093: i/o timeout" in lines[0]
+    assert "waiting ImagePullBackOff" in lines[1]
+    assert all(len(line) <= cluster_module.RESTART_SUMMARY_CHARS for line in lines)
+
+
+def test_restart_evidence_is_none_for_healthy_pods_and_records_a_failed_listing(
+    monkeypatch, tmp_path
+):
+    healthy = "api-6d8f\tRunning\ttrue\t0\ntask-2c4d\tRunning\ttrue true\t0 0\n"
+    cluster, seen = restart_cluster(monkeypatch, tmp_path / "a", listing=healthy)
+    assert cluster.restart_evidence() is None
+    assert len(seen) == 1, "J6 restart evidence probed a healthy namespace"
+
+    def script(args, _kwargs):
+        return completed(args, 1, b"", b"the server is down")
+
+    broken, _ = setup_cluster(monkeypatch, tmp_path / "b", script)
+    broken.namespace = "j6-q4"
+    record = broken.restart_evidence()
+    assert record["pods"] == [] and "the server is down" in record["error"]
+
+
+def test_a_missing_previous_log_is_recorded_not_raised(monkeypatch, tmp_path):
+    def gone(args):
+        return completed(args, 1, b'previous terminated container "witness" not found')
+
+    cluster, _ = restart_cluster(monkeypatch, tmp_path, logs=gone)
+    row = cluster.restart_evidence()["pods"][0]
+    assert row["previous_log"] == "" and "not found" in row["log_error"]
+    assert row["terminated"]["exit_code"] == 1
+
+
+def test_restart_evidence_is_bounded_in_rows_and_text(monkeypatch, tmp_path):
+    listing = "".join(f"pod-{i}\tRunning\ttrue\t2\n" for i in range(40))
+
+    def status(args, kwargs):
+        if "jsonpath={.status.containerStatuses}" in args:
+            return completed(args, 0, restart_status(2, "m" * 3_900))
+        return None
+
+    holder = {}
+
+    def script(args, kwargs):
+        if (got := status(args, kwargs)) is not None:
+            return got
+        return restart_script(
+            holder["cluster"].password,
+            listing=listing,
+            logs=lambda a: completed(a, 0, b"x" * 400_000),
+        )(args, kwargs)
+
+    cluster, _ = setup_cluster(monkeypatch, tmp_path, script)
+    holder["cluster"] = cluster
+    cluster.namespace = "j6-q4"
+    record = cluster.restart_evidence()
+    assert len(record["pods"]) == planning.RESTART_ROWS
+    for row in record["pods"]:
+        assert len(row["terminated"]["message"]) <= planning.RESTART_MESSAGE_CHARS
+        assert len(row["previous_log"]) <= planning.DIAGNOSTIC_FIELD_CHARS
+    assert len(json.dumps(record)) < planning.DIAGNOSTIC_MEMBER_BYTES
+    results.verify_restarts(record)
+
+
+def test_restart_evidence_stops_at_its_time_budget(monkeypatch, tmp_path):
+    cluster, seen = restart_cluster(monkeypatch, tmp_path)
+    clock = iter([0.0])
+    monkeypatch.setattr(cluster_module.time, "monotonic", lambda: next(clock, 1000.0))
+    record = cluster.restart_evidence()
+    assert record["pods"] == [] and "budget exhausted" in record["error"]
+    assert not seen, "J6 restart evidence ran a command past its time budget"
+
+
+def restarted_job(monkeypatch, tmp_path, registration, **options):
+    """A failed job whose cluster still has a restarted witness pod when it stops."""
+    job = failing_setup(monkeypatch, tmp_path / "job", registration, "J6 pod identity")
+    cluster, seen = restart_cluster(monkeypatch, tmp_path / "real", **options)
+    job.cluster.namespace = cluster.namespace
+    job.cluster.restart_evidence = functools.partial(
+        cluster_module.Cluster.restart_evidence, cluster
+    )
+    return job, cluster, seen
+
+
+def test_a_restart_is_in_the_packet_and_the_stop_text(monkeypatch, tmp_path, registration):
+    job, cluster, _ = restarted_job(monkeypatch, tmp_path, registration)
+    error = RuntimeError("RUNNING_POD_IDENTITY: ('kafka', 'witness', 51521225)")
+    campaign, summary = results.read_packet(finish(job, monkeypatch, error))
+    assert campaign["status"] == "FAIL"
+    lines = campaign["stop"].split("\n")
+    assert lines[0] == "RUNNING_POD_IDENTITY: ('kafka', 'witness', 51521225)"
+    assert any(
+        "pod witness-5b7c container witness" in line and "reason Error, exit code 1" in line
+        for line in lines[1:]
+    ), "J6 stop text lacks the restart summary"
+    assert not leaks(campaign["stop"], cluster.password)
+    # The ledger keeps the first line of the stop only.
+    reasons = [row["reason"] for row in campaign["cell_ledger"].values()]
+    assert reasons and all("\n" not in r and r.startswith("RUNNING_POD_IDENTITY") for r in reasons)
+    with zipfile.ZipFile(job.args.output.parent / "j6.zip") as packed:
+        member = next(n for n in packed.namelist() if n.endswith("/pod-restarts.json"))
+        kept = json.loads(packed.read(member))
+        index = json.loads(
+            packed.read(next(n for n in packed.namelist() if n.endswith("index.json")))
+        )
+    assert "pod-restarts.json" in index["files"]
+    assert kept["pods"][0]["pod"] == "witness-5b7c" and kept["pods"][0]["restart_count"] == 1
+    assert kept["pods"][0]["terminated"]["exit_code"] == 1
+    assert "SASL authentication failed" in kept["pods"][0]["previous_log"]
+    assert not leaks(json.dumps(kept), cluster.password)
+
+
+def test_restart_evidence_is_not_captured_before_a_cluster_exists(
+    monkeypatch, tmp_path, registration
+):
+    job, _, seen = restarted_job(monkeypatch, tmp_path, registration)
+    job.cluster.namespace = None
+    campaign, _ = results.read_packet(finish(job, monkeypatch, RuntimeError("J6 pod identity")))
+    assert not seen and campaign["stop"] == "J6 pod identity"
+    assert not (job.path / "pod-restarts.json").exists()
+
+
+def test_restart_evidence_is_not_captured_for_a_run_without_an_error(
+    monkeypatch, tmp_path, registration
+):
+    job, _, seen = restarted_job(monkeypatch, tmp_path, registration)
+    monkeypatch.setattr(hosted, "command", lambda *_a, **_k: b"f" * 40 + bytes([10]))
+    job.finalize(None)
+    assert not seen, "J6 captured restart evidence for a run that passed its checks"
+    assert not (job.path / "pod-restarts.json").exists()
+
+
+def test_a_failing_restart_capture_never_blocks_teardown_or_the_packet(
+    monkeypatch, tmp_path, registration
+):
+    job = failing_setup(monkeypatch, tmp_path, registration, "J6 pod identity")
+    job.cluster.namespace = "j6-q4"
+
+    def broken():
+        raise OSError("kubectl vanished")
+
+    job.cluster.restart_evidence = broken
+    campaign, _ = results.read_packet(finish(job, monkeypatch, RuntimeError("J6 pod identity")))
+    assert campaign["status"] == "FAIL" and campaign["stop"] == "J6 pod identity"
+    assert "kubectl vanished" in campaign["restart_evidence_error"]
+    assert "teardown" in job.cluster.events
+
+
+def sample_restarts():
+    return {
+        "schema": planning.RESTARTS_SCHEMA,
+        "pods": [
+            {
+                "pod": "witness-5b7c",
+                "container": "witness",
+                "phase": "Running",
+                "ready": True,
+                "restart_count": 1,
+                "terminated": {
+                    "reason": "Error",
+                    "exit_code": 1,
+                    "message": "m",
+                    "started_at": "2026-12-05T10:00:00Z",
+                    "finished_at": "2026-12-05T10:00:05Z",
+                },
+                "previous_log": "SASL authentication failed",
+            }
+        ],
+    }
+
+
+def test_the_reader_accepts_restart_evidence_only_on_a_failed_bounded_packet(
+    tmp_path, registration
+):
+    campaign, _ = results.read_packet(
+        packet(
+            tmp_path / "ok",
+            registration,
+            with_diagnostics(sample_restarts(), "pod-restarts.json"),
+            status="FAIL",
+        )
+    )
+    assert campaign["status"] == "FAIL"
+    long = "x" * (planning.DIAGNOSTIC_FIELD_CHARS + 1)
+    bad = sample_restarts()
+    refused = {
+        "a passing packet": (
+            sample_restarts(),
+            {},
+            "passing packet holds pod restart evidence",
+        ),
+        "a wrong schema": (
+            sample_restarts() | {"schema": "other"},
+            {"status": "FAIL"},
+            "pod restart evidence is malformed",
+        ),
+        "an unknown member key": (
+            sample_restarts() | {"extra": 1},
+            {"status": "FAIL"},
+            "pod restart evidence is malformed",
+        ),
+        "too many rows": (
+            sample_restarts() | {"pods": sample_restarts()["pods"] * (planning.RESTART_ROWS + 1)},
+            {"status": "FAIL"},
+            "pod restart evidence is malformed",
+        ),
+        "an unknown row key": (
+            {**bad, "pods": [{**bad["pods"][0], "env": "x"}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+        "an oversized log": (
+            {**bad, "pods": [{**bad["pods"][0], "previous_log": long}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+        "a non-integer exit code": (
+            {
+                **bad,
+                "pods": [
+                    {
+                        **bad["pods"][0],
+                        "terminated": {**bad["pods"][0]["terminated"], "exit_code": "1"},
+                    }
+                ],
+            },
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+        "an unknown terminated key": (
+            {
+                **bad,
+                "pods": [
+                    {**bad["pods"][0], "terminated": {**bad["pods"][0]["terminated"], "env": 1}}
+                ],
+            },
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+        "a non-boolean ready": (
+            {**bad, "pods": [{**bad["pods"][0], "ready": "yes"}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+        "a negative restart count": (
+            {**bad, "pods": [{**bad["pods"][0], "restart_count": -1}]},
+            {"status": "FAIL"},
+            "unbounded, unknown or non-text field",
+        ),
+    }
+    for number, (label, (value, options, message)) in enumerate(refused.items()):
+        with pytest.raises(ValueError, match=message):
+            results.read_packet(
+                packet(
+                    tmp_path / f"r{number}",
+                    registration,
+                    with_diagnostics(value, "pod-restarts.json"),
+                    **options,
+                )
+            )
+        assert label
+    with pytest.raises(ValueError, match="failed-before-seal record"):
+        results.read_packet(
+            packet(
+                tmp_path / "unsealed",
+                registration,
+                lambda files: (
+                    before_seal()(files),
+                    with_diagnostics(sample_restarts(), "pod-restarts.json")(files),
+                ),
+            )
+        )
+
+
+def test_the_cap_stop_packet_keeps_the_restart_evidence(tmp_path, monkeypatch, registration):
+    cap = 150_000
+    monkeypatch.setattr(hosted, "PACKET_CAP", cap)
+    monkeypatch.setattr(results, "PACKET_CAP", cap)
+
+    def oversized(files):
+        stream = b"".join(
+            hashlib.sha256(bytes([i % 251, i // 251])).digest() for i in range(12_000)
+        )
+        files["samples.bin"] = stream
+        files["pod-restarts.json"] = sample_restarts()
+
+    with pytest.raises(ValueError, match="compressed evidence budget stop"):
+        packet(tmp_path, registration, oversized, status="FAIL")
+    with zipfile.ZipFile(tmp_path / "packet.zip") as archive:
+        members = {name.rsplit("/", 1)[-1] for name in archive.namelist()}
+    assert "pod-restarts.json" in members, "J6 cap stop packet dropped the restart evidence"
+    assert "samples.bin" not in members
+    assert results.read_packet(tmp_path / "packet.zip")[0]["status"] == "FAIL"

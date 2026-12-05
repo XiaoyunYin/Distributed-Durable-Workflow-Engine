@@ -31406,6 +31406,311 @@
       ],
       "expected": "J6 smoke did not start the broker",
       "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-fatal-not-retried",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "\t\tif errors.As(err, &permanent) {\n",
+      "new": "\t\tif false && errors.As(err, &permanent) {\n",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupDoesNotRetryAValidationFailure$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup retried a validation failure",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-dsn-fatal",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "\t\tif errors.Is(err, j6witness.ErrInvalidDSN) {\n",
+      "new": "\t\tif false {\n",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupDoesNotRetryAValidationFailure$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup retried a validation failure",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-transient-retried",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "\t\tif s.deadline.Sub(s.policy.Now()) <= delay {\n",
+      "new": "\t\tif true {\n",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupRetriesATransientFailureAndContinues$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup did not recover from a transient failure",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-deadline",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "deadline: p.Now().Add(p.Deadline)",
+      "new": "deadline: p.Now().Add(100 * p.Deadline)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupGivesUpAtTheDeadlineWithTheLastError$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup attempts are not bounded by the deadline",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-attempt-timeout",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "attemptCtx, cancel := context.WithTimeout(s.parent, s.policy.Attempt)",
+      "new": "attemptCtx, cancel := context.WithCancel(s.parent)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupBoundsEachAttempt$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup attempt has no timeout",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-startup-redaction",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/startup.go",
+      "old": "text := redactText(err.Error(), s.policy.Secrets)",
+      "new": "text := err.Error()",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessStartupRetriesATransientFailureAndContinues$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness startup logged a credential",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-witness-journal-exclusive",
+      "kind": "behavioral",
+      "file": "cmd/j6-witness/main.go",
+      "old": "os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600",
+      "new": "os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/j6-witness",
+        "-run",
+        "^TestJ6WitnessJournalIsCreatedOnlyAfterTheInitialCut$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 witness journal must open with O_EXCL",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-restart-capture-on-failure",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "        if error and self.cluster.namespace:\n            try:\n                restarts =",
+      "new": "        if False:\n            try:\n                restarts =",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_restart_is_in_the_packet_and_the_stop_text"
+      ],
+      "expected": "J6 stop text lacks the restart summary",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-restart-stop-summary",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "            self.stop = report[\"stop\"] = \"\\n\".join([report[\"stop\"], *restart_summary(restarts)])\n",
+      "new": "            pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_restart_is_in_the_packet_and_the_stop_text"
+      ],
+      "expected": "J6 stop text lacks the restart summary",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-restart-previous-log",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "[*scope, \"logs\", name, \"-c\", row[\"container\"], \"--previous\"]",
+      "new": "[*scope, \"logs\", name, \"-c\", row[\"container\"]]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_restarted_pod_yields_its_last_termination_and_previous_log"
+      ],
+      "expected": "J6 restart evidence did not read the previous container log",
+      "requires_database": false,
+      "ci_shard": "without-k6-a"
+    },
+    {
+      "id": "j6-r549-restart-last-state",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "\"exit_code\": number(terminated.get(\"exitCode\")),",
+      "new": "\"exit_code\": None,",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_restarted_pod_yields_its_last_termination_and_previous_log"
+      ],
+      "expected": "J6 restart evidence lost the exit code",
+      "requires_database": false,
+      "ci_shard": "without-k6-a"
+    },
+    {
+      "id": "j6-r549-restart-selects-restarted-pods",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        if any(count != \"0\" for count in counts.split()):\n",
+      "new": "        if False:\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_a_restarted_pod_yields_its_last_termination_and_previous_log"
+      ],
+      "expected": "J6 restart evidence skipped a restarted pod",
+      "requires_database": false,
+      "ci_shard": "without-k6-a"
+    },
+    {
+      "id": "j6-r549-restart-message-redaction",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "\"message\": withhold(clip(terminated.get(\"message\"), RESTART_MESSAGE_CHARS)),",
+      "new": "\"message\": clip(terminated.get(\"message\"), RESTART_MESSAGE_CHARS),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_restart_evidence_redacts_secrets_in_messages_and_previous_logs"
+      ],
+      "expected": "J6 restart evidence published a credential-like message line",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-reader-fail-only",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        require(campaign[\"status\"] == \"FAIL\", \"J6 passing packet holds pod restart evidence\")\n",
+      "new": "        pass\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_reader_accepts_restart_evidence_only_on_a_failed_bounded_packet"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-reader-bounded-rows",
+      "kind": "behavioral",
+      "file": "scripts/j6_results.py",
+      "old": "        and len(value[\"pods\"]) <= RESTART_ROWS,\n",
+      "new": "        and True,\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_reader_accepts_restart_evidence_only_on_a_failed_bounded_packet"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r549-cap-stop-keeps-restarts",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "                    \"pod-restarts.json\",\n                    \"setup-diagnostics.json\",\n",
+      "new": "                    \"setup-diagnostics.json\",\n",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_cap_stop_packet_keeps_the_restart_evidence"
+      ],
+      "expected": "J6 cap stop packet dropped the restart evidence",
+      "requires_database": false
     }
   ]
 }

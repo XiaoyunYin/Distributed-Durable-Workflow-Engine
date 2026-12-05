@@ -18,6 +18,9 @@ from j6_plan import (
     JOBS,
     PACKET_CAP,
     PLATFORM_MANIFESTS,
+    RESTART_NAME_CHARS,
+    RESTART_ROWS,
+    RESTARTS_SCHEMA,
     TOTAL_PACKETS,
     built_images,
     check_precommit,
@@ -122,6 +125,11 @@ def verify_identity(archive, base, campaign, summary):
     if diagnostics is not None:
         require(campaign["status"] == "FAIL", "J6 passing packet holds setup diagnostics")
         verify_diagnostics(diagnostics)
+    # Pods that restarted or were not Ready when a run stopped. A packet that passed has none.
+    restarts = load("pod-restarts.json", False, DIAGNOSTIC_MEMBER_BYTES)
+    if restarts is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds pod restart evidence")
+        verify_restarts(restarts)
     sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
     if campaign.get("identity_precommit_sha256") is None:
         # A run that stopped before it could seal anything: nothing may claim a seal.
@@ -132,6 +140,7 @@ def verify_identity(archive, base, campaign, summary):
             campaign["status"] == "FAIL"
             and not sealed & names
             and diagnostics is None
+            and restarts is None
             and not {str(base / "image-build.json"), str(base / "image-inventory.json")} & names
             and summary == []
             and all(row["status"] == "UNPERFORMED" for row in campaign["cell_ledger"].values())
@@ -224,6 +233,51 @@ def verify_diagnostics(value):
             and all(is_int(row.get(f, 0)) for f in ("returncode", "dropped_bytes"))
             and 0 <= row.get("dropped_bytes", 0) <= 1 << 40,
             "J6 setup diagnostics hold an unbounded, unknown or non-text field",
+        )
+
+
+def verify_restarts(value):
+    """Pod restart evidence is closed-schema, bounded data: keys, types and lengths are checked."""
+    require(
+        isinstance(value, dict)
+        and set(value) <= {"schema", "pods", "error"}
+        and {"schema", "pods"} <= set(value)
+        and value["schema"] == RESTARTS_SCHEMA
+        and is_text(value.get("error", ""), DIAGNOSTIC_FIELD_CHARS)
+        and isinstance(value["pods"], list)
+        and len(value["pods"]) <= RESTART_ROWS,
+        "J6 pod restart evidence is malformed",
+    )
+    required = {"pod", "container", "phase", "ready", "restart_count"}
+    optional = {"waiting_reason", "terminated", "previous_log", "log_error", "probe_error"}
+    texts = ("previous_log", "log_error", "probe_error", "waiting_reason")
+    stamps = {"reason", "exit_code", "message", "started_at", "finished_at"}
+    for row in value["pods"]:
+        last = row.get("terminated") if isinstance(row, dict) else None
+        require(
+            isinstance(row, dict)
+            and required <= set(row) <= required | optional
+            and is_text(row["pod"], RESTART_NAME_CHARS)
+            and is_text(row["container"], RESTART_NAME_CHARS)
+            and is_text(row["phase"], DIAGNOSTIC_NAME_CHARS)
+            and isinstance(row["ready"], bool)
+            and is_int(row["restart_count"])
+            and 0 <= row["restart_count"] <= 1_000_000
+            and all(is_text(row.get(name, ""), DIAGNOSTIC_FIELD_CHARS) for name in texts)
+            and (
+                last is None
+                or (
+                    isinstance(last, dict)
+                    and set(last) == stamps
+                    and all(
+                        is_text(last[k], DIAGNOSTIC_FIELD_CHARS)
+                        for k in ("reason", "message", "started_at", "finished_at")
+                    )
+                    and (last["exit_code"] is None or is_int(last["exit_code"]))
+                    and abs(last["exit_code"] or 0) <= 1 << 16
+                )
+            ),
+            "J6 pod restart evidence holds an unbounded, unknown or non-text field",
         )
 
 

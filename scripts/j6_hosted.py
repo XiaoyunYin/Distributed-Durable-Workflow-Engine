@@ -28,6 +28,7 @@ from j6_cluster import (
     redact_tree,
     register_secret,
     render_diagnostics,
+    restart_summary,
     wait_for,
 )
 from j6_equivalence import DB, ROLE_LABEL, SWITCHES, check_arm, collect, compare
@@ -1232,6 +1233,19 @@ print(json.dumps(result))
                     self.capture_logs(pod_rows(self.cluster), output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
             report["export_error"] = bounded(err, 2000)
+        # A pod that restarted or is not Ready is explained by its last termination and its
+        # previous log, which teardown destroys: capture them before the cluster goes.
+        restarts = None
+        if error and self.cluster.namespace:
+            try:
+                restarts = self.cluster.restart_evidence()
+            except Exception as err:
+                report["restart_evidence_error"] = bounded(f"{type(err).__name__}: {err}", 2000)
+        if restarts is not None:
+            failed = write_best_effort(self.path / "pod-restarts.json", restarts)
+            if failed:
+                report["restart_write_error"] = failed
+            self.stop = report["stop"] = "\n".join([report["stop"], *restart_summary(restarts)])
         # Captured inside `Cluster.setup` while the cluster still existed.
         diagnostics = getattr(self.cluster, "setup_diagnostics", None)
         if diagnostics is not None:
@@ -1316,6 +1330,7 @@ def package(output, destination, root):
                     "cleanup.json",
                     "paired-summary.json",
                     "packet-stop.json",
+                    "pod-restarts.json",
                     "setup-diagnostics.json",
                     *SEALED_MEMBERS,
                 )

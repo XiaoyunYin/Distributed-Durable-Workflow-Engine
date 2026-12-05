@@ -25,6 +25,11 @@ DIAGNOSTIC_MEMBER_BYTES = 1 << 20
 DIAGNOSTIC_STEPS = 32
 DIAGNOSTIC_NAME_CHARS = 128
 DIAGNOSTIC_STEP_STATUSES = ("ok", "FAILED")
+# Failure evidence for a pod that restarted or is not Ready when a run stops.
+RESTARTS_SCHEMA = "j6.pod-restarts.v1"
+RESTART_ROWS = 16
+RESTART_NAME_CHARS = 253
+RESTART_MESSAGE_CHARS = 2_000
 SECOND = 10**9
 BRANCH = re.compile(r"refs/heads/codex/j6-[a-z0-9-]+")
 COMMIT = re.compile(r"[a-f0-9]{40}")

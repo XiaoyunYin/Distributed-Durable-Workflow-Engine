@@ -131,29 +131,30 @@ func run(ctx context.Context, c config) error {
 	}
 	pods := j6witness.Pods{Client: kubeClient, Endpoint: strings.TrimRight(c.KubeURL, "/"), Token: kube, Namespace: c.Namespace,
 		Selector: c.PodSelector, Container: c.Container, NodeEndpoint: c.NodeURL, NodeToken: node, NodeClient: nodeClient}
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	db, err := j6witness.OpenPostgres(startup, dsn, c.Namespace)
-	if err != nil {
-		return err
-	}
-	defer db.Pool.Close()
+	// The transport only reads local files and builds the client: an error here is
+	// a configuration error, so it is fatal and not retried.
 	transport, err := readOnlyKafkaTransport(c)
 	if err != nil {
 		return err
 	}
 	defer transport.CloseIdleConnections()
 	broker := j6witness.Kafka{Client: &kafka.Client{Addr: kafka.TCP(c.KafkaAddress), Transport: transport}, Group: c.OffsetGroup, Fresh: true}
-	initial, err := j6witness.CaptureCut(startup, "initial", db, broker, true)
+	// A transient failure of the database or of the first cut (a grant, an ACL or
+	// a listener that is not ready yet) is retried until one startup deadline,
+	// each attempt logged. The journal below is created only after the cut exists.
+	secrets := startupSecrets(dsn, permit, observer, kube, node)
+	db, initial, err := bootstrap(newStartup(ctx, defaultStartupPolicy(secrets)), bootstrapOps{
+		open: func(attempt context.Context) (*j6witness.Postgres, error) {
+			return j6witness.OpenPostgres(attempt, dsn, c.Namespace)
+		},
+		capture: func(attempt context.Context, db *j6witness.Postgres) (j6witness.RestartCut, error) {
+			return j6witness.CaptureCut(attempt, "initial", db, broker, true)
+		},
+	})
 	if err != nil {
 		return err
 	}
-	for _, p := range initial.Before.Lanes {
-		end := initial.After.Lanes[p.Lane]
-		if p.HasCommit || end.HasCommit || p.Earliest != 0 || end.Earliest != 0 || p.End != 0 || end.End != 0 {
-			return errors.New("witness bootstrap requires a verified fresh topic and offset namespace")
-		}
-	}
+	defer db.Pool.Close()
 	file, err := os.OpenFile(c.Journal, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

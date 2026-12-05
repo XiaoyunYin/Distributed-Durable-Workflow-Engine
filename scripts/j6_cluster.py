@@ -26,6 +26,10 @@ from j6_plan import (
     DIAGNOSTICS_SCHEMA,
     PLATFORM_MANIFESTS,
     REGISTRY,
+    RESTART_MESSAGE_CHARS,
+    RESTART_NAME_CHARS,
+    RESTART_ROWS,
+    RESTARTS_SCHEMA,
     build_registration,
     built_images,
     git,
@@ -583,12 +587,15 @@ class Terminations:
         self.thread.join()
 
 
-def probe(name, args, deadline, merge):
+def probe(name, args, deadline, merge, *, filtered=True):
     """One diagnostic command with a timeout and an output cap. It never raises.
 
     The one exception is a stop: a runner or deadline stop that lands while a
-    probe runs ends the probing at once (the child is killed first).
+    probe runs ends the probing at once (the child is killed first). Output is
+    line-filtered unless `filtered` is false, for a caller that parses it and then
+    allowlists, scrubs and filters each field it keeps.
     """
+    keep = withhold if filtered else (lambda text: text)
     row = {"name": name, "args": describe(args)}
     remaining = deadline - time.monotonic()
     if remaining <= 1:
@@ -608,10 +615,10 @@ def probe(name, args, deadline, merge):
         if cut:
             row["error"] = got.reason
         # Output that could carry a credential is replaced line by line, never published raw.
-        row["stdout"] = withhold(
+        row["stdout"] = keep(
             tail(got.stdout, DIAGNOSTIC_STDOUT_BYTES, cut=cut, dropped=got.dropped[0])
         )
-        row["stderr"] = withhold(tail(got.stderr, cut=cut, dropped=got.dropped[1]))
+        row["stderr"] = keep(tail(got.stderr, cut=cut, dropped=got.dropped[1]))
         if any(got.dropped):
             row["dropped_bytes"] = sum(got.dropped)
     except (InterruptedError, StopRequested):
@@ -634,6 +641,124 @@ def render_diagnostics(diagnostics, limit=DIAGNOSTIC_FIELD_CHARS):
     if "diagnostics_error" in diagnostics:
         lines.append(diagnostics["diagnostics_error"])
     return redact("\n".join(lines))
+
+
+# A pod that restarted, or is not Ready, when a run stops: its last termination and the
+# tail of its previous container's log are what explain the restart, and they are gone
+# once the cluster is torn down. Every field is allowlisted, scrubbed and bounded.
+RESTART_BUDGET = 45
+RESTART_LOG_LINES = 200
+RESTART_SHORT_CHARS = 128
+RESTART_TIME_CHARS = 64
+RESTART_SUMMARY_ROWS = 4
+RESTART_SUMMARY_CHARS = 400
+KUBE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
+POD_LISTING = (
+    r'{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}'
+    r'{.status.containerStatuses[*].ready}{"\t"}{.status.containerStatuses[*].restartCount}'
+    r'{"\n"}{end}'
+)
+
+
+def clip(value, limit):
+    """Scrubbed text of at most `limit` characters; anything else is empty text."""
+    return scrub(value)[:limit] if isinstance(value, str) else ""
+
+
+def number(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def abnormal_pods(listing):
+    """Pods that restarted or are not Ready, the restarted ones first, from the compact listing."""
+    restarted, waiting = [], []
+    for line in listing.splitlines():
+        parts = line.split("\t")
+        if (
+            len(parts) != 4
+            or not KUBE_NAME.fullmatch(parts[0])
+            or len(parts[0]) > RESTART_NAME_CHARS
+        ):
+            continue
+        name, phase, ready, counts = parts
+        phase = clip(phase, RESTART_SHORT_CHARS)
+        if any(count != "0" for count in counts.split()):
+            restarted.append((name, phase))
+        elif phase != "Running" or not ready or any(flag != "true" for flag in ready.split()):
+            waiting.append((name, phase))
+    return [*restarted, *waiting]
+
+
+def container_rows(pod, phase, status):
+    """One allowlisted row per container from a probe of `.status.containerStatuses`."""
+    try:
+        statuses = json.loads(status.get("stdout", ""))
+        require(isinstance(statuses, list), "container statuses are not a list")
+    except ValueError:
+        return [
+            {
+                "pod": pod,
+                "container": "",
+                "phase": phase,
+                "ready": False,
+                "restart_count": 0,
+                "probe_error": clip(
+                    status.get("error") or status.get("stderr") or "container statuses unreadable",
+                    RESTART_MESSAGE_CHARS,
+                ),
+            }
+        ]
+    rows = []
+    for item in statuses:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        count = number(item.get("restartCount"))
+        state, last = item.get("state"), item.get("lastState")
+        row = {
+            "pod": pod,
+            "container": name if isinstance(name, str) and KUBE_NAME.fullmatch(name) else "",
+            "phase": phase,
+            "ready": item.get("ready") is True,
+            "restart_count": count if count is not None and 0 <= count <= 1_000_000 else 0,
+        }
+        waiting = state.get("waiting") if isinstance(state, dict) else None
+        if isinstance(waiting, dict) and waiting.get("reason"):
+            row["waiting_reason"] = clip(waiting["reason"], RESTART_SHORT_CHARS)
+        terminated = last.get("terminated") if isinstance(last, dict) else None
+        if isinstance(terminated, dict):
+            row["terminated"] = {
+                "reason": clip(terminated.get("reason"), RESTART_SHORT_CHARS),
+                "exit_code": number(terminated.get("exitCode")),
+                "message": withhold(clip(terminated.get("message"), RESTART_MESSAGE_CHARS)),
+                "started_at": clip(terminated.get("startedAt"), RESTART_TIME_CHARS),
+                "finished_at": clip(terminated.get("finishedAt"), RESTART_TIME_CHARS),
+            }
+        rows.append(row)
+    return rows
+
+
+def restart_summary(record):
+    """One short line per restarted or not-Ready container for the stop text and the job log."""
+    lines = []
+    for row in record["pods"][:RESTART_SUMMARY_ROWS]:
+        bits = [
+            f"J6 pod {row['pod']} container {row['container'] or '?'}: phase {row['phase']}, "
+            f"ready {str(row['ready']).lower()}, restarts {row['restart_count']}"
+        ]
+        last = row.get("terminated")
+        if last:
+            reason, code = last["reason"] or "unknown", last["exit_code"]
+            bits.append(f"last terminated reason {reason}, exit code {code}")
+        if row.get("waiting_reason"):
+            bits.append(f"waiting {row['waiting_reason']}")
+        written = [x for x in row.get("previous_log", "").splitlines() if x.strip()]
+        if written:
+            bits.append("last log line: " + clip(written[-1].strip(), 200))
+        lines.append(clip("; ".join(bits), RESTART_SUMMARY_CHARS))
+    if record.get("error"):
+        lines.append(clip("J6 pod restart evidence: " + record["error"], RESTART_SUMMARY_CHARS))
+    return lines
 
 
 class Cluster:
@@ -1245,6 +1370,60 @@ class Cluster:
         for name, args, merge in probes:
             record["commands"].append(probe(name, args, deadline, merge))
         return record
+
+    def restart_evidence(self):
+        """Bounded, redacted evidence for pods that restarted or are not Ready, or None.
+
+        It reads allowlisted fields only (`lastState.terminated` through jsonpath, never
+        `describe`, whose output holds container environments) and the tail of each
+        restarted container's previous log, through the capped runner with the shared
+        line filter. A probe that fails is recorded and never raises, except a runner
+        stop. A listing that works and shows no such pod gives None.
+        """
+        deadline = time.monotonic() + RESTART_BUDGET
+        scope = [str(self.tools / "kubectl"), "--kubeconfig", str(self.kubeconfig)]
+        scope += ["--context", self.context, "-n", self.namespace]
+        listing = probe(
+            "pods", [*scope, "get", "pods", "-o", "jsonpath=" + POD_LISTING], deadline, False
+        )
+        if listing.get("returncode") != 0:
+            reason = listing.get("error") or listing.get("stderr") or "pod listing failed"
+            return {
+                "schema": RESTARTS_SCHEMA,
+                "pods": [],
+                "error": clip(reason, RESTART_MESSAGE_CHARS),
+            }
+        rows = []
+        for name, phase in abnormal_pods(listing.get("stdout", "")):
+            if len(rows) >= RESTART_ROWS:
+                break
+            status = probe(
+                "pod-status",
+                [*scope, "get", "pod", name, "-o", "jsonpath={.status.containerStatuses}"],
+                deadline,
+                False,
+                filtered=False,
+            )
+            for row in container_rows(name, phase, status):
+                if len(rows) >= RESTART_ROWS:
+                    break
+                if row["restart_count"] > 0 and row["container"]:
+                    logs = probe(
+                        "previous-logs",
+                        [*scope, "logs", name, "-c", row["container"], "--previous"]
+                        + [f"--tail={RESTART_LOG_LINES}"],
+                        deadline,
+                        True,
+                    )
+                    row["previous_log"] = logs.get("stdout", "")
+                    if logs.get("returncode") != 0:
+                        reason = (
+                            logs.get("error") or logs.get("stdout") or "previous log unavailable"
+                        )
+                        row["log_error"] = clip(reason, RESTART_MESSAGE_CHARS)
+                        row["previous_log"] = ""
+                rows.append(row)
+        return {"schema": RESTARTS_SCHEMA, "pods": rows} if rows else None
 
     def sql(self, sql, database="postgres"):
         return (
