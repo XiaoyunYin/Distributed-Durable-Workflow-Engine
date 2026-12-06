@@ -230,18 +230,24 @@ class ActivityRunner:
         witness = configured_witness()
         invocation = None
         if witness is not None:
-            invocation = witness.begin(
-                {
-                    "workflow_id": task.workflow_id,
-                    "node_id": task.node_id,
-                    "iteration": task.iteration,
-                    "attempt_number": claim.attempt_number,
-                    "claim_token": claim.claim_token,
-                    "worker_id": task.worker_id,
-                    "activity_name": task.activity_name,
-                    "activity_version": task.activity_version,
-                }
-            )
+            try:
+                invocation = witness.begin(
+                    {
+                        "workflow_id": task.workflow_id,
+                        "node_id": task.node_id,
+                        "iteration": task.iteration,
+                        "attempt_number": claim.attempt_number,
+                        "claim_token": claim.claim_token,
+                        "worker_id": task.worker_id,
+                        "activity_name": task.activity_name,
+                        "activity_version": task.activity_version,
+                    }
+                )
+            except Exception:
+                # A fail-closed witness refused the start: run nothing.
+                stop.set()
+                heartbeat_thread.join(timeout=max(1.0, heartbeat_interval))
+                raise
         attempt_state = "ABORTED"
         pure_entry = (
             evidence.begin(
@@ -315,17 +321,20 @@ class ActivityRunner:
             payload = {"error": str(error), "type": type(error).__name__}
             attempt_state = "FAILED_FINAL" if recorded else "FAILED_RETRYABLE"
         finally:
-            if evidence is not None and pure_entry is not None:
-                invocation_id, attempt = pure_entry
-                evidence.append(
-                    "finish" if attempt_state != "ABORTED" else "abort",
-                    invocation_id,
-                    attempt=attempt,
-                )
-            if witness is not None and invocation is not None:
-                witness.end(invocation, attempt_state)
-            stop.set()
-            heartbeat_thread.join(timeout=max(1.0, heartbeat_interval))
+            try:
+                if evidence is not None and pure_entry is not None:
+                    invocation_id, attempt = pure_entry
+                    evidence.append(
+                        "finish" if attempt_state != "ABORTED" else "abort",
+                        invocation_id,
+                        attempt=attempt,
+                    )
+                if witness is not None and invocation is not None:
+                    # A fail-closed end that is not durable raises: no result is reported.
+                    witness.end(invocation, attempt_state)
+            finally:
+                stop.set()
+                heartbeat_thread.join(timeout=max(1.0, heartbeat_interval))
         if self.aborted():
             raise ControlError(503, "SHUTTING_DOWN", "aborted activity reports no result")
         payload_fingerprint = hashlib.sha256(

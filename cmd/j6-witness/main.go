@@ -54,16 +54,43 @@ type journal struct {
 }
 
 func (j *journal) append(kind string, record any) error {
-	j.Lock()
-	defer j.Unlock()
-	row := struct {
+	return j.write(kind, record, true)
+}
+
+// write encodes one row before taking the lock, appends it and, with sync,
+// flushes the file. A diagnostic row is not synced; the next synced row flushes it.
+func (j *journal) write(kind string, record any, sync bool) error {
+	row, err := json.Marshal(struct {
 		Kind string `json:"kind"`
 		Data any    `json:"data"`
-	}{kind, record}
-	if err := json.NewEncoder(j.file).Encode(row); err != nil {
+	}{kind, record})
+	if err != nil {
 		return err
 	}
+	j.Lock()
+	defer j.Unlock()
+	if _, err := j.file.Write(append(row, '\n')); err != nil {
+		return err
+	}
+	if !sync {
+		return nil
+	}
 	return j.file.Sync()
+}
+
+// refused logs and journals one bounded, redacted permit refusal (Amendment 3).
+// It runs on the authority's background writer, never on the request path, and
+// does not sync the journal: a refusal is a diagnostic. A journal error is
+// logged and changes no permit response.
+func refused(j *journal, r j6witness.Refusal) {
+	log.Printf("J6 witness permit refused sequence=%d stage=%s status=%d delivery=%s dropped=%d reason=%q",
+		r.Sequence, r.Stage, r.Status, r.DeliveryID, r.Dropped, r.Reason)
+	if r.Sequence == j6witness.MaxRefusals {
+		log.Printf("J6 witness permit refusals reached %d; later refusals are not reported", j6witness.MaxRefusals)
+	}
+	if err := j.write("refusal", r, false); err != nil {
+		log.Printf("J6 witness refusal journal failed: %v", err)
+	}
 }
 
 func secret(path string) (string, error) {
@@ -131,29 +158,30 @@ func run(ctx context.Context, c config) error {
 	}
 	pods := j6witness.Pods{Client: kubeClient, Endpoint: strings.TrimRight(c.KubeURL, "/"), Token: kube, Namespace: c.Namespace,
 		Selector: c.PodSelector, Container: c.Container, NodeEndpoint: c.NodeURL, NodeToken: node, NodeClient: nodeClient}
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	db, err := j6witness.OpenPostgres(startup, dsn, c.Namespace)
-	if err != nil {
-		return err
-	}
-	defer db.Pool.Close()
+	// The transport only reads local files and builds the client: an error here is
+	// a configuration error, so it is fatal and not retried.
 	transport, err := readOnlyKafkaTransport(c)
 	if err != nil {
 		return err
 	}
 	defer transport.CloseIdleConnections()
 	broker := j6witness.Kafka{Client: &kafka.Client{Addr: kafka.TCP(c.KafkaAddress), Transport: transport}, Group: c.OffsetGroup, Fresh: true}
-	initial, err := j6witness.CaptureCut(startup, "initial", db, broker, true)
+	// A transient failure of the database or of the first cut (a grant, an ACL or
+	// a listener that is not ready yet) is retried until one startup deadline,
+	// each attempt logged. The journal below is created only after the cut exists.
+	secrets := startupSecrets(dsn, permit, observer, kube, node)
+	db, initial, err := bootstrap(newStartup(ctx, defaultStartupPolicy(secrets)), bootstrapOps{
+		open: func(attempt context.Context) (*j6witness.Postgres, error) {
+			return j6witness.OpenPostgres(attempt, dsn, c.Namespace)
+		},
+		capture: func(attempt context.Context, db *j6witness.Postgres) (j6witness.RestartCut, error) {
+			return j6witness.CaptureCut(attempt, "initial", db, broker, true)
+		},
+	})
 	if err != nil {
 		return err
 	}
-	for _, p := range initial.Before.Lanes {
-		end := initial.After.Lanes[p.Lane]
-		if p.HasCommit || end.HasCommit || p.Earliest != 0 || end.Earliest != 0 || p.End != 0 || end.End != 0 {
-			return errors.New("witness bootstrap requires a verified fresh topic and offset namespace")
-		}
-	}
+	defer db.Pool.Close()
 	file, err := os.OpenFile(c.Journal, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -173,7 +201,9 @@ func run(ctx context.Context, c config) error {
 		return err
 	}
 	authority := &j6witness.Authority{Arm: c.Arm, Token: permit, LocateWorker: pods.Worker, ReadKafka: broker.Delivery, ReadState: db.Delivery,
-		Journal: func(record j6witness.PermitRecord) error { return j.append("permit", record) }}
+		Journal: func(record j6witness.PermitRecord) error { return j.append("permit", record) },
+		Redact:  func(text string) string { return redactText(text, secrets) },
+		Refused: func(r j6witness.Refusal) { refused(j, r) }}
 	mux := http.NewServeMux()
 	mux.Handle(j6witness.PermitPath, authority)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +285,11 @@ func run(ctx context.Context, c config) error {
 	server := &http.Server{Addr: c.Address, Handler: mux, ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
+	defer func() {
+		if dropped := authority.Close(); dropped > 0 {
+			log.Printf("J6 witness dropped %d permit refusal reports at a full queue", dropped)
+		}
+	}()
 	select {
 	case err := <-done:
 		return err

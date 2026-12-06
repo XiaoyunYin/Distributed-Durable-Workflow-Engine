@@ -1,0 +1,195 @@
+{
+  "artifact_name": "j6-outage-3-47643904280-1",
+  "campaign_id": "j6-q13-d7e25745bb38-47643904280-outage-3",
+  "cell_ledger": {
+    "j6-83da6a1f9087a0cd9ffe520ded7a06cc": {
+      "arm": "pg",
+      "cell": "outage",
+      "execution_id": "j6-83da6a1f9087a0cd9ffe520ded7a06cc",
+      "status": "PASS"
+    },
+    "j6-c3f7468f219c216490abf27f395fb525": {
+      "arm": "kafka",
+      "cell": "outage",
+      "execution_id": "j6-c3f7468f219c216490abf27f395fb525",
+      "status": "PASS"
+    }
+  },
+  "head": "d7e25745bb380c49016a2bd70a34b52b2545cef1",
+  "identity_precommit_sha256": "91ab34e355faaefac8e9e2fa50d945c5e66320f3bd0d296ab59e53dd73fa67d8",
+  "images": {
+    "runtime": "localhost:5001/j6-runtime@sha256:53f2ded2c3175d8975bdc4324c54c5f4aa090d4d553bc149ee7bb8ce45c800c6",
+    "worker": "localhost:5001/j6-worker@sha256:fe812e1356beeda8c91e0cd253c06edef238169fbd9be5687a0bcceb0286535f"
+  },
+  "job": "outage-3",
+  "observation": "measurement",
+  "observed_seconds": {
+    "build": 89,
+    "export": 15,
+    "reset": 103,
+    "run": 303,
+    "setup": 141
+  },
+  "pairs": [
+    {
+      "arms": [
+        {
+          "arm": "kafka",
+          "execution_id": "j6-c3f7468f219c216490abf27f395fb525"
+        },
+        {
+          "arm": "pg",
+          "execution_id": "j6-83da6a1f9087a0cd9ffe520ded7a06cc"
+        }
+      ],
+      "cell": "outage",
+      "namespace": "j6-7f563c49b3f197fc2f1cbfa04df3475b",
+      "repeat": 3,
+      "seed": 1068178980,
+      "seed_source": "j6-q13-d7e25745bb38-47643904280-outage-3/outage/3",
+      "workload_id": "7f563c49b3f197fc2f1cbfa04df3475b"
+    }
+  ],
+  "protocol_commit": "0e0f5bea38f49f8460c1c9d860a503356c98bd50",
+  "qualification_campaign_id": "j6-q13-d7e25745bb38-47641928215-qualification",
+  "registration": {
+    "build": {
+      "dockerfile": "deploy/j6/Dockerfile",
+      "inputs_sha256": "b6aaae336d2b81f937be003ccd9bb00639c0e0d4720b9a815bcd234eef9441af",
+      "platform": "linux/amd64",
+      "provenance": false,
+      "recipe": "j6-inline-build-v1",
+      "registry": "localhost:5001",
+      "revision_arg": "REVISION",
+      "targets": {
+        "runtime": "runtime",
+        "worker": "worker"
+      }
+    },
+    "campaign": "j6-q13",
+    "head": "d7e25745bb380c49016a2bd70a34b52b2545cef1",
+    "j9a_rates": [
+      {
+        "active_duration_ns": 43827377000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q3-60f049e2/report.json (sha256 c57ebd8e8c143cddfaf114e25e4ae7cd7393ab774ec1b730f34010d52706f6ed) pair 2",
+        "mode": "on",
+        "pair": 1,
+        "source_campaign": "j9a-q3-60f049e2",
+        "source_pair": 2,
+        "valid": true
+      },
+      {
+        "active_duration_ns": 40316817000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q3-60f049e2/report.json (sha256 c57ebd8e8c143cddfaf114e25e4ae7cd7393ab774ec1b730f34010d52706f6ed) pair 3",
+        "mode": "on",
+        "pair": 2,
+        "source_campaign": "j9a-q3-60f049e2",
+        "source_pair": 3,
+        "valid": true
+      },
+      {
+        "active_duration_ns": 41140748000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q4-7bf9b515/report.json (sha256 7ef271c9b964cd6aac08169effd22a7bc197e53a9f53b512bcd434efc400e57c) pair 3",
+        "mode": "on",
+        "pair": 3,
+        "source_campaign": "j9a-q4-7bf9b515",
+        "source_pair": 3,
+        "valid": true
+      }
+    ],
+    "pins": {
+      "harness_sha256": "c179311af6c910f28751fb4b4fd868e5435cd8c04d9d8abab032643c1acebce9",
+      "migration_sha256": "74abe7cd7faf6c5363d47389c2541653c61f790013e47f5f2b99f6fb7062a84d",
+      "overlay_sha256": "eeeebca748081afaa9b977e8ab0abf0ead2a2874540374a945555e1234839f76",
+      "protocol_sha256": "ce350ed4cac64d2608cab9fecd0272548959bb4c9e257ec476377f45511fceec"
+    },
+    "review": "REVIEW.md Round 1190 (Claude): J6 requalification registration j6-q13 at d7e2574"
+  },
+  "run_attempt": 1,
+  "run_id": "47643904280",
+  "schema": "j6.hosted.v1",
+  "screen": {
+    "grid": [
+      {
+        "demand": "22.00",
+        "outage": 150,
+        "rate": "2.00",
+        "redispatch": 5
+      },
+      {
+        "demand": "19.50",
+        "outage": 200,
+        "rate": "1.50",
+        "redispatch": 7
+      },
+      {
+        "demand": "17.50",
+        "outage": 240,
+        "rate": "1.25",
+        "redispatch": 8
+      },
+      {
+        "demand": "16.00",
+        "outage": 300,
+        "rate": "1.00",
+        "redispatch": 10
+      },
+      {
+        "demand": "15.00",
+        "outage": 400,
+        "rate": "0.75",
+        "redispatch": 14
+      }
+    ],
+    "minimum": "3600000000/43827377",
+    "positive_inputs": [
+      {
+        "active_duration_ns": 43827377000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q3-60f049e2/report.json (sha256 c57ebd8e8c143cddfaf114e25e4ae7cd7393ab774ec1b730f34010d52706f6ed) pair 2",
+        "mode": "on",
+        "pair": 1,
+        "source_campaign": "j9a-q3-60f049e2",
+        "source_pair": 2,
+        "valid": true
+      },
+      {
+        "active_duration_ns": 40316817000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q3-60f049e2/report.json (sha256 c57ebd8e8c143cddfaf114e25e4ae7cd7393ab774ec1b730f34010d52706f6ed) pair 3",
+        "mode": "on",
+        "pair": 2,
+        "source_campaign": "j9a-q3-60f049e2",
+        "source_pair": 3,
+        "valid": true
+      },
+      {
+        "active_duration_ns": 41140748000,
+        "completed": true,
+        "distinct_published": 3600,
+        "evidence": "experiments/portfolio/relay-throughput/j9a-q4-7bf9b515/report.json (sha256 7ef271c9b964cd6aac08169effd22a7bc197e53a9f53b512bcd434efc400e57c) pair 3",
+        "mode": "on",
+        "pair": 3,
+        "source_campaign": "j9a-q4-7bf9b515",
+        "source_pair": 3,
+        "valid": true
+      }
+    ],
+    "selected": {
+      "demand": "22.00",
+      "outage": 150,
+      "rate": "2.00",
+      "redispatch": 5
+    }
+  },
+  "status": "PASS",
+  "tooling_commit": "d7e25745bb380c49016a2bd70a34b52b2545cef1"
+}

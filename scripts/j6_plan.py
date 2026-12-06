@@ -18,6 +18,22 @@ CAP = dict(zip(JOBS, (140, 120, 120, 120, 180), strict=True))
 TOTAL_CAP = 680
 PACKET_CAP = 500 * 1024**2
 TOTAL_PACKETS = 2500 * 1024**2
+DIAGNOSTICS_SCHEMA = "j6.setup-diagnostics.v1"
+DIAGNOSTIC_COMMANDS = 16
+DIAGNOSTIC_FIELD_CHARS = 24_000
+DIAGNOSTIC_MEMBER_BYTES = 1 << 20
+DIAGNOSTIC_STEPS = 32
+DIAGNOSTIC_NAME_CHARS = 128
+DIAGNOSTIC_STEP_STATUSES = ("ok", "FAILED")
+# Failure evidence for a pod that restarted or is not Ready when a run stops.
+RESTARTS_SCHEMA = "j6.pod-restarts.v1"
+RESTART_ROWS = 16
+RESTART_NAME_CHARS = 253
+RESTART_MESSAGE_CHARS = 2_000
+# Per-pod death proof attempts of the consumer kill, kept when the 5 s proof wait fails.
+DEATH_SCHEMA = "j6.death-proofs.v1"
+DEATH_ROWS = 8
+DEATH_TEXT_CHARS = 500
 SECOND = 10**9
 BRANCH = re.compile(r"refs/heads/codex/j6-[a-z0-9-]+")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -72,6 +88,8 @@ SOURCE_INPUTS = (
     "scripts/j6_verify.py",
     "scripts/j6_equivalence.py",
     "scripts/j6_results.py",
+    "scripts/j6_checker.py",
+    "deploy/j6/checker.lock.json",
     "deploy/j6/Dockerfile",
     "deploy/j6/witness-reader.sql",
     "deploy/runtime-switches.json",

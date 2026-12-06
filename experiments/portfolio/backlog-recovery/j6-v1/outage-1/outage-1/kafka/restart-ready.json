@@ -1,0 +1,117 @@
+{
+  "clock": {
+    "db_lower": "2026-12-06T11:41:41.426681Z",
+    "db_upper": "2026-12-06T11:41:41.426852Z",
+    "value": "2026-12-06T11:41:41.426681Z"
+  },
+  "lanes": {
+    "0": {
+      "delivery_id": "98883599-d781-4497-8b2f-c3f5b4b0586d",
+      "event_id": "85ef83dd-6f82-42cd-b82e-6e8b253b6a1c",
+      "event_type": "attempt.dispatch",
+      "lane": 0,
+      "monotonic_ns": 514932600834,
+      "offset": 22,
+      "slot": 0,
+      "stage": "admitted",
+      "time_ns": 1796557301289306975,
+      "transport": "kafka",
+      "worker": "consumer-01-86985c8cf-zdkrw"
+    },
+    "1": {
+      "delivery_id": "539bcb7a-0bf1-440f-a270-c7a08443599a",
+      "event_id": "aeeda521-bf7f-4ba6-8ef9-2a3b98e6f253",
+      "event_type": "attempt.dispatch",
+      "lane": 1,
+      "monotonic_ns": 514864836020,
+      "offset": 12,
+      "slot": 0,
+      "stage": "admitted",
+      "time_ns": 1796557301221542432,
+      "transport": "kafka",
+      "worker": "consumer-01-86985c8cf-zdkrw"
+    },
+    "2": {
+      "delivery_id": "e4710695-7de4-4d74-9cb0-38da8f47ec0f",
+      "event_id": "b6b84a19-69f6-43a3-b6af-33d909a40fb4",
+      "event_type": "attempt.dispatch",
+      "lane": 2,
+      "monotonic_ns": 514837079014,
+      "offset": 20,
+      "slot": 1,
+      "stage": "admitted",
+      "time_ns": 1796557301193785095,
+      "transport": "kafka",
+      "worker": "consumer-01-86985c8cf-zdkrw"
+    },
+    "3": {
+      "delivery_id": "9f126f11-e775-40b4-ade0-5b95a2416ada",
+      "event_id": "0b9e47b5-3e8a-4aa7-9a26-a10579842dbc",
+      "event_type": "attempt.dispatch",
+      "lane": 3,
+      "monotonic_ns": 514981702470,
+      "offset": 26,
+      "slot": 1,
+      "stage": "admitted",
+      "time_ns": 1796557301338408771,
+      "transport": "kafka",
+      "worker": "consumer-01-86985c8cf-zdkrw"
+    },
+    "4": {
+      "delivery_id": "5c5d2301-50a1-413a-b8a7-1c4095a54287",
+      "event_id": "fb5e30a3-42b1-4146-a0b2-d9203bae98dd",
+      "event_type": "attempt.redispatch",
+      "lane": 4,
+      "monotonic_ns": 514929644452,
+      "offset": 25,
+      "slot": 2,
+      "stage": "admitted",
+      "time_ns": 1796557301286350503,
+      "transport": "kafka",
+      "worker": "consumer-23-549f48464c-cbtmx"
+    },
+    "5": {
+      "delivery_id": "059f2457-5015-4c93-8632-85d876517013",
+      "event_id": "0b0a5afb-d5dc-4341-be33-cb41d80dbb6f",
+      "event_type": "attempt.dispatch",
+      "lane": 5,
+      "monotonic_ns": 514990687850,
+      "offset": 26,
+      "slot": 2,
+      "stage": "admitted",
+      "time_ns": 1796557301347394321,
+      "transport": "kafka",
+      "worker": "consumer-23-549f48464c-cbtmx"
+    },
+    "6": {
+      "delivery_id": "05361d47-0d54-41cb-8f88-d668510c2768",
+      "event_id": "b59f5281-cc42-41fa-91c0-e5d08946982d",
+      "event_type": "attempt.dispatch",
+      "lane": 6,
+      "monotonic_ns": 514993081775,
+      "offset": 19,
+      "slot": 3,
+      "stage": "admitted",
+      "time_ns": 1796557301349788197,
+      "transport": "kafka",
+      "worker": "consumer-23-549f48464c-cbtmx"
+    },
+    "7": {
+      "delivery_id": "3eb06ced-3724-4ba4-b166-170d4f801f52",
+      "event_id": "0d9226f1-7710-4ff9-85d7-c63c5cc98b6a",
+      "event_type": "attempt.dispatch",
+      "lane": 7,
+      "monotonic_ns": 514928672234,
+      "offset": 21,
+      "slot": 3,
+      "stage": "admitted",
+      "time_ns": 1796557301285378496,
+      "transport": "kafka",
+      "worker": "consumer-23-549f48464c-cbtmx"
+    }
+  },
+  "pods": {
+    "consumer-01-86985c8cf-zdkrw": "cbc41327-867c-4b49-96a7-a6e54c739201",
+    "consumer-23-549f48464c-cbtmx": "defcc0e8-261c-4746-bbf1-0803ef7727c3"
+  }
+}

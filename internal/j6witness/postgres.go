@@ -13,6 +13,10 @@ import (
 
 const ReaderRole = "j6_witness"
 
+// ErrInvalidDSN marks a witness DSN that cannot be parsed. It is a configuration
+// error: retrying cannot fix it.
+var ErrInvalidDSN = errors.New("invalid witness DSN")
+
 type Postgres struct {
 	Pool      *pgxpool.Pool
 	Namespace string
@@ -21,7 +25,7 @@ type Postgres struct {
 func OpenPostgres(ctx context.Context, dsn, namespace string) (*Postgres, error) {
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, errors.New("invalid witness DSN")
+		return nil, ErrInvalidDSN
 	}
 	config.MaxConns, config.MinConns, config.MinIdleConns = 1, 0, 0
 	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"

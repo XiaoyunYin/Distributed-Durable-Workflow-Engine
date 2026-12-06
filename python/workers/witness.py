@@ -23,8 +23,22 @@ from workers.k4_witness import CampaignWitness, campaign_enabled
 LOG = logging.getLogger(__name__)
 
 
+class WitnessWriteError(OSError):
+    """A fail-closed witness could not durably write an invocation event."""
+
+
 class InvocationWitness:
-    def __init__(self, directory: str, pod_name: str, pod_uid: str) -> None:
+    """The K3 ledger; with fail_closed (J6, Amendment 3) a failed write raises.
+
+    A fail-closed session that has lost a write refuses every later start, so no
+    invocation runs without a durable start event; a failed end raises too, so
+    the caller reports no result for an invocation whose end is not durable.
+    """
+
+    def __init__(
+        self, directory: str, pod_name: str, pod_uid: str, *, fail_closed: bool = False
+    ) -> None:
+        self.fail_closed = fail_closed
         self.directory = Path(directory)
         self.pod_name = pod_name
         self.pod_uid = pod_uid
@@ -59,11 +73,15 @@ class InvocationWitness:
                     os.fsync(ledger.fileno())
                 self.digest.update(encoded)
                 self.written += 1
-            except Exception:
+            except Exception as err:
                 self.errors += 1
                 LOG.exception("invocation witness incomplete session=%s", self.session)
+                if self.fail_closed:
+                    raise WitnessWriteError("J6 invocation witness write failed") from err
 
     def begin(self, fields: dict[str, Any]) -> dict[str, Any]:
+        if self.fail_closed and self.errors:
+            raise WitnessWriteError("J6 invocation witness session is incomplete")
         invocation = {**fields, "invocation_id": str(uuid.uuid4())}
         self._append({**invocation, "event": "start"})
         return invocation
@@ -110,7 +128,10 @@ def configured_witness() -> InvocationWitness | CampaignWitness | None:
                     directory, arguments[1], os.getenv("POD_UID", ""), os.getenv("CONTAINER_ID", "")
                 )
                 if campaign
-                else InvocationWitness(*arguments)
+                # J6 (claim-before-ack) invocation evidence fails closed.
+                else InvocationWitness(
+                    *arguments, fail_closed=os.getenv("RUNTIME_J6_CLAIM_BEFORE_ACK") == "1"
+                )
             )
         return _GLOBAL
 

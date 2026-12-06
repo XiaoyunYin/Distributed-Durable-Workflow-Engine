@@ -1,0 +1,111 @@
+{
+  "bootstrap": {
+    "db_lower": "2026-12-06T12:47:50.61399Z",
+    "db_upper": "2026-12-06T12:47:50.635129Z",
+    "value": [
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 0,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 1,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 2,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 3,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 4,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 5,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 6,
+        "next": 0
+      },
+      {
+        "earliest": 0,
+        "end": 0,
+        "has_commit": false,
+        "lane": 7,
+        "next": 0
+      }
+    ]
+  },
+  "database_oid": "19442",
+  "empty_tables": [
+    "workflow_executions",
+    "workflow_definitions",
+    "activity_attempts",
+    "outbox",
+    "outbox_publications",
+    "j6_claim_witnesses",
+    "transition_history",
+    "event_inbox"
+  ],
+  "namespace": "j6-31c6d8cffd6aa47caddcd8a132fafec4",
+  "overlay_sha256": "7f3110172cf1a8b7fde31a661cd9ed72656db2df9cf638e32e8b308d4007ba10",
+  "previous_arm_cleanup": {
+    "broker_removed": true,
+    "forwarders_closed": true,
+    "namespace": "j6-31c6d8cffd6aa47caddcd8a132fafec4",
+    "namespace_absent": true
+  },
+  "versions": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18",
+    "19",
+    "20",
+    "21",
+    "22",
+    "23",
+    "27",
+    "59"
+  ],
+  "worker_state": "state/j6-a085e75b27305e90ae3befb2881f3796"
+}

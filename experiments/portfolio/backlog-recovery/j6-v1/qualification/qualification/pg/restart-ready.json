@@ -1,0 +1,93 @@
+{
+  "clock": {
+    "db_lower": "2026-12-06T11:19:17.700196Z",
+    "db_upper": "2026-12-06T11:19:17.70046Z",
+    "value": "2026-12-06T11:19:17.700196Z"
+  },
+  "lanes": [
+    {
+      "db_lower": "2026-12-06T11:19:17.651974Z",
+      "db_upper": "2026-12-06T11:19:17.654529Z",
+      "value": {
+        "lane": 0,
+        "pod_uid": "68e655e4-f1ef-4d88-9618-8e0c253d6c15",
+        "slot": 0,
+        "worker_id": "consumer-01-bd65594f5-zlcj9:0"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.657139Z",
+      "db_upper": "2026-12-06T11:19:17.659157Z",
+      "value": {
+        "lane": 1,
+        "pod_uid": "68e655e4-f1ef-4d88-9618-8e0c253d6c15",
+        "slot": 0,
+        "worker_id": "consumer-01-bd65594f5-zlcj9:0"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.662002Z",
+      "db_upper": "2026-12-06T11:19:17.663915Z",
+      "value": {
+        "lane": 2,
+        "pod_uid": "68e655e4-f1ef-4d88-9618-8e0c253d6c15",
+        "slot": 1,
+        "worker_id": "consumer-01-bd65594f5-zlcj9:1"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.668236Z",
+      "db_upper": "2026-12-06T11:19:17.670696Z",
+      "value": {
+        "lane": 3,
+        "pod_uid": "68e655e4-f1ef-4d88-9618-8e0c253d6c15",
+        "slot": 1,
+        "worker_id": "consumer-01-bd65594f5-zlcj9:1"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.673567Z",
+      "db_upper": "2026-12-06T11:19:17.676138Z",
+      "value": {
+        "lane": 4,
+        "pod_uid": "3614bc05-46b3-4789-8aa6-58479a86712e",
+        "slot": 2,
+        "worker_id": "consumer-23-9bdddc8c5-hh299:2"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.679256Z",
+      "db_upper": "2026-12-06T11:19:17.681948Z",
+      "value": {
+        "lane": 5,
+        "pod_uid": "3614bc05-46b3-4789-8aa6-58479a86712e",
+        "slot": 2,
+        "worker_id": "consumer-23-9bdddc8c5-hh299:2"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.685684Z",
+      "db_upper": "2026-12-06T11:19:17.688606Z",
+      "value": {
+        "lane": 6,
+        "pod_uid": "3614bc05-46b3-4789-8aa6-58479a86712e",
+        "slot": 3,
+        "worker_id": "consumer-23-9bdddc8c5-hh299:3"
+      }
+    },
+    {
+      "db_lower": "2026-12-06T11:19:17.69488Z",
+      "db_upper": "2026-12-06T11:19:17.697082Z",
+      "value": {
+        "lane": 7,
+        "pod_uid": "3614bc05-46b3-4789-8aa6-58479a86712e",
+        "slot": 3,
+        "worker_id": "consumer-23-9bdddc8c5-hh299:3"
+      }
+    }
+  ],
+  "pods": {
+    "consumer-01-bd65594f5-zlcj9": "68e655e4-f1ef-4d88-9618-8e0c253d6c15",
+    "consumer-23-9bdddc8c5-hh299": "3614bc05-46b3-4789-8aa6-58479a86712e"
+  }
+}

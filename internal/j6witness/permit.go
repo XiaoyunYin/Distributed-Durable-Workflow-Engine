@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"durable-agent-execution-engine/internal/j6"
 	"github.com/google/uuid"
@@ -18,6 +19,42 @@ import (
 
 const PermitPath = "/v1/j6/permit"
 const maxBindingBytes = 8192
+
+// permitBudget is the registered witness budget for one permit request.
+// relistInterval paces the identity re-list inside it (Amendment 3).
+const (
+	permitBudget   = 900 * time.Millisecond
+	relistInterval = 25 * time.Millisecond
+)
+
+// MaxRefusalReason bounds the reason text of a refusal, and MaxRefusals bounds
+// how many refusals are reported, so the journal and log stay bounded.
+// MaxQueuedRefusals bounds the refusals waiting for the background writer; a
+// refusal that finds the queue full is dropped and counted, never waited for.
+const (
+	MaxRefusalReason  = 256
+	MaxRefusals       = 1024
+	MaxQueuedRefusals = 64
+)
+
+// Refusal records why a permit was not issued. It carries no secret: no token,
+// no claim token and no proof row, only the delivery's public identity. The
+// request-supplied worker ID is reported only once the slot's observed owner
+// has proved it (stages after identity). Dropped counts the earlier refusals
+// that found the writer queue full.
+type Refusal struct {
+	Sequence    int       `json:"sequence"`
+	Stage       string    `json:"stage"`
+	Status      int       `json:"status"`
+	Reason      string    `json:"reason"`
+	DeliveryID  string    `json:"delivery_id,omitempty"`
+	EventID     string    `json:"event_id,omitempty"`
+	Slot        *int      `json:"slot,omitempty"`
+	WorkerID    string    `json:"worker_id,omitempty"`
+	Disposition string    `json:"disposition,omitempty"`
+	Dropped     int       `json:"dropped,omitempty"`
+	At          time.Time `json:"at"`
+}
 
 type Claim struct {
 	j6.Attempt
@@ -49,9 +86,150 @@ type Authority struct {
 	ReadKafka    func(context.Context, j6.Notice) (Record, error)
 	ReadState    func(context.Context, j6.Notice) (Proof, error)
 	Journal      func(PermitRecord) error
+	// Redact, when set, removes secrets from a refusal reason before it is bounded.
+	Redact func(string) string
+	// Refused, when set, receives each of the first MaxRefusals refusals after an
+	// authenticated request (log and journal; an error there changes no response).
+	// It runs on one background writer, off the request path; Close drains it.
+	Refused func(Refusal)
 
-	mu     sync.Mutex
-	issued map[string]struct{}
+	mu       sync.Mutex
+	issued   map[string]struct{}
+	refusals int
+	queue    chan Refusal
+	dropped  int
+	closed   bool
+	writer   sync.WaitGroup
+}
+
+// boundReason cuts a reason to MaxRefusalReason bytes on a rune boundary.
+func boundReason(reason string) string {
+	if len(reason) <= MaxRefusalReason {
+		return reason
+	}
+	cut := MaxRefusalReason
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
+}
+
+func (a *Authority) refuse(w http.ResponseWriter, stage string, status int, public, reason string, b *j6.PermitBinding) {
+	http.Error(w, public, status)
+	if a.Refused == nil {
+		return
+	}
+	a.mu.Lock()
+	a.refusals++
+	sequence := a.refusals
+	a.mu.Unlock()
+	if sequence > MaxRefusals {
+		return
+	}
+	if a.Redact != nil {
+		reason = a.Redact(reason)
+	}
+	r := Refusal{Sequence: sequence, Stage: stage, Status: status, Reason: boundReason(reason), At: time.Now().UTC()}
+	if b != nil {
+		slot := b.Slot
+		r.DeliveryID, r.EventID, r.Slot, r.Disposition = b.DeliveryID, b.EventID, &slot, b.Disposition
+		if stage != "identity" {
+			// Past the identity stage the observed slot owner equals the worker ID.
+			r.WorkerID = b.WorkerID
+		}
+	}
+	a.enqueue(r)
+}
+
+// enqueue hands a refusal to the background writer without waiting. A full
+// queue, or a closed authority, drops the refusal and counts it.
+func (a *Authority) enqueue(r Refusal) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		a.dropped++
+		return
+	}
+	if a.queue == nil {
+		a.queue = make(chan Refusal, MaxQueuedRefusals)
+		a.writer.Add(1)
+		go func(queue <-chan Refusal, report func(Refusal)) {
+			defer a.writer.Done()
+			for r := range queue {
+				report(r)
+			}
+		}(a.queue, a.Refused)
+	}
+	r.Dropped = a.dropped
+	select {
+	case a.queue <- r:
+	default:
+		a.dropped++
+	}
+}
+
+// Close writes every queued refusal, stops the background writer and returns
+// how many refusals were dropped. Later refusals are dropped.
+func (a *Authority) Close() int {
+	a.mu.Lock()
+	if !a.closed {
+		a.closed = true
+		if a.queue != nil {
+			close(a.queue)
+		}
+	}
+	a.mu.Unlock()
+	a.writer.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.dropped
+}
+
+// Definitive identity failures of a slot without a running container.
+var (
+	errRequesterRestarted = errors.New("requesting worker's container restarted")
+	errRequesterExited    = errors.New("requesting worker's container is not running")
+	errRequesterAbsent    = errors.New("slot candidate pods do not include the requesting worker")
+)
+
+// locate proves the slot's worker. It lists again until the request budget ends
+// only while the requesting worker's container is genuinely not yet observed:
+// its pod is pending, or no pod of the slot is listed yet. A restarted or exited
+// container of the requester, slot candidates that exclude the requester,
+// ambiguous ownership, an incomplete pod and a list error are returned at once.
+func (a *Authority) locate(ctx context.Context, slot int, want string) (string, string, error) {
+	for {
+		worker, podUID, err := a.LocateWorker(ctx, slot)
+		if !errors.Is(err, ErrNoObservedContainer) {
+			return worker, podUID, err
+		}
+		var pending *NotObservedError
+		if errors.As(err, &pending) && len(pending.Candidates) > 0 {
+			switch pending.Candidates[want] {
+			case CandidatePending:
+			case CandidateRestarted:
+				return "", "", errRequesterRestarted
+			case CandidateExited:
+				return "", "", errRequesterExited
+			default:
+				return "", "", errRequesterAbsent
+			}
+		}
+		timer := time.NewTimer(relistInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", "", err
+		case <-timer.C:
+		}
+	}
+}
+
+func errText(err error, otherwise string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return otherwise
 }
 
 func exactBinding(raw []byte) (j6.PermitBinding, error) {
@@ -156,32 +334,36 @@ func (a *Authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBindingBytes))
 	b, decodeErr := exactBinding(raw)
 	if err != nil || decodeErr != nil || !validBinding(b) || b.Transport != a.Arm {
-		http.Error(w, "invalid J6 permit binding", http.StatusBadRequest)
+		reason := errText(err, errText(decodeErr, "binding is not valid for this arm"))
+		a.refuse(w, "binding", http.StatusBadRequest, "invalid J6 permit binding", reason, nil)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 900*time.Millisecond)
+	ctx, cancel := context.WithTimeout(r.Context(), permitBudget)
 	defer cancel()
-	worker, podUID, err := a.LocateWorker(ctx, b.Slot)
+	worker, podUID, err := a.locate(ctx, b.Slot, b.WorkerID)
 	if err != nil || podUID == "" || worker != b.WorkerID {
-		http.Error(w, "worker identity is unproved", http.StatusConflict)
+		reason := errText(err, "observed slot owner "+worker+" without the delivering worker")
+		a.refuse(w, "identity", http.StatusConflict, "worker identity is unproved", reason, &b)
 		return
 	}
 	if b.Transport == "kafka" {
 		record, err := a.ReadKafka(ctx, b.Notice)
 		if err != nil || record.EventID != b.EventID || record.EventType != b.EventType ||
 			record.Attempt != b.Attempt || record.Lane != b.Lane || record.Offset != *b.Offset {
-			http.Error(w, "Kafka position is unproved", http.StatusConflict)
+			reason := errText(err, "record at the delivered offset differs from the notice")
+			a.refuse(w, "kafka", http.StatusConflict, "Kafka position is unproved", reason, &b)
 			return
 		}
 	}
 	proof, err := a.ReadState(ctx, b.Notice)
 	if err != nil || !supports(b, proof) {
-		http.Error(w, "durable disposition is unproved", http.StatusConflict)
+		reason := errText(err, "durable state "+proof.State+" does not support the disposition")
+		a.refuse(w, "state", http.StatusConflict, "durable disposition is unproved", reason, &b)
 		return
 	}
 	record := PermitRecord{Permit: j6.Permit{PermitID: uuid.NewString(), Binding: b}, Proof: proof, PodUID: podUID}
 	if err := a.persist(ctx, record); err != nil {
-		http.Error(w, "permit journal unavailable", http.StatusServiceUnavailable)
+		a.refuse(w, "journal", http.StatusServiceUnavailable, "permit journal unavailable", err.Error(), &b)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

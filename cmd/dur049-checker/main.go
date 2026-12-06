@@ -61,7 +61,20 @@ func main() {
 	namespace := flag.String("namespace", "", "export every durable submission in this namespace")
 	requireTerminal := flag.Bool("require-terminal", false, "fail on non-terminal accepted work")
 	clockProbe := flag.Bool("clock-probe", false, "bracket a database clock query with observer UTC")
+	j6Superseded := flag.Bool("j6-superseded-claims", false, "J6 Amendment 3: accept and report superseded TIMED_OUT claims without a complete invocation; requires arrivals and j6-evidence")
+	j6EvidencePath := flag.String("j6-evidence", "", "J6 Amendment 3 harness evidence (worker execution rows and kill.json); requires j6-superseded-claims")
 	flag.Parse()
+	// J6 mode is validated before any mode dispatch, so no path ignores it.
+	if *j6Superseded || *j6EvidencePath != "" {
+		switch {
+		case *lifecyclePath != "" || *leaseAuditPath != "" || *clockProbe:
+			fatal(fmt.Errorf("j6-superseded-claims excludes lifecycle and clock-probe modes"))
+		case *campaignPath == "" || *witnessPath == "":
+			fatal(fmt.Errorf("j6-superseded-claims requires arrivals and witness-export"))
+		case !*j6Superseded || *j6EvidencePath == "":
+			fatal(fmt.Errorf("j6-superseded-claims and j6-evidence are required together"))
+		}
+	}
 	if *lifecyclePath != "" || *leaseAuditPath != "" {
 		if *lifecyclePath == "" || *leaseAuditPath == "" || *snapshotPath != "" || *campaignPath != "" || *witnessPath != "" || *clockProbe || *preFaultRevision != 0 || *recoveryRevision != 0 || *recoveryEpoch != 0 || *staleAttemptNumber != 0 || *workflowIDs != "" || *namespace != "" || *requireTerminal {
 			fatal(fmt.Errorf("lifecycle requires timeline and lease-audit and excludes legacy modes"))
@@ -81,6 +94,17 @@ func main() {
 	}
 	if (*campaignPath == "") != (*witnessPath == "") {
 		fatal(fmt.Errorf("arrivals and witness-export required together"))
+	}
+	var j6Evidence *invariants.J6Evidence
+	if *j6EvidencePath != "" {
+		raw, err := os.ReadFile(*j6EvidencePath)
+		if err != nil {
+			fatal(err)
+		}
+		j6Evidence = &invariants.J6Evidence{}
+		if err := json.Unmarshal(raw, j6Evidence); err != nil {
+			fatal(err)
+		}
 	}
 	phase := checkerPhases(os.Getenv("J2_CHECKER_PHASES") == "1")
 	emit := func(trace invariants.Trace, ids []string) bool {
@@ -117,7 +141,8 @@ func main() {
 			if err := json.Unmarshal(ledger, &witness); err != nil {
 				fatal(err)
 			}
-			campaign := invariants.ReconcileCampaign(trace, arrivals, witness, baseVerdict, integrityErr)
+			campaign := invariants.ReconcileCampaignWith(trace, arrivals, witness, baseVerdict, integrityErr,
+				invariants.CampaignOptions{J6SupersededClaims: *j6Superseded, J6Evidence: j6Evidence})
 			phase.mark("campaign_check")
 			result.Campaign = &campaign
 			result.Valid = result.Valid && campaign.Valid

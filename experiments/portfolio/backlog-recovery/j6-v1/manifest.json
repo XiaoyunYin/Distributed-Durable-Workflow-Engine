@@ -1,0 +1,173 @@
+{
+  "approval_state": "pending owner approval for the public pre-release j6-v1-evidence; no release created",
+  "checker_lock": {
+    "file_sha256": "b45fa0d24caf09c60ca171a53d7255f6fa3795ff13c25fc0a8cf75bf40602b6d",
+    "lock_sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
+    "path": "deploy/j6/checker.lock.json"
+  },
+  "classes": {
+    "m1": "TIE_OR_NULL",
+    "m2": "KAFKA_FASTER"
+  },
+  "derived_files": {
+    "derived-summary.json": "One per arm. Fields copied from arm.json, j6-verdict.json, restart-cut.json, kill.json and restart-command.json, with the source index digests, plus the kill-command and dead intervals recomputed from the committed kill.json and restart-command.json.",
+    "timing.json": "Output of j6_results.results() over the five packets."
+  },
+  "disposition": "VALID",
+  "evidence_id": "j6-v1",
+  "files": {
+    "qualification.json": "d8ca00a272739d078d7e2520f7e314e62192bef0749ad07b4808c2925cb475ea",
+    "registration.json": "b785f56fb0b9b47e638aa5e2951870dfc545e98f38ecd6e20dd852985c14cdd3",
+    "release-index.md": "28fe6ffea4ce81352f7e43992999246be69e59ed9eb6d8d96fec691ef5d3d1f6",
+    "results.md": "4267812732454620716f86f9f8ea362ad09f172855f9e2224b43a71a4eb7e6c4",
+    "timing.json": "b12d0d8a5c9b38097d10fdaee8684c0cc337ed471a9847c85a2920f998c7f6be"
+  },
+  "packets": {
+    "controls": {
+      "artifact_bytes": 203193163,
+      "artifact_digest": "sha256:ecca6ca53ffe938c2995275222200145ead87d3765464892dd022c26d55dc4a3",
+      "artifact_expires_at": "2027-03-06T11:27:25Z",
+      "artifact_id": 15988506850,
+      "artifact_name": "j6-controls-47643904280-1",
+      "campaign_id": "j6-q13-d7e25745bb38-47643904280-controls",
+      "derived_arm_summaries": [
+        "controls/kill-at-ack/kafka",
+        "controls/kill-at-ack/pg",
+        "controls/no-outage/kafka",
+        "controls/no-outage/pg"
+      ],
+      "extracted_members": 89,
+      "index_sha256": "4898b469103b278d58b354520515844e282e5e07a590519f110ee44fe1a27cf0",
+      "indexed_members": 168,
+      "j6_zip_bytes": 203193037,
+      "j6_zip_sha256": "e128030b27f16d245cd93d80b9b31fa942bb65a02891610c13bc1091f3a7ad95",
+      "planned_asset": "j6-v1--r47643904280--a1--controls--artifact-15988506850.zip",
+      "run_id": 47643904280
+    },
+    "outage-1": {
+      "artifact_bytes": 151542438,
+      "artifact_digest": "sha256:76d3450f998c5c2e10c998bc6557d20f8db33d3720737d59a61d7d56fb755b0c",
+      "artifact_expires_at": "2027-03-06T11:27:25Z",
+      "artifact_id": 15986340625,
+      "artifact_name": "j6-outage-1-47643904280-1",
+      "campaign_id": "j6-q13-d7e25745bb38-47643904280-outage-1",
+      "derived_arm_summaries": [
+        "outage-1/kafka",
+        "outage-1/pg"
+      ],
+      "extracted_members": 52,
+      "index_sha256": "7b558e64252947f606eaad00c14953b3bd74d87a75bc974c0f714dddf7ae2b76",
+      "indexed_members": 94,
+      "j6_zip_bytes": 151542312,
+      "j6_zip_sha256": "80027769f065314149a2a7a2f4d385e7f8a68dcdf956be94f85e2b871301a3e5",
+      "planned_asset": "j6-v1--r47643904280--a1--outage-1--artifact-15986340625.zip",
+      "run_id": 47643904280
+    },
+    "outage-2": {
+      "artifact_bytes": 157402906,
+      "artifact_digest": "sha256:cddba3b3c9296cf64384845ca02712c7c5cf3e7da221b469715f6f19d3ee2fc8",
+      "artifact_expires_at": "2027-03-06T11:27:25Z",
+      "artifact_id": 15986956772,
+      "artifact_name": "j6-outage-2-47643904280-1",
+      "campaign_id": "j6-q13-d7e25745bb38-47643904280-outage-2",
+      "derived_arm_summaries": [
+        "outage-2/kafka",
+        "outage-2/pg"
+      ],
+      "extracted_members": 51,
+      "index_sha256": "5ad98a1afa2c217b9bc2f142c6377f900fb619f45b3c6d4e5a499cce8b58a597",
+      "indexed_members": 94,
+      "j6_zip_bytes": 157402780,
+      "j6_zip_sha256": "9b19be988d2345d8cd44884b151c6d18040cad2d15d9cd07120afd384923f925",
+      "planned_asset": "j6-v1--r47643904280--a1--outage-2--artifact-15986956772.zip",
+      "run_id": 47643904280
+    },
+    "outage-3": {
+      "artifact_bytes": 153706882,
+      "artifact_digest": "sha256:0fa0bf2c5052b96bba037c52d1cdc3576c59e33d779211f60a55a0fbde2ebea8",
+      "artifact_expires_at": "2027-03-06T11:27:25Z",
+      "artifact_id": 15987373222,
+      "artifact_name": "j6-outage-3-47643904280-1",
+      "campaign_id": "j6-q13-d7e25745bb38-47643904280-outage-3",
+      "derived_arm_summaries": [
+        "outage-3/kafka",
+        "outage-3/pg"
+      ],
+      "extracted_members": 52,
+      "index_sha256": "bb15dbb4cfcb32c96c18ab2efa925a0200d7d44e5eabb872a72907aaa6ad1b74",
+      "indexed_members": 94,
+      "j6_zip_bytes": 153706756,
+      "j6_zip_sha256": "9465c252618c242f98e6410f638d77b29a342bd08259f2a19d6dcb3edadf6abf",
+      "planned_asset": "j6-v1--r47643904280--a1--outage-3--artifact-15987373222.zip",
+      "run_id": 47643904280
+    },
+    "qualification": {
+      "artifact_bytes": 148390152,
+      "artifact_digest": "sha256:87bd344525c48c6b1938d4e6bb0dd3e2a82de734c6b2739f3c159734f8e7188f",
+      "artifact_expires_at": "2027-03-06T11:05:36Z",
+      "artifact_id": 15985380554,
+      "artifact_name": "j6-qualification-47641928215-1",
+      "campaign_id": "j6-q13-d7e25745bb38-47641928215-qualification",
+      "derived_arm_summaries": [
+        "qualification/kafka",
+        "qualification/pg"
+      ],
+      "extracted_members": 52,
+      "index_sha256": "83147f0ac6f7eb82087adf9ceb7cc74dbccb2995b3bbc84656befc7cbcfdfb64",
+      "indexed_members": 94,
+      "j6_zip_bytes": 148385036,
+      "j6_zip_sha256": "dd2e5ef85861e364ca4d6c6853d91a8b20cb86b3169101afd1ebae26ba209464",
+      "planned_asset": "j6-v1--r47641928215--a1--qualification--artifact-15985380554.zip",
+      "run_id": 47641928215
+    }
+  },
+  "planned_prerelease_tag": "j6-v1-evidence",
+  "protocol_commit": "0e0f5bea38f49f8460c1c9d860a503356c98bd50",
+  "registration": {
+    "canonical_sha256": "50f46fac4addd32e894ac930eef7e642237ab49d699f36b2698694d2e5aacb65",
+    "file": "registration.json",
+    "file_sha256": "b785f56fb0b9b47e638aa5e2951870dfc545e98f38ecd6e20dd852985c14cdd3",
+    "review": "REVIEW.md Round 1190 (Claude): J6 requalification registration j6-q13 at d7e2574"
+  },
+  "registration_campaign": "j6-q13",
+  "runs": {
+    "measurement": {
+      "attempt": 1,
+      "mode": "measurement",
+      "qualification_run": 47641928215,
+      "qualification_sha": "d8ca00a272739d078d7e2520f7e314e62192bef0749ad07b4808c2925cb475ea",
+      "ref": "codex/j6-setup-diag",
+      "run_id": 47643904280,
+      "workflow": ".github/workflows/j6.yml"
+    },
+    "qualification": {
+      "attempt": 1,
+      "mode": "qualification",
+      "qualification_json_sha256": "d8ca00a272739d078d7e2520f7e314e62192bef0749ad07b4808c2925cb475ea",
+      "run_id": 47641928215,
+      "status": "PASS",
+      "workflow": ".github/workflows/j6.yml"
+    }
+  },
+  "schema": "j6.evidence-manifest.v1",
+  "selection_rule": {
+    "description": "Every packet member listed in the packet index is copied byte for byte if it is at most max_bytes, or is named in include_always, unless it is named in exclude. The packet index.json is copied as well. Files are not rewritten.",
+    "exclude": [
+      "results.md"
+    ],
+    "exclude_reason": "Each packet's own results.md is a single-packet verifier run and reports INVALID_OR_INCOMPLETE because the other four packets are not supplied to it; the campaign disposition is the five-packet results.md.",
+    "include_always": [
+      "equivalence.json"
+    ],
+    "max_bytes": 30000
+  },
+  "tooling_head": "d7e25745bb380c49016a2bd70a34b52b2545cef1",
+  "verifier": {
+    "command": "python scripts/j6_results.py <qualification> <outage-1> <outage-2> <outage-3> <controls> --output results.md",
+    "disposition": "VALID",
+    "output_bytes": 3014,
+    "output_is_prefix_of": "results.md",
+    "output_sha256": "9e9d9e7b92a0da3f4708a6029a31f2b7227d99d759d788fe107bd5bfd2adc566",
+    "script": "scripts/j6_results.py"
+  }
+}

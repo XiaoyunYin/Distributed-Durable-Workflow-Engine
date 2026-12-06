@@ -1,0 +1,67 @@
+{
+  "campaign_id": "j6-q13-d7e25745bb38-47643904280-controls",
+  "formulas": {
+    "campaign_id": "<prefix>-<first 12 hex of head>-<GITHUB_RUN_ID>-<job>",
+    "execution_id": "j6-<first 32 lowercase hex characters of SHA-256('<head>/<source>/<arm>')>",
+    "namespace": "j6-<workload_id>",
+    "planned_sha256": "SHA-256 of the canonical JSON of the J2 pure plan rows (workflow_id, key, activity, scheduled_ns, request) for run_id=workload_id, namespace, seed, rate and count",
+    "seed": "first 31 bits of SHA-256(source)",
+    "source": "<campaign_id>/<cell>/<repeat>",
+    "version": "j6-identity-v1",
+    "workload_id": "first 32 lowercase hex characters of SHA-256(source)"
+  },
+  "grid": {
+    "outage": 150,
+    "rate": "2.00"
+  },
+  "head": "d7e25745bb380c49016a2bd70a34b52b2545cef1",
+  "job": "controls",
+  "pairs": [
+    {
+      "arms": [
+        {
+          "arm": "pg",
+          "execution_id": "j6-7926796e4b6b11cd41a96031d5bfcf0c"
+        },
+        {
+          "arm": "kafka",
+          "execution_id": "j6-508fcf117f12ec32bc003a8339f5555f"
+        }
+      ],
+      "cell": "no-outage",
+      "count": 420,
+      "namespace": "j6-c86c90949cc136c79666733e4174a599",
+      "planned_sha256": "ad0a50cd1396a8a835b3d1f14cff0fa9c1a156f3879e4d0a837890fa728594c4",
+      "rate": "2.00",
+      "repeat": 1,
+      "seed": 1681279050,
+      "seed_source": "j6-q13-d7e25745bb38-47643904280-controls/no-outage/1",
+      "workload_id": "c86c90949cc136c79666733e4174a599"
+    },
+    {
+      "arms": [
+        {
+          "arm": "kafka",
+          "execution_id": "j6-091d6d002cc5d8544c1e5f282718216a"
+        },
+        {
+          "arm": "pg",
+          "execution_id": "j6-a085e75b27305e90ae3befb2881f3796"
+        }
+      ],
+      "cell": "kill-at-ack",
+      "count": 300,
+      "namespace": "j6-31c6d8cffd6aa47caddcd8a132fafec4",
+      "planned_sha256": "a5cdf5a4ce10de3236944c42db429fdcbf0f0822c4067cda7f89b6f3072ffdd5",
+      "rate": "2.00",
+      "repeat": 1,
+      "seed": 417557607,
+      "seed_source": "j6-q13-d7e25745bb38-47643904280-controls/kill-at-ack/1",
+      "workload_id": "31c6d8cffd6aa47caddcd8a132fafec4"
+    }
+  ],
+  "prefix": "j6-q13",
+  "registration_sha256": "50f46fac4addd32e894ac930eef7e642237ab49d699f36b2698694d2e5aacb65",
+  "run_id": "47643904280",
+  "schema": "j6.identity-precommit.v1"
+}

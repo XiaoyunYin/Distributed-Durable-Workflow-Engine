@@ -1,0 +1,42 @@
+{
+  "schema": "j6.checker-lock.v1",
+  "source": "reviewed-head",
+  "paths": [
+    "go.mod",
+    "go.sum",
+    "cmd/dur049-checker",
+    "internal",
+    "migrations"
+  ],
+  "go_version": "go1.27.4",
+  "package": "./cmd/dur049-checker",
+  "go_mod_sha256": "cf3095962473ccfe5bb236e7f741fdc0d5204df8d4454056ddd574d127e2d2e0",
+  "go_sum_sha256": "9b3872ed1269859c51c899fb959082c04caea7b61858eaad906f4db24fc739ea",
+  "env": {
+    "CGO_ENABLED": "0",
+    "GOOS": "linux",
+    "GOARCH": "amd64",
+    "GOAMD64": "v1",
+    "GOMAXPROCS": "2",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off",
+    "GOENV": "off",
+    "GOFLAGS": "",
+    "GOEXPERIMENT": ""
+  },
+  "flags": [
+    "-p",
+    "1",
+    "-mod=readonly",
+    "-buildvcs=false",
+    "-trimpath",
+    "-ldflags=-s -w"
+  ],
+  "sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
+  "gomemlimit": "1200MiB",
+  "supersedes_for_j6": {
+    "lock": "experiments/portfolio/load-envelope/checker.lock.json",
+    "sha256": "823646d3fbd3584b6d22d305ab7aefd4d3f74f9b4e6e12f5604b122bc7be717e"
+  },
+  "amendment": "experiments/portfolio/backlog-recovery/protocol.md#amendment-3-2026-12-06-before-any-j6-measurement"
+}

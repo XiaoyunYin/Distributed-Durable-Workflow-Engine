@@ -1,0 +1,17 @@
+{
+  "arm": "pure",
+  "campaign": "j6-q13-d7e25745bb38-47643904280-controls",
+  "cap": 16,
+  "cell": "kill-at-ack",
+  "count": 300,
+  "dispatch_journal": "j2.dispatch-journal.v1",
+  "execution_id": "j6-091d6d002cc5d8544c1e5f282718216a",
+  "namespace": "j6-31c6d8cffd6aa47caddcd8a132fafec4",
+  "origin_ns": 1796561013399219490,
+  "rate": "2.00",
+  "request_timeout": "10s",
+  "seed": 417557607,
+  "stop_ns": 1796561163399219490,
+  "warmup_end_ns": 1796561013399219490,
+  "workload_id": "31c6d8cffd6aa47caddcd8a132fafec4"
+}

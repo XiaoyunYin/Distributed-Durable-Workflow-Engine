@@ -44,3 +44,6 @@ deploy/j6/Dockerfile text eol=lf
 go.mod text eol=lf
 go.sum text eol=lf
 requirements-worker.txt text eol=lf
+
+# J6 evidence copies are hashed as raw packet bytes.
+experiments/portfolio/backlog-recovery/j6-v1/** -text

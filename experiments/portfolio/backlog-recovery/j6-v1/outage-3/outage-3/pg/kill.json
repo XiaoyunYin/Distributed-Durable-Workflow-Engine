@@ -1,0 +1,37 @@
+{
+  "command": {
+    "db_lower": "2026-12-06T12:21:34.150994Z",
+    "db_upper": "2026-12-06T12:21:34.194491Z",
+    "monotonic": 778.49570892,
+    "target": 778.4870866
+  },
+  "death": {
+    "confirmation": {
+      "db_lower": "2026-12-06T12:21:34.887267Z",
+      "db_upper": "2026-12-06T12:21:34.887573Z",
+      "value": "2026-12-06T12:21:34.887267Z"
+    },
+    "receipts": {
+      "ad737c1f-23c5-420b-9e6b-cbeb7eb7f3b7": {
+        "db_lower": "2026-12-06T12:21:34.833515Z",
+        "db_upper": "2026-12-06T12:21:34.843038Z",
+        "value": {
+          "container_id": "containerd://705b4d2834d2dfcca71765c7d4f4b969223bcd179ef6c7a69da54c631741bf7f",
+          "exit_code": 137,
+          "finished_at": "2026-12-06T12:21:34.318015423Z",
+          "pod_uid": "ad737c1f-23c5-420b-9e6b-cbeb7eb7f3b7"
+        }
+      },
+      "f0eae06a-92d7-4075-b5fd-6800994faed0": {
+        "db_lower": "2026-12-06T12:21:34.857748Z",
+        "db_upper": "2026-12-06T12:21:34.862608Z",
+        "value": {
+          "container_id": "containerd://a76275dae1e89bb162bdb68b7170f4ef0571440cb3c245353bb85d1f2058881f",
+          "exit_code": 137,
+          "finished_at": "2026-12-06T12:21:34.342771662Z",
+          "pod_uid": "f0eae06a-92d7-4075-b5fd-6800994faed0"
+        }
+      }
+    }
+  }
+}

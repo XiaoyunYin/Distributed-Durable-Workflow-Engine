@@ -1,0 +1,8 @@
+{
+  "precommit": {
+    "count": 420,
+    "event": "precommit",
+    "sha256": "fcb9c83135df5c58e7a26494cfd9fb735597730d6f75e625618200232a75ac38"
+  },
+  "workload_sha256": "016ff4227aa33c8b5a8603ab6cad826c029ed2eb7536a540de0c3df2cf471943"
+}

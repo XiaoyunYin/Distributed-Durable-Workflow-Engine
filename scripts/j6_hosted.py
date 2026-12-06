@@ -1,6 +1,7 @@
 """Run a first-attempt J6 job and retain digest-bound evidence."""
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -16,12 +17,31 @@ from pathlib import Path
 
 import psycopg
 from j2_checker_report import indexed_report
-from j6_cluster import KAFKA_CONFIG, LOCK, TOPICS, Cluster, command, wait_for
+from j6_cluster import (
+    KAFKA_CONFIG,
+    LOCK,
+    TOPICS,
+    Cluster,
+    bounded,
+    command,
+    pod_ids,
+    redact,
+    redact_tree,
+    register_secret,
+    render_diagnostics,
+    restart_summary,
+    started_pod_id,
+    stop_text,
+    tail,
+    wait_for,
+    withhold,
+)
 from j6_equivalence import DB, ROLE_LABEL, SWITCHES, check_arm, collect, compare
 from j6_observe import (
     Observer,
     Sampler,
     checked_clock,
+    checker_evidence,
     checker_input,
     clean_outage,
     comparable_plan,
@@ -33,7 +53,6 @@ from j6_observe import (
     kill_consumers,
     lines,
     obligations,
-    pod_id,
     pod_name,
     quiet_state,
     readiness,
@@ -90,6 +109,56 @@ INSTRUMENTATION = {
     "witness_statement_timeout_ms": 2000,
     "j6_stage_trace": True,
 }
+# Order-free checker report fields. Violations come from map iteration, and the
+# two busy-time sums add floats in map order, so live and offline differ in order
+# and in the last bits (R558; q10 busy_seconds ...982 vs ...004).
+CHECKER_FLOAT_SUMS = ("busy_seconds", "reexecuted_seconds")
+CHECKER_FLOAT_TOLERANCE = 1e-9
+
+
+def checker_agreement(live, offline):
+    """True when two checker reports agree up to violation order and float sum order."""
+
+    def comparable(report):
+        report = json.loads(json.dumps(report))
+        sums = {}
+        for part in (report, report.get("campaign")):
+            if isinstance(part, dict) and isinstance(part.get("violations"), list):
+                part["violations"] = sorted(part["violations"])
+        if isinstance(report.get("campaign"), dict):
+            sums = {name: report["campaign"].pop(name) for name in CHECKER_FLOAT_SUMS}
+        return report, sums
+
+    left, left_sums = comparable(live)
+    right, right_sums = comparable(offline)
+    return left == right and all(
+        math.isclose(left_sums[k], right_sums[k], rel_tol=0, abs_tol=CHECKER_FLOAT_TOLERANCE)
+        for k in left_sums
+    )
+
+
+# Amendment 3: the witness logs each permit refusal; keep a bounded, scrubbed tail.
+WITNESS_LOG_LINES = 4000
+WITNESS_LOG_BYTES = 1 << 20
+LOG_MARKER_RESERVE = 64
+
+
+def bounded_log(raw, limit=WITNESS_LOG_BYTES):
+    """Scrubbed log bytes, newline-terminated, at most `limit` bytes in all (R567).
+
+    The tail helper's omission marker, line withholding, replacement characters
+    and the final newline are all counted; past the cap, whole leading lines are
+    dropped behind a marker naming how many bytes were omitted.
+    """
+    data = (withhold(tail(raw, limit)) + "\n").encode("utf-8")
+    if len(data) <= limit:
+        return data
+    body = data[len(data) - (limit - LOG_MARKER_RESERVE) :]
+    newline = body.find(b"\n")
+    body = body[newline + 1 :] if newline >= 0 else b""
+    return f"[{len(data) - len(body)} earlier bytes omitted]\n".encode() + body
+
+
 ROUTE_INVENTORY = {
     "public": "/v1/workflows",
     "private": ["/v1/j6/claim-delivery", "/v1/j6/publication-status"],
@@ -108,6 +177,35 @@ def path_digest(path):
 
 def child_environment():
     return {k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_TOKEN"}}
+
+
+def new_credentials():
+    """Fresh arm credentials, each masked in every later command error and diagnostic."""
+    return {
+        name: register_secret(os.urandom(24).hex())
+        for name in ("pg", "kafka", "observer", "permit", "delivery")
+    }
+
+
+def write_best_effort(path, value):
+    """Publish failure evidence atomically, and never let a failed write cost anything else.
+
+    The member appears whole under its final name or not at all. Any failure to
+    write it (a full disk, a permission error, an unencodable value) is returned as
+    text so that teardown, the packet and the original stop go on unchanged. The one
+    exception is the runner's stop, which is not a write failure.
+    """
+    partial = path.with_name(path.name + ".partial")
+    try:
+        partial.write_bytes(encode(redact_tree(value)))
+        os.replace(partial, path)
+    except InterruptedError:
+        raise
+    except Exception as err:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+        return bounded(f"{type(err).__name__}: {err}", 500)
+    return None
 
 
 def publish_seal(root, members):
@@ -131,7 +229,7 @@ def pod_rows(cluster):
 
 
 def containers(pods):
-    return {pod_id(p) for p in pods if p["status"].get("containerStatuses")}
+    return pod_ids(pods)
 
 
 def pair_evidence(left, right):
@@ -184,6 +282,7 @@ class Job:
         self.active = None
         self.images = None
         self.identity = None
+        self.stop = None
         self.last_oid = None
         self.results = []
         self.ledger = {
@@ -280,9 +379,7 @@ class Job:
         prior = cluster.reset_namespace()
         execution = arm["execution_id"]
         cluster.namespace = pair["namespace"]
-        credentials = {
-            name: os.urandom(24).hex() for name in ("pg", "kafka", "observer", "permit", "delivery")
-        }
+        credentials = new_credentials()
         reset = cluster.database(self.inventory, credentials["pg"])
         require(reset["database_oid"] != self.last_oid, "J6 database was not recreated")
         self.last_oid = reset["database_oid"]
@@ -373,6 +470,7 @@ class Job:
             lambda: readiness(arm["arm"], observer, cluster.consumer_pods(), worker_paths(base)),
             time.monotonic() + 30,
             interval=0.25,
+            label="initial consumer readiness",
         )
         write(output / "initial-ready.json", startup)
         reset.update(
@@ -554,11 +652,29 @@ print(json.dumps(result))
         require(len(paths) == 2, "J6 relay trace inventory is incomplete")
         return paths
 
-    def run_checker(self, state, output, sender, schedule_row, pods, censored, close):
+    def capture_witness_log(self, output):
+        """Retain the witness container's log tail, scrubbed and bounded, as witness.log."""
+        raw = self.cluster.ns(
+            "logs",
+            "deploy/witness",
+            "-c",
+            "witness",
+            f"--tail={WITNESS_LOG_LINES}",
+            f"--limit-bytes={WITNESS_LOG_BYTES}",
+        )
+        (output / "witness.log").write_bytes(bounded_log(raw, WITNESS_LOG_BYTES))
+
+    def run_checker(self, state, output, sender, schedule_row, pods, censored, close, kill=None):
         checker = state / "checker"
         invocations = invocation_export([state / name for name in CONSUMERS], pods)
         write(output / "invocations.json", invocations)
         write(checker / "invocations.json", invocations)
+        # Amendment 3: delivery executions and kill.json for the J6 exemption.
+        evidence = checker_evidence(
+            [r for p in worker_paths(state) if p.is_file() for r in lines(p)], kill
+        )
+        write(output / "checker-evidence.json", evidence)
+        write(checker / "j6-evidence.json", evidence)
         arrivals = checker_input(sender, schedule_row)
         write(output / "arrivals.json", arrivals)
         write(checker / "arrivals.json", arrivals)
@@ -575,6 +691,11 @@ print(json.dumps(result))
                 f"{STATE}/arrivals.json",
                 "-witness-export",
                 f"{STATE}/invocations.json",
+                # Amendment 3: accept and report superseded TIMED_OUT claims,
+                # cross-checked against the delivery executions and kill.json.
+                "-j6-superseded-claims",
+                "-j6-evidence",
+                f"{STATE}/j6-evidence.json",
             ]
         )
 
@@ -616,9 +737,23 @@ print(json.dumps(result))
         for transient in ("workflow_ids", "trace"):
             live.pop(transient, None)
             offline.pop(transient, None)
-        require(live == offline and live_rc == offline_rc, "J6 checker live/offline verdict drift")
+        require(
+            checker_agreement(live, offline) and live_rc == offline_rc,
+            "J6 checker live/offline verdict drift",
+        )
         require(live_rc == 0 and live["valid"], "J6 independent checker failed")
-        trace = read(checker / "snapshot.json")["snapshot"]["engine.workflow_executions"]["rows"]
+        superseded = None
+        if not censored:
+            superseded = live["campaign"]["j6_superseded_claims"]
+            require(
+                set(superseded) == {"unexecuted_claims", "unfinished_invocations"}
+                and all(
+                    isinstance(v, list) and v == sorted(v) and all(isinstance(i, str) for i in v)
+                    for v in superseded.values()
+                ),
+                "J6 checker did not report its superseded claims",
+            )
+        trace = read(checker / "snapshot.json")["Snapshot"]["engine.workflow_executions"]["rows"]
         require(
             {r["workflow_id"]: (r["state"], r["revision"]) for r in trace}
             == {
@@ -634,6 +769,7 @@ print(json.dumps(result))
                 "coverage": "structural-with-W8-checked-residuals"
                 if censored
                 else "terminal-campaign",
+                "j6_superseded_claims": superseded,
             },
         )
 
@@ -758,7 +894,7 @@ print(json.dumps(result))
                 ]
                 return rows if any(r["event"] == "precommit" for r in rows) else None
 
-            preflight = wait_for(sealed_plan, origin_mono - 2)
+            preflight = wait_for(sealed_plan, origin_mono - 2, label="sealed plan preflight")
             planned = preflight[0]["plan"]["rows"]
             self.check_plan(pair, planned)
             write(
@@ -784,8 +920,8 @@ print(json.dumps(result))
                         (r for p in paths for r in lines(p) if r["stage"] == "kill_at_ack"), None
                     )
 
-                h = wait_for(hook, origin_mono + 40, interval=0.05)
-                (uid,) = [pod_id(p)[0] for p in original_pods if pod_name(p) == h["worker"]]
+                h = wait_for(hook, origin_mono + 40, interval=0.05, label="kill-at-ack hook")
+                (uid,) = [started_pod_id(p)[0] for p in original_pods if pod_name(p) == h["worker"]]
                 killed, death = kill_consumers(
                     cluster, observer, original_pods, None, self_exit=uid
                 )
@@ -824,7 +960,9 @@ print(json.dumps(result))
                 except (ValueError, OSError) as err:
                     cut_error = err
                 cluster_consumer["phase"] = "transition"
-                restarted = observer.event_clock(restart_target, lambda: cluster.scale(1))
+                restarted = observer.event_clock(
+                    restart_target, lambda: cluster.scale(1), "restart-scale-up"
+                )
                 write(output / "restart-command.json", restarted)
                 if cut_error:
                     raise cut_error
@@ -853,7 +991,9 @@ print(json.dumps(result))
                         return pods, found
                     return None
 
-                replacement, ready = wait_for(ready_pods, max_ready, interval=0.5)
+                replacement, ready = wait_for(
+                    ready_pods, max_ready, interval=0.5, label="replacement consumer readiness"
+                )
                 write(output / "restart-ready.json", ready)
                 for old, p in zip(ledger_prefixes, paths, strict=True):
                     retain(old, p)
@@ -987,6 +1127,7 @@ print(json.dumps(result))
             start = time.monotonic()
             self.export(state, output)
             relays = self.capture_logs(run["pods"], output)
+            self.capture_witness_log(output)
             verifier_args = [
                 sys.executable,
                 str(ROOT / "scripts/j6_verify.py"),
@@ -1052,7 +1193,7 @@ print(json.dumps(result))
                     rows, permits, tables, run["death"], run["restarted"], arm["arm"]
                 )
                 write(output / "kill-at-ack-chain.json", chain)
-            pods = {pod_id(p): p for p in run["original"] + run["replacement"]}
+            pods = {started_pod_id(p): p for p in run["original"] + run["replacement"]}
             self.run_checker(
                 state,
                 output,
@@ -1061,6 +1202,7 @@ print(json.dumps(result))
                 list(pods.values()),
                 censored,
                 run["close"],
+                {"command": run["killed"], "death": run["death"]} if run["killed"] else None,
             )
             workload = comparable_plan(run["sender_report"])
             timing = {}
@@ -1177,7 +1319,9 @@ print(json.dumps(result))
             "observation": "qualification" if self.job == "qualification" else "measurement",
         }
         if error:
-            report["stop"] = str(error)
+            # Command failures carry their own bounded, redacted argument and output
+            # tails, so this text is what the job log, results.md and the ledger show.
+            self.stop = report["stop"] = stop_text(error)
         if self.receipt:
             report["qualification_campaign_id"] = self.receipt["campaign_id"]
         try:
@@ -1187,13 +1331,40 @@ print(json.dumps(result))
                 path = output / "task.jsonl"
                 if not path.exists() and self.cluster.namespace:
                     self.capture_logs(pod_rows(self.cluster), output)
+                if not (output / "witness.log").exists() and self.cluster.namespace:
+                    self.capture_witness_log(output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
-            report["export_error"] = str(err)
+            report["export_error"] = bounded(err, 2000)
+        # A pod that restarted or is not Ready is explained by its last termination and its
+        # previous log, which teardown destroys: capture them before the cluster goes.
+        restarts = None
+        if error and self.cluster.namespace:
+            try:
+                restarts = self.cluster.restart_evidence()
+            except Exception as err:
+                report["restart_evidence_error"] = bounded(f"{type(err).__name__}: {err}", 2000)
+        if restarts is not None:
+            failed = write_best_effort(self.path / "pod-restarts.json", restarts)
+            if failed:
+                report["restart_write_error"] = failed
+            self.stop = report["stop"] = "\n".join([report["stop"], *restart_summary(restarts)])
+        # Each killed consumer's proof attempts, so a missing death proof is explained.
+        proofs = getattr(self.cluster, "death_proofs", None)
+        if error and proofs is not None:
+            failed = write_best_effort(self.path / "death-proofs.json", proofs)
+            if failed:
+                report["death_proofs_write_error"] = failed
+        # Captured inside `Cluster.setup` while the cluster still existed.
+        diagnostics = getattr(self.cluster, "setup_diagnostics", None)
+        if diagnostics is not None:
+            failed = write_best_effort(self.path / "setup-diagnostics.json", diagnostics)
+            if failed:
+                report["diagnostics_write_error"] = failed
         self.discard_partial_seal()
         try:
             cleanup = self.cluster.teardown()
         except (ValueError, OSError, subprocess.SubprocessError) as err:
-            cleanup = {"verified": False, "errors": [str(err)]}
+            cleanup = {"verified": False, "errors": [bounded(err, 2000)]}
         # Secrets, source TLS material and unselected raw files live only here.
         try:
             shutil.rmtree(self.scratch)
@@ -1202,15 +1373,19 @@ print(json.dumps(result))
             cleanup["errors"].append("J6 scratch removal failed")
         cleanup["scratch_present"] = self.scratch.exists()
         cleanup["credentials_present"] = self.scratch.exists()
-        write(self.path / "cleanup.json", cleanup)
+        write(self.path / "cleanup.json", redact_tree(cleanup))
         good = not error and not report.get("export_error") and cleanup["verified"]
         report.update(status="PASS" if good else "FAIL", observed_seconds=self.observed)
         for row in self.ledger.values():
             if row["status"] == "UNPERFORMED":
-                row["reason"] = report.get("stop", "prior gate did not pass")
-        write(self.path / "campaign.json", report)
+                row["reason"] = bounded(
+                    report.get("stop", "prior gate did not pass").split("\n", 1)[0], 500
+                )
+        write(self.path / "campaign.json", redact_tree(report))
         write(self.path / "paired-summary.json", self.results)
-        (self.path / "results.md").write_text(markdown([(report, self.results)]), encoding="utf-8")
+        (self.path / "results.md").write_text(
+            redact(markdown([(report, self.results)])), encoding="utf-8"
+        )
         return good
 
 
@@ -1263,6 +1438,9 @@ def package(output, destination, root):
                     "cleanup.json",
                     "paired-summary.json",
                     "packet-stop.json",
+                    "pod-restarts.json",
+                    "death-proofs.json",
+                    "setup-diagnostics.json",
                     *SEALED_MEMBERS,
                 )
                 if (root / name).is_file()
@@ -1371,7 +1549,10 @@ def main():
             },
         )
     if not good:
-        print(f"J6 stopped: {error or 'finalization or time budget'}", file=sys.stderr)
+        print(redact(f"J6 stopped: {job.stop or 'finalization or time budget'}"), file=sys.stderr)
+        diagnostics = getattr(job.cluster, "setup_diagnostics", None)
+        if diagnostics is not None:
+            print(render_diagnostics(diagnostics), file=sys.stderr)
     return int(not good)
 
 

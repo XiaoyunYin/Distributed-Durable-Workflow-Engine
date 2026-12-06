@@ -1,0 +1,298 @@
+{
+  "arm": "kafka",
+  "derived": true,
+  "outage_intervals_ns": {
+    "confirmed_death_to_restart_command": [
+      149613428000,
+      149682276000
+    ],
+    "kill_command_to_confirmed_death": [
+      357305000,
+      387215000
+    ],
+    "kill_command_to_restart_command": [
+      149970808000,
+      150069416000
+    ]
+  },
+  "quiet": {
+    "dispositions": [
+      1068,
+      1086
+    ],
+    "endpoint": [
+      1796555614244077000,
+      1796555615242693000
+    ],
+    "quiet_end": 546.159825917,
+    "quiet_start": 515.159844477,
+    "state_fingerprint": "f2494ba40cc1077ea7268a2bea74ea8d0e4e73160988c1d5f697a959130a2ea5"
+  },
+  "residual": {
+    "active_attempts": [],
+    "outbox": [],
+    "unconsumed": [],
+    "unread": [],
+    "workflows": []
+  },
+  "restart": {
+    "arm": "kafka",
+    "backlog_identity_count": 291,
+    "backlog_union_definite": 291,
+    "backlog_union_possible": 291,
+    "boundary_only": [],
+    "crossings": [
+      {
+        "finalisation_after_snapshot": false,
+        "offset_crossing": true,
+        "outbox_visible": true,
+        "record": {
+          "attempt_number": 1,
+          "event_id": "fc3b6611-c801-49ed-a3ad-e740545b53dd",
+          "event_type": "attempt.redispatch",
+          "iteration": 0,
+          "lane": 2,
+          "node_id": "pure.echo",
+          "offset": 110,
+          "workflow_id": "dur053-53e97037b18ba9f15415530cb3f30c1f-703903771-000290"
+        }
+      },
+      {
+        "finalisation_after_snapshot": true,
+        "offset_crossing": true,
+        "outbox_visible": true,
+        "record": {
+          "attempt_number": 1,
+          "event_id": "93710773-a85e-4b08-8cae-6039ce40f5c2",
+          "event_type": "attempt.redispatch",
+          "iteration": 0,
+          "lane": 6,
+          "node_id": "pure.echo",
+          "offset": 121,
+          "workflow_id": "dur053-53e97037b18ba9f15415530cb3f30c1f-703903771-000291"
+        }
+      }
+    ],
+    "overlap_attempts": [
+      [
+        "dur053-53e97037b18ba9f15415530cb3f30c1f-703903771-000291",
+        "pure.echo",
+        0,
+        1
+      ]
+    ],
+    "published_unread": {
+      "definite": 853,
+      "definite_attempts": 291,
+      "possible": 855,
+      "possible_attempts": 291
+    },
+    "stranded": [],
+    "unpublished": {
+      "by_type": {
+        "attempt.redispatch": {
+          "oldest_ns": 18176000,
+          "relay_attempts": 1,
+          "rows": 1
+        }
+      },
+      "event": 0,
+      "task": 1,
+      "task_attempts": 1,
+      "total": 1
+    }
+  },
+  "restart_offsets": {
+    "after": {
+      "db_lower": "2026-12-06T11:13:10.358399Z",
+      "db_upper": "2026-12-06T11:13:10.370597Z",
+      "lanes": [
+        {
+          "earliest": 0,
+          "end": 119,
+          "has_commit": true,
+          "lane": 0,
+          "next": 8
+        },
+        {
+          "earliest": 0,
+          "end": 124,
+          "has_commit": true,
+          "lane": 1,
+          "next": 13
+        },
+        {
+          "earliest": 0,
+          "end": 111,
+          "has_commit": true,
+          "lane": 2,
+          "next": 17
+        },
+        {
+          "earliest": 0,
+          "end": 127,
+          "has_commit": true,
+          "lane": 3,
+          "next": 19
+        },
+        {
+          "earliest": 0,
+          "end": 107,
+          "has_commit": true,
+          "lane": 4,
+          "next": 13
+        },
+        {
+          "earliest": 0,
+          "end": 120,
+          "has_commit": true,
+          "lane": 5,
+          "next": 15
+        },
+        {
+          "earliest": 0,
+          "end": 122,
+          "has_commit": true,
+          "lane": 6,
+          "next": 17
+        },
+        {
+          "earliest": 0,
+          "end": 145,
+          "has_commit": true,
+          "lane": 7,
+          "next": 18
+        }
+      ]
+    },
+    "before": {
+      "db_lower": "2026-12-06T11:13:10.245304Z",
+      "db_upper": "2026-12-06T11:13:10.301232Z",
+      "lanes": [
+        {
+          "earliest": 0,
+          "end": 119,
+          "has_commit": true,
+          "lane": 0,
+          "next": 8
+        },
+        {
+          "earliest": 0,
+          "end": 124,
+          "has_commit": true,
+          "lane": 1,
+          "next": 13
+        },
+        {
+          "earliest": 0,
+          "end": 110,
+          "has_commit": true,
+          "lane": 2,
+          "next": 17
+        },
+        {
+          "earliest": 0,
+          "end": 127,
+          "has_commit": true,
+          "lane": 3,
+          "next": 19
+        },
+        {
+          "earliest": 0,
+          "end": 107,
+          "has_commit": true,
+          "lane": 4,
+          "next": 13
+        },
+        {
+          "earliest": 0,
+          "end": 120,
+          "has_commit": true,
+          "lane": 5,
+          "next": 15
+        },
+        {
+          "earliest": 0,
+          "end": 121,
+          "has_commit": true,
+          "lane": 6,
+          "next": 17
+        },
+        {
+          "earliest": 0,
+          "end": 145,
+          "has_commit": true,
+          "lane": 7,
+          "next": 18
+        }
+      ]
+    }
+  },
+  "schema": "j6.derived-arm-summary.v1",
+  "sources": {
+    "arm.json": {
+      "bytes": 579476,
+      "sha256": "711f9bf009bc3096ee7fcf507ec8d063ebf92594899e0593b80639562c31bea9"
+    },
+    "j6-verdict.json": {
+      "bytes": 337219,
+      "sha256": "b6c3245620ed6d6d80cc39fac2bcfe30a81ef0893e85e937fafc1f71bce21cab"
+    },
+    "kill.json": {
+      "bytes": 1274,
+      "sha256": "3bb7abff97e9d4c9475c0ddfaf9ffed9a724f1837a4a4c5ef9f9b1214e2407b8"
+    },
+    "restart-command.json": {
+      "bytes": 150,
+      "sha256": "90b9bbcce6a2acef7af09ffdfb13d76c52ce3e1e22824d9080494d7ed15c3f01"
+    },
+    "restart-cut.json": {
+      "bytes": 3641975,
+      "sha256": "757ed4d01074f96b2fc16f5ab9c6fd782fceb4b035dcee1261f6ef4b9e40983e"
+    }
+  },
+  "status": "PASS",
+  "timings": {
+    "clock_uncertainty_ns": 3472801,
+    "first_result_ns": [
+      2933073000,
+      4021771000
+    ],
+    "m1_ns": [
+      2937754000,
+      3109844000
+    ],
+    "m2_ns": [
+      19931599000,
+      20998988000
+    ],
+    "ready_ns": [
+      4264378000,
+      4335456000
+    ]
+  },
+  "verdict": {
+    "accepted_count": 420,
+    "claim_bracket_count": 420,
+    "claim_count": 420,
+    "definite_unread_at_close": 0,
+    "dispositions": {
+      "CLAIMED": 420,
+      "DUPLICATE_ALREADY_CLAIMED": 657
+    },
+    "receipt_count": 420,
+    "redispatch_rows": 657,
+    "residual": {
+      "active_attempts": [],
+      "outbox": [],
+      "unconsumed": [],
+      "unread": [],
+      "workflows": []
+    },
+    "status": "PASS",
+    "witness_refusals": {
+      "by_stage": {},
+      "count": 0
+    }
+  }
+}

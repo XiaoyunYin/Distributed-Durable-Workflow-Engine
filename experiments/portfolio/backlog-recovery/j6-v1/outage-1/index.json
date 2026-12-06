@@ -1,0 +1,381 @@
+{
+  "files": {
+    "campaign.json": {
+      "bytes": 6299,
+      "sha256": "c67e9c14bcb688c2585bce4b18ebaaa10986ab5dfe772ab306eae5af6039e0a1"
+    },
+    "cleanup.json": {
+      "bytes": 191,
+      "sha256": "d8942f96f5e8fa10bb622055e83d19353cc81cb0b6301036d3842d00a15b8797"
+    },
+    "forecast-before-final.json": {
+      "bytes": 270,
+      "sha256": "a5a669406943fd09e6cf29e9b44af992306d589a875b56e6ed74fe9ef1dcf84f"
+    },
+    "forecast-before-setup.json": {
+      "bytes": 269,
+      "sha256": "6096708c49c1d93e47352c98dcc0fa2d536bad99179861b15ecfc616e68789cc"
+    },
+    "forecast-j6-a3fbc2c07542889fe02eec47a85562c3.json": {
+      "bytes": 270,
+      "sha256": "192a4e48dad806ebb2e8abc6aedfb4956d0d45a62a5eeba7c930525fb968b614"
+    },
+    "forecast-j6-b263a24d6f6dbfa7cf85d5682816740a.json": {
+      "bytes": 270,
+      "sha256": "6acd5a9a5296de546327fc9637684d70097a59a04bd2ca33ecae09295a2b9342"
+    },
+    "identity-precommit.json": {
+      "bytes": 1661,
+      "sha256": "05ec8fb3a5fed8f32b419e49d449b8921006f90199526e374279dd27990cca71"
+    },
+    "identity-precommit.sha256": {
+      "bytes": 90,
+      "sha256": "295097e4b2189bcf8869638932e90fb2e7626157c31690bd12cbd460f0fb2257"
+    },
+    "image-build.json": {
+      "bytes": 80618,
+      "sha256": "b1c07e501d89fdd7ad51a3d3fef82c396ac58327f5e05b699564cff7624592c2"
+    },
+    "image-inventory.json": {
+      "bytes": 13916,
+      "sha256": "5e20584e90be9e2d430c3626a0cb20b22179a9200984bc9f2b48d29288a46913"
+    },
+    "outage-1/equivalence.json": {
+      "bytes": 61146,
+      "sha256": "ea03e5d3ae6b09c22c23d35beccc7f86689edd67e433dbb353ab7f95c0179cd3"
+    },
+    "outage-1/kafka/arm.json": {
+      "bytes": 579163,
+      "sha256": "4631561433d7676f3de8fc472d3e3457abec9b5b0cd58b633317b9a638a2a461"
+    },
+    "outage-1/kafka/arrivals.json": {
+      "bytes": 554922,
+      "sha256": "e4afbbe0aa6dcff3dee4c5e83b918343cb45447691271f2137f4d078cb92cd0a"
+    },
+    "outage-1/kafka/checker-evidence.json": {
+      "bytes": 292154,
+      "sha256": "f78b544479f348856c57835ca3119b499a3ca27903a9b5b31063eb4a4abbf814"
+    },
+    "outage-1/kafka/checker-live.json": {
+      "bytes": 9932686,
+      "sha256": "42d9090a22a85fe095033c8ef19859bf78c218b9c74cc31895e5a280f88067d8"
+    },
+    "outage-1/kafka/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/kafka/checker-offline.json": {
+      "bytes": 9907889,
+      "sha256": "78d4c689664824b05366eb520af858c58587cdbf300b32ffb6a25ccb4e1c94d4"
+    },
+    "outage-1/kafka/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/kafka/checker-replay.json": {
+      "bytes": 153,
+      "sha256": "ad15aaf9e87a2af9c13526aaf292561841a4bf2840a96d63072c28224d7e3164"
+    },
+    "outage-1/kafka/checker-snapshot.json": {
+      "bytes": 9839975,
+      "sha256": "31a14f677c52601fc4bd4c96bec861cc1ad31b4f2b4d550bbad035e4dd113bd0"
+    },
+    "outage-1/kafka/clock.json": {
+      "bytes": 483,
+      "sha256": "89c5545eb27a3f9fae2641e08fc3998e7381db37efc545b8fbe3db6e34ab7261"
+    },
+    "outage-1/kafka/close-cut.json": {
+      "bytes": 5973922,
+      "sha256": "3855d0fa2621ec547857e8a0a82f83c4dfb086f8a326570d768b0870eeb46657"
+    },
+    "outage-1/kafka/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "outage-1/kafka/consumer-01.jsonl": {
+      "bytes": 2568502,
+      "sha256": "4de23342627fd915203a107e3a1b74cc4ec4698a439f36351c97bc42ceb4512e"
+    },
+    "outage-1/kafka/consumer-23.jsonl": {
+      "bytes": 2663931,
+      "sha256": "5da70a2c3557cada8668d0f57348b93f513dac9862ce8e7def14d37f82ee0e3e"
+    },
+    "outage-1/kafka/dispatch.jsonl": {
+      "bytes": 742700,
+      "sha256": "946ea06c18ba21f8c3d50e6f277371a6c359d6770da67c2e08fee1b481701a62"
+    },
+    "outage-1/kafka/effective-settings.json": {
+      "bytes": 27260,
+      "sha256": "72a3e6ea9fab4b5e025a8a0fef4953671b666224b1837e7b304c2b4566f2beb8"
+    },
+    "outage-1/kafka/event.jsonl": {
+      "bytes": 6584200,
+      "sha256": "8cae020b715163e616e0ea36269e65dceaf253f3bae22a176a848d8833039749"
+    },
+    "outage-1/kafka/infrastructure.json": {
+      "bytes": 5369,
+      "sha256": "9f282269c0738802b1411dd041f8bcabdb2542c6b4feae50639849fc3977d12c"
+    },
+    "outage-1/kafka/initial-ready.json": {
+      "bytes": 2338,
+      "sha256": "08c3caaf4760f9a669b83ae47cb2e2f512cb5b3fdc08d3dad0a25b29d06fc262"
+    },
+    "outage-1/kafka/invocations.json": {
+      "bytes": 663733,
+      "sha256": "1ad4e1f746e8d1e8243d4c45688a4063900ec842d86caa89d6a4d6e2917c7ab2"
+    },
+    "outage-1/kafka/j6-verdict.json": {
+      "bytes": 334437,
+      "sha256": "ac0f4404a068fe69f559b93661fd1a31b2e5f2857e5356154c9b8a01b6ecc3f5"
+    },
+    "outage-1/kafka/kill.json": {
+      "bytes": 1273,
+      "sha256": "286fff1f2c63e896aae79c9264081bb4e51ab4774747a7474ccc066f59d7c378"
+    },
+    "outage-1/kafka/overlay.json": {
+      "bytes": 53016,
+      "sha256": "9e0a30a0d158269970b9536a5349a36ab6b96e5d3bdbe516a8391c335c76842c"
+    },
+    "outage-1/kafka/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "0a34872243faae5194f9789d8f752f59720541ca3ef35b5cb944eb81c28c707e"
+    },
+    "outage-1/kafka/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "358d7bb81f16624e820c552329efd1a0ae8668fe80fbabb0c3e96fca8f133dbd"
+    },
+    "outage-1/kafka/replacement-storage.json": {
+      "bytes": 352,
+      "sha256": "4923c04196e06904e4739048ad541db675f96ee1b82eb2a5deb483cf2d32f2d4"
+    },
+    "outage-1/kafka/reset.json": {
+      "bytes": 1982,
+      "sha256": "4a0051702d16fd5972b8a58cc8ce5c002a188fba2713af96c1bebd128271e4da"
+    },
+    "outage-1/kafka/restart-command.json": {
+      "bytes": 149,
+      "sha256": "15571c99d034f8fe0225e97862c9a23fbbc5a20e347969f8e333f58873366c97"
+    },
+    "outage-1/kafka/restart-cut.json": {
+      "bytes": 3622873,
+      "sha256": "de615bf7f36be1d55d0b47e1cf6fe10021e55944adad8917fea92c259699c72e"
+    },
+    "outage-1/kafka/restart-ready.json": {
+      "bytes": 3596,
+      "sha256": "051721d6db922fd938c7efce8f0c715b2cdc5fafc3d35ea290186be5e224d67c"
+    },
+    "outage-1/kafka/samples.jsonl": {
+      "bytes": 7575769,
+      "sha256": "78230db9885bdbe0263a22567450225bb35ff522ffbbade35421267219687732"
+    },
+    "outage-1/kafka/schedule.json": {
+      "bytes": 516,
+      "sha256": "e397099c30801cd8227445f3e69f3f3e36d24231482ded4e7df5e8dba3b971d1"
+    },
+    "outage-1/kafka/sender.log": {
+      "bytes": 317,
+      "sha256": "5cc6486a9c7f3af741a1a55f1f82d268d06d74c019fce686d8291726def6a7d8"
+    },
+    "outage-1/kafka/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/kafka/task.jsonl": {
+      "bytes": 5336944,
+      "sha256": "3efc88c1569be74edf00ad6ac09e2c7c6e3876a2bb421132e7fae0b66296c21e"
+    },
+    "outage-1/kafka/warmup-cut.json": {
+      "bytes": 2763780,
+      "sha256": "895fb88f59f2ff5583ab06c6aa4b6750df4bef04b89ee333902e464b1fb79252"
+    },
+    "outage-1/kafka/warmup-residual.json": {
+      "bytes": 700,
+      "sha256": "27ac2bfc34675303d7791fc76e815ebe6458bc9c22fbe78ea9931f828070e006"
+    },
+    "outage-1/kafka/witness-forward.log": {
+      "bytes": 25756,
+      "sha256": "18ad255bdb5be594862844d64bef49fb7242207c920c672af2cc2dc73311bb0a"
+    },
+    "outage-1/kafka/witness.jsonl": {
+      "bytes": 487340188,
+      "sha256": "88d644d7fad781efd261d7d0f2aa57882f4f6d1c189a2a9be08a12493e6a3da1"
+    },
+    "outage-1/kafka/witness.log": {
+      "bytes": 249,
+      "sha256": "d65e6212a877982c80873c63cb3ada0abed9812fa7e80c0487e1c393e7aa3799"
+    },
+    "outage-1/pg/arm.json": {
+      "bytes": 620779,
+      "sha256": "c6e373d4da4239465b8bdb360ccba1302972743e4eb450379df4c71a9bc5a21a"
+    },
+    "outage-1/pg/arrivals.json": {
+      "bytes": 554922,
+      "sha256": "d86d1769b661c7aaa49d087980d687664e2e63e9d0ffd7111b09697cb6ed43d7"
+    },
+    "outage-1/pg/checker-evidence.json": {
+      "bytes": 292474,
+      "sha256": "85d5d151d2c58089623ed414c6181eb633e147e70c49614a64c8d7993d6ae600"
+    },
+    "outage-1/pg/checker-live.json": {
+      "bytes": 10290370,
+      "sha256": "e54a5e47957c03766867abeac777e13a904a086e5f401fdeb905b8692df8c61c"
+    },
+    "outage-1/pg/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/pg/checker-offline.json": {
+      "bytes": 10265566,
+      "sha256": "0c11995dd3b00911c86b030a5078072b6bcb7176567d6a7c9b4e0de1d970ba7c"
+    },
+    "outage-1/pg/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/pg/checker-replay.json": {
+      "bytes": 153,
+      "sha256": "ad15aaf9e87a2af9c13526aaf292561841a4bf2840a96d63072c28224d7e3164"
+    },
+    "outage-1/pg/checker-snapshot.json": {
+      "bytes": 10197659,
+      "sha256": "9ad1e6c284cece79703a52f287c29eeea2e8bda15b1f61fd776a052b65f99230"
+    },
+    "outage-1/pg/clock.json": {
+      "bytes": 484,
+      "sha256": "6a375d0b7ad586138bc96319961b91b67353cb20a42b7090c5b86fe1f8e7ff41"
+    },
+    "outage-1/pg/close-cut.json": {
+      "bytes": 6053844,
+      "sha256": "f428a0a5418d5576807531dbdcbd2f9e34849ee71e8ed74ad46e42ff5929842e"
+    },
+    "outage-1/pg/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "outage-1/pg/consumer-01.jsonl": {
+      "bytes": 2565642,
+      "sha256": "c99f254e17f213e940ecc061fe5cc498c46f23846912eb0e512160f8967d84f8"
+    },
+    "outage-1/pg/consumer-23.jsonl": {
+      "bytes": 2573157,
+      "sha256": "4346bdf3b8f1f7c3d771804d89ba0c65fe681eb97ac33cac8baa22b83c612a84"
+    },
+    "outage-1/pg/dispatch.jsonl": {
+      "bytes": 742702,
+      "sha256": "77461e6f4b26eebb6d439d4f3f688cc3a4321bc055f45a6ff718c229f1f8ef1e"
+    },
+    "outage-1/pg/effective-settings.json": {
+      "bytes": 26871,
+      "sha256": "00930de59444a7dfe3f56e2feb5c2ca5371d9c614b4a48364820ac8b71d1af8e"
+    },
+    "outage-1/pg/event.jsonl": {
+      "bytes": 6770800,
+      "sha256": "c12a9d52ea0cc6684eda005b9aa96b4367c07c9eb4a7a296f8e72d12e68fab78"
+    },
+    "outage-1/pg/infrastructure.json": {
+      "bytes": 5369,
+      "sha256": "6fc7a685084b7d1fa24601d91e0862d9853ddda890346a425355b3287be1b604"
+    },
+    "outage-1/pg/initial-ready.json": {
+      "bytes": 2629,
+      "sha256": "b3d19faff6eb8c4af2e4000bcf898b943b2bd08e0ca48147f7fbee832f52e0c5"
+    },
+    "outage-1/pg/invocations.json": {
+      "bytes": 663673,
+      "sha256": "92275d8e0a3542457f2b53e38f7adf15f92ace3db3966e1dd3f12fcf5a30bc79"
+    },
+    "outage-1/pg/j6-verdict.json": {
+      "bytes": 334436,
+      "sha256": "b56bc87a4e8db3158cabf48e014e0a2dd60646df95739734fa0b299db1a4981f"
+    },
+    "outage-1/pg/kill.json": {
+      "bytes": 1270,
+      "sha256": "102a7201c76fc14b268be0d2092755174ce56e07a236c42e292004f871179200"
+    },
+    "outage-1/pg/overlay.json": {
+      "bytes": 55292,
+      "sha256": "103baaf2ebd9d3e6557cef3d83dd68b800ca4f1eec2bab13962630d4919e97f6"
+    },
+    "outage-1/pg/paired-pre-sender.json": {
+      "bytes": 60806,
+      "sha256": "93ffa1b79e194e431e05358a5d95dc20c999a1a73ce76abb5f709fe2da599679"
+    },
+    "outage-1/pg/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "0a34872243faae5194f9789d8f752f59720541ca3ef35b5cb944eb81c28c707e"
+    },
+    "outage-1/pg/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "4e78b6c06d23ca649c8889a5193b366db20015f0cd298b7f12c6ae5b58ffebf9"
+    },
+    "outage-1/pg/replacement-storage.json": {
+      "bytes": 352,
+      "sha256": "6f3753b9572d1b0e1c99f81cfc3cf3c067b405a3d6ef9e494daae8691d99b32e"
+    },
+    "outage-1/pg/reset.json": {
+      "bytes": 2016,
+      "sha256": "3df6a87501bedd01dec4e2bcd226ff9aedeec07ecba716a34edccad8e9e09056"
+    },
+    "outage-1/pg/restart-command.json": {
+      "bytes": 150,
+      "sha256": "3b6832a6b53814bb30f47b898d6e393311db8e23e7b73161a3f43c51d8eaaeb1"
+    },
+    "outage-1/pg/restart-cut.json": {
+      "bytes": 3082718,
+      "sha256": "b396afacaf4b2d9aceaaac23e826b242a4d92baf13c4ec698e4e860832be673f"
+    },
+    "outage-1/pg/restart-ready.json": {
+      "bytes": 2634,
+      "sha256": "cbdd2a23c67a3d4d6d0ce7065ed32ea368e1f33f5bd8deb6c494439c5c6dae5d"
+    },
+    "outage-1/pg/samples.jsonl": {
+      "bytes": 9103713,
+      "sha256": "a6b1bb45ffe1121590d55ce0127fa8be29af1e27948ee9ec323d0e7be09ab351"
+    },
+    "outage-1/pg/schedule.json": {
+      "bytes": 516,
+      "sha256": "abca7a3b9e9b4817c1797c879c90cd8c368e3bb5184bc795049f03ea30e58902"
+    },
+    "outage-1/pg/sender.log": {
+      "bytes": 317,
+      "sha256": "9d63da4eec80370abd83b66dfa1199cb8de1cd5e25fe970dcf3cc40ee9f8cec7"
+    },
+    "outage-1/pg/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "outage-1/pg/task.jsonl": {
+      "bytes": 5152614,
+      "sha256": "b68dd8fd99cc230af7a7923f2ec0976298153006b69cc9bc59c9ca24b414bda0"
+    },
+    "outage-1/pg/warmup-cut.json": {
+      "bytes": 2725444,
+      "sha256": "eea21d45fddbefad76aecdc0d95d3d6b308d1a00f58c68a0746af476f8a4f1c3"
+    },
+    "outage-1/pg/warmup-residual.json": {
+      "bytes": 636,
+      "sha256": "0bf884320542e59ee928c6c14a2a2e02dc105cd2d54133663a093fec5866ea6a"
+    },
+    "outage-1/pg/witness-forward.log": {
+      "bytes": 28876,
+      "sha256": "7f582b7e78fa076601b9cf7868a59303e74e3e33996b475bd654aedca6f67d9b"
+    },
+    "outage-1/pg/witness.jsonl": {
+      "bytes": 608164126,
+      "sha256": "e599b5a402fc96a78fb44f3fd42895da640ee4afc8c9363935743c6a4fe3f436"
+    },
+    "outage-1/pg/witness.log": {
+      "bytes": 249,
+      "sha256": "3168d3d91318edb4a4468f6f2535c13a10e915fb0540a94e317cb4ab4bca0c76"
+    },
+    "paired-summary.json": {
+      "bytes": 1331808,
+      "sha256": "996b77bf76830d92b5a37e4d7543c276409604e63383d22207597cbe900218e0"
+    },
+    "results.md": {
+      "bytes": 1167,
+      "sha256": "9fda13da5332c189d7d2546d2b6fc9d037e3e367338cea61d589d1e551e45b63"
+    }
+  },
+  "schema": "j6.index.v1"
+}
