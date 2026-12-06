@@ -1,5 +1,5 @@
 {
-  "approval_state": "pending owner approval for the public pre-release j6-v1-evidence; no release created",
+  "approval_state": "published 2026-12-06 with owner approval as the pre-release j6-v1-evidence (target d7e25745bb380c49016a2bd70a34b52b2545cef1)",
   "checker_lock": {
     "file_sha256": "b45fa0d24caf09c60ca171a53d7255f6fa3795ff13c25fc0a8cf75bf40602b6d",
     "lock_sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
@@ -18,8 +18,8 @@
   "files": {
     "qualification.json": "d8ca00a272739d078d7e2520f7e314e62192bef0749ad07b4808c2925cb475ea",
     "registration.json": "b785f56fb0b9b47e638aa5e2951870dfc545e98f38ecd6e20dd852985c14cdd3",
-    "release-index.md": "28fe6ffea4ce81352f7e43992999246be69e59ed9eb6d8d96fec691ef5d3d1f6",
-    "results.md": "4267812732454620716f86f9f8ea362ad09f172855f9e2224b43a71a4eb7e6c4",
+    "release-index.md": "7c368869570b8f2f26c03465b7bac032c4d20f960125282dda6cad6b7c823c99",
+    "results.md": "ef16da990b025ea28437cbc4b8d0ef00066d0c882ad4d7778ce7f956f5806e4c",
     "timing.json": "b12d0d8a5c9b38097d10fdaee8684c0cc337ed471a9847c85a2920f998c7f6be"
   },
   "packets": {

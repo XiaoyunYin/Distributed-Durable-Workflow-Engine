@@ -194,5 +194,5 @@ Every outage arm shows 420 accepted claims, matching the 420 planned workflows, 
 - [manifest.json](manifest.json): tooling head, registration and checker-lock digests, run, artifact and packet identities, verifier command and disposition.
 - [timing.json](timing.json): the verifier's timing and censoring result, regenerated from the five packets.
 - Per-packet directories (`qualification/`, `outage-1/`, `outage-2/`, `outage-3/`, `controls/`) hold `campaign.json`, the packet `index.json` and a verified subset of small member files copied byte for byte, plus one derived `derived-summary.json` per arm. The selection rule and the digest check are in [manifest.json](manifest.json) and `tests/test_j6_evidence_v1.py`.
-- [release-index.md](release-index.md): the planned public pre-release of the five full packets. It is pending owner approval and no release exists yet.
+- [release-index.md](release-index.md): the public pre-release of the five full packets. It links the published pre-release [`j6-v1-evidence`](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/tag/j6-v1-evidence).
 - The 5-packet verifier command: `python scripts/j6_results.py <qualification> <outage-1> <outage-2> <outage-3> <controls> --output results.md`.
