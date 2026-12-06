@@ -1,0 +1,677 @@
+{
+  "files": {
+    "campaign.json": {
+      "bytes": 7205,
+      "sha256": "dd5fc6539902c48e8c1b0a35c39123f523b23d6915aa51cf90813813a6941409"
+    },
+    "cleanup.json": {
+      "bytes": 191,
+      "sha256": "d8942f96f5e8fa10bb622055e83d19353cc81cb0b6301036d3842d00a15b8797"
+    },
+    "controls/kill-at-ack/equivalence.json": {
+      "bytes": 61147,
+      "sha256": "52696abda035a8f4176986c7a5a984579313450598cb23c30573f00be194b094"
+    },
+    "controls/kill-at-ack/kafka/arm.json": {
+      "bytes": 105707,
+      "sha256": "1788a32953671918c37e5712ba86fca16ad984e04d35302d2ceb229aea19e29d"
+    },
+    "controls/kill-at-ack/kafka/arrivals.json": {
+      "bytes": 395823,
+      "sha256": "5fe55e828c6c7d678919a12de4e8a0fbf70dc9e1bf8036efa95b60c7c13c7dad"
+    },
+    "controls/kill-at-ack/kafka/checker-evidence.json": {
+      "bytes": 209610,
+      "sha256": "9856ac0058ade3d6e212d691526b8be8cc20592e4d58817bd50b0c8f81255c29"
+    },
+    "controls/kill-at-ack/kafka/checker-live.json": {
+      "bytes": 6305934,
+      "sha256": "d6c8160e134e1f36b7ee7608f12cc30e5c98bfd366470c3c51043ca898113008"
+    },
+    "controls/kill-at-ack/kafka/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/kafka/checker-offline.json": {
+      "bytes": 6288209,
+      "sha256": "9b65fe1088c929e327d94c53c74ba547875ced887a6fb95489e8d50e1b5fefa5"
+    },
+    "controls/kill-at-ack/kafka/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/kafka/checker-replay.json": {
+      "bytes": 237,
+      "sha256": "5b46fafef106624a2b2c951156a29471ad41f2245a968c7e3ab7bcd3243a4714"
+    },
+    "controls/kill-at-ack/kafka/checker-snapshot.json": {
+      "bytes": 6238950,
+      "sha256": "dc3f5ec24fcc48e88dcb25fdd31b710063fc085068fa932ab7217e7f59db6c65"
+    },
+    "controls/kill-at-ack/kafka/clock.json": {
+      "bytes": 482,
+      "sha256": "28787dc2efadaa001a5dab99abd4903bbe8f5be835e883ea1b7286ae0b9ead0d"
+    },
+    "controls/kill-at-ack/kafka/close-cut.json": {
+      "bytes": 3495535,
+      "sha256": "65a951aa45ac837f5414194eca38951f551670dc0ec04524c87829295c7930c6"
+    },
+    "controls/kill-at-ack/kafka/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "controls/kill-at-ack/kafka/consumer-01.jsonl": {
+      "bytes": 1445442,
+      "sha256": "a6de2f2e372cc41e82e837825060252f821092371831ef3fff1b49b7ea096a6d"
+    },
+    "controls/kill-at-ack/kafka/consumer-23.jsonl": {
+      "bytes": 1486319,
+      "sha256": "ab76ca963d75303d6875ea4d5ce68abbbbc32e2b5169aa25f817c0448c364e5d"
+    },
+    "controls/kill-at-ack/kafka/dispatch.jsonl": {
+      "bytes": 529701,
+      "sha256": "43ec72e216397ace4dbf837a9dbf2a887c8ee5c896b2129a344355a0c62fe4a6"
+    },
+    "controls/kill-at-ack/kafka/effective-settings.json": {
+      "bytes": 27263,
+      "sha256": "b13a81db07470ceeb077decace15562e94c7d3711a3e8ebc4fad39c396e59239"
+    },
+    "controls/kill-at-ack/kafka/event.jsonl": {
+      "bytes": 4591032,
+      "sha256": "d44aae98740fa81d0435d8259ed5f629c28e7a7d5717f8b7039e98d8ed783bc7"
+    },
+    "controls/kill-at-ack/kafka/hook-armed.json": {
+      "bytes": 29,
+      "sha256": "55264caac8a3908ce2f4a1512597ccfa098eb73b12390d62d4926236b77caaef"
+    },
+    "controls/kill-at-ack/kafka/infrastructure.json": {
+      "bytes": 5370,
+      "sha256": "9792a9414f3ba418e1aceab484e04a29beee9d801d79b258eb2fc768e20c5fbc"
+    },
+    "controls/kill-at-ack/kafka/initial-ready.json": {
+      "bytes": 2341,
+      "sha256": "43884f2f9eb6381d4b57b09b11b11f89d2b6bee7ab85be574e258f1e2d3ab250"
+    },
+    "controls/kill-at-ack/kafka/invocations.json": {
+      "bytes": 476527,
+      "sha256": "66d3335f7104260374179ce46e08f73d0df559a70f20b856cb030c29da6c1df3"
+    },
+    "controls/kill-at-ack/kafka/j6-verdict.json": {
+      "bytes": 224116,
+      "sha256": "1ec67bbc7b023760d1f518e4c507deb416343855e8fc9faf278d845cc83501ec"
+    },
+    "controls/kill-at-ack/kafka/kill-at-ack-chain.json": {
+      "bytes": 2017,
+      "sha256": "dfa232a7861e8faf1e20dcc7e382e754c39db0ad18583b93a79d8e6d00e3ce2d"
+    },
+    "controls/kill-at-ack/kafka/kill.json": {
+      "bytes": 1264,
+      "sha256": "bb9c82c4d136977ae58875c2bfdd2c330c57184f5bc5a102bcb4077a4c919902"
+    },
+    "controls/kill-at-ack/kafka/overlay.json": {
+      "bytes": 53312,
+      "sha256": "689460f3c09314460ba69c51d18310e544901e1a75aafa7a06c8a81bb95a8873"
+    },
+    "controls/kill-at-ack/kafka/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "fee19cbd175ce14ab4865c7039050de98b284434920329b1ed6770f4fe8b045d"
+    },
+    "controls/kill-at-ack/kafka/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "6645d4c45171dfbed81ab59dfbdb32c4c129ee1d52fe37e386330e6a96d6a6ba"
+    },
+    "controls/kill-at-ack/kafka/replacement-storage.json": {
+      "bytes": 351,
+      "sha256": "b9d89377f93b59801c73bdcf46ef994f46f56db417956edd180c15c53c478741"
+    },
+    "controls/kill-at-ack/kafka/reset.json": {
+      "bytes": 2017,
+      "sha256": "302e971fb478e803edd1dadb641368760c0930534d01e6de9e52ac949434dd1d"
+    },
+    "controls/kill-at-ack/kafka/restart-command.json": {
+      "bytes": 152,
+      "sha256": "f4bf0acb0c4816836f3573ffd2cfb300fd0f790729bee796fff952bf1d59d076"
+    },
+    "controls/kill-at-ack/kafka/restart-cut.json": {
+      "bytes": 1084141,
+      "sha256": "bce256779be1b30661f6a6608f2e9d07882370f4768a5cbc478406b1d599dc56"
+    },
+    "controls/kill-at-ack/kafka/restart-ready.json": {
+      "bytes": 3604,
+      "sha256": "7676f93fb811d6e32bb66cc106b5137c3d0aeea3f9d1f239f15ca8c0d8103449"
+    },
+    "controls/kill-at-ack/kafka/samples.jsonl": {
+      "bytes": 5242169,
+      "sha256": "9fca1bd2d227a20161340112edeea530b4ee48f70386081a955d47fe42bcac2d"
+    },
+    "controls/kill-at-ack/kafka/schedule.json": {
+      "bytes": 521,
+      "sha256": "6b3d58817ced1e6924af1e92b8830377c6b3b7cbb8a303ff2329028d4e23396a"
+    },
+    "controls/kill-at-ack/kafka/sender.log": {
+      "bytes": 317,
+      "sha256": "2d46d6d0bb08359f5a61f7ed5882e982aeecece8095d0119135afd30a5047eb4"
+    },
+    "controls/kill-at-ack/kafka/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/kafka/task.jsonl": {
+      "bytes": 2524250,
+      "sha256": "b69023c522cca03f053a21b34708eeb9ae5c5c1c6896c3132c8907b693d59f7b"
+    },
+    "controls/kill-at-ack/kafka/witness-forward.log": {
+      "bytes": 17866,
+      "sha256": "e15adf8caeddc298d05f424ea035b846b2f6cdda1e62b526c8882e0c25186f95"
+    },
+    "controls/kill-at-ack/kafka/witness.jsonl": {
+      "bytes": 247146390,
+      "sha256": "c3841583b48b23a21912de8a11ea56f35d10f350225135becef1c55a91b0d71f"
+    },
+    "controls/kill-at-ack/kafka/witness.log": {
+      "bytes": 249,
+      "sha256": "a1d52f1a2ae55104c79ab3ee1b0ccdf12cf8efc4d19242623eb6f854f747c33e"
+    },
+    "controls/kill-at-ack/pg/arm.json": {
+      "bytes": 109321,
+      "sha256": "86ac99804a8ba93c87c2a328ab84f15f7eccc3b5856d0adb17f5fa0cebb52e15"
+    },
+    "controls/kill-at-ack/pg/arrivals.json": {
+      "bytes": 396120,
+      "sha256": "62fc40d108ec80ce69a27be426295d38a61a9a40d3cd0fdf69479bcf770b38b7"
+    },
+    "controls/kill-at-ack/pg/checker-evidence.json": {
+      "bytes": 209314,
+      "sha256": "e1b5853b607b85c2685fb8dfbb9d0692452e8d2b8b4578ec656b59405b3f243d"
+    },
+    "controls/kill-at-ack/pg/checker-live.json": {
+      "bytes": 6383477,
+      "sha256": "b313d97e244f644555f8fa0b80d8f5e3ded7dcd9666a9cbaa3a90856370473d3"
+    },
+    "controls/kill-at-ack/pg/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/pg/checker-offline.json": {
+      "bytes": 6365760,
+      "sha256": "036c20d5ecf6e9ce31c7f2360cc53a262d81929c607e6a04ea1be4c0a7f81a80"
+    },
+    "controls/kill-at-ack/pg/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/pg/checker-replay.json": {
+      "bytes": 237,
+      "sha256": "5b46fafef106624a2b2c951156a29471ad41f2245a968c7e3ab7bcd3243a4714"
+    },
+    "controls/kill-at-ack/pg/checker-snapshot.json": {
+      "bytes": 6316501,
+      "sha256": "46217c482883a0662b9e82a8e267385c126ba77815f07355d8eb1344fdf4ee76"
+    },
+    "controls/kill-at-ack/pg/clock.json": {
+      "bytes": 481,
+      "sha256": "04ba6740db6269eacebed56ea4413fcde7133f10b1695f05280aef8fd88cda3f"
+    },
+    "controls/kill-at-ack/pg/close-cut.json": {
+      "bytes": 3489102,
+      "sha256": "c4aa7da736b77d63422c86d724afaf13025dcbf3989a04ddfd55289a349fc76b"
+    },
+    "controls/kill-at-ack/pg/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "controls/kill-at-ack/pg/consumer-01.jsonl": {
+      "bytes": 1045608,
+      "sha256": "5bbddf29d155214ebe1e85ad45da85c362a1629ca15a60832d6d0cd3e91a3c2c"
+    },
+    "controls/kill-at-ack/pg/consumer-23.jsonl": {
+      "bytes": 988562,
+      "sha256": "9b20e1e2622c1dbec08d6b366fe4659e82ea2b0f9dc2081169fe7eb6c2afabf3"
+    },
+    "controls/kill-at-ack/pg/dispatch.jsonl": {
+      "bytes": 530001,
+      "sha256": "9eb3f2fc474f75f14a329bde7d317be496cdf6b35a52f8124364e443f573f870"
+    },
+    "controls/kill-at-ack/pg/effective-settings.json": {
+      "bytes": 26871,
+      "sha256": "bac270e6f0b4c696ce09fb02de09c1600987e6d5358e3d848673f7a103f66882"
+    },
+    "controls/kill-at-ack/pg/event.jsonl": {
+      "bytes": 4590139,
+      "sha256": "d0ac7feafa253daba2c239b7cfc6ce8d1a253f353ff1f11e4b57dab0f880e163"
+    },
+    "controls/kill-at-ack/pg/hook-armed.json": {
+      "bytes": 29,
+      "sha256": "beb5fc922e6231c56c6a2ccbffef0a58aa9917fd206fd7aab1086c02cee14ae3"
+    },
+    "controls/kill-at-ack/pg/infrastructure.json": {
+      "bytes": 5370,
+      "sha256": "2af136882e4b41b9a4b398ed95b602f3e1116e5aa88fa2cd4b363ae83dcc859f"
+    },
+    "controls/kill-at-ack/pg/initial-ready.json": {
+      "bytes": 2634,
+      "sha256": "253bcd002d41e072c9f605a210d1a1f558cf85760f30eb2e8a41c0f84e35c441"
+    },
+    "controls/kill-at-ack/pg/invocations.json": {
+      "bytes": 475801,
+      "sha256": "99cc0ac5397a5d38716f09c329f7c69e404552c53823d8d99379aece14bfa42d"
+    },
+    "controls/kill-at-ack/pg/j6-verdict.json": {
+      "bytes": 224084,
+      "sha256": "b1209728c0d12691a5ca366bf3ae6d30482b22ec519d2defaffe2a6369ff9f5e"
+    },
+    "controls/kill-at-ack/pg/kill-at-ack-chain.json": {
+      "bytes": 2141,
+      "sha256": "c054977fe06a0ae675a0fa6396af1ba7e62a400843f818538863177d67bfb60c"
+    },
+    "controls/kill-at-ack/pg/kill.json": {
+      "bytes": 1260,
+      "sha256": "64d59c003d474b2aedf1e55537e1f8d91016c139e3752a9a04e2308d4851a534"
+    },
+    "controls/kill-at-ack/pg/overlay.json": {
+      "bytes": 55588,
+      "sha256": "7f3110172cf1a8b7fde31a661cd9ed72656db2df9cf638e32e8b308d4007ba10"
+    },
+    "controls/kill-at-ack/pg/paired-pre-sender.json": {
+      "bytes": 60809,
+      "sha256": "b0a9a15c34bdb735b8ae9d9b6e21ccb0eb7be5d03c39913c20b6f24cd42c7f12"
+    },
+    "controls/kill-at-ack/pg/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "fee19cbd175ce14ab4865c7039050de98b284434920329b1ed6770f4fe8b045d"
+    },
+    "controls/kill-at-ack/pg/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "5f1b94491435134205773e1cbf1ffe6bb3387c9f122c16989c17c29a61e899be"
+    },
+    "controls/kill-at-ack/pg/replacement-storage.json": {
+      "bytes": 351,
+      "sha256": "e94e39401792d0b67dec4b95a859943d862070d25b189dd4561f4d63df11de5a"
+    },
+    "controls/kill-at-ack/pg/reset.json": {
+      "bytes": 2016,
+      "sha256": "d654c74b96ac0dea737893ca216d8a55b90d9a35bd6b4e1fc2747f507255f0d7"
+    },
+    "controls/kill-at-ack/pg/restart-command.json": {
+      "bytes": 152,
+      "sha256": "5ac3deb31285a170d88c93167509742c6983989e8e03489d6dad3c1a4082eff7"
+    },
+    "controls/kill-at-ack/pg/restart-cut.json": {
+      "bytes": 1032034,
+      "sha256": "e90b03da54fcc4fbe213fdbca667a1802665342c31b86f986941f153f14a66d3"
+    },
+    "controls/kill-at-ack/pg/restart-ready.json": {
+      "bytes": 2631,
+      "sha256": "6e6fe8657596d314f319f13dfa7012558045dc3e57c73e11afc7dc5fad1d6f86"
+    },
+    "controls/kill-at-ack/pg/samples.jsonl": {
+      "bytes": 5221787,
+      "sha256": "cf75d5d13d0c126d5c5022bfc247625d41e1886547c711c3988277963c976189"
+    },
+    "controls/kill-at-ack/pg/schedule.json": {
+      "bytes": 521,
+      "sha256": "5874595a5ac3dafd83ff46c7bd0002227e0dc56f145cd1be27d062dfc5452c4e"
+    },
+    "controls/kill-at-ack/pg/sender.log": {
+      "bytes": 317,
+      "sha256": "de39088be281a46b3fa5053de6427c5baf7d9e4a7544eced84b592c63be8af1e"
+    },
+    "controls/kill-at-ack/pg/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/kill-at-ack/pg/task.jsonl": {
+      "bytes": 2506323,
+      "sha256": "8177a2b123ed1a64156eeb331832b65bd97b682275a7e15e65f1dc2429070af6"
+    },
+    "controls/kill-at-ack/pg/witness-forward.log": {
+      "bytes": 18286,
+      "sha256": "0f1aee6e53637d424fa95522fb7870e15dd57836f06c1dcd9fe5666946d82607"
+    },
+    "controls/kill-at-ack/pg/witness.jsonl": {
+      "bytes": 254002814,
+      "sha256": "69e229cbd5d681f6070ac526e3a738e83615b105f9629faa2099d66059ac13a4"
+    },
+    "controls/kill-at-ack/pg/witness.log": {
+      "bytes": 249,
+      "sha256": "68271e0d738af8a0f2f18f36727780cbaf5c50b2476738870a604d0be8a5f8dd"
+    },
+    "controls/no-outage/equivalence.json": {
+      "bytes": 61144,
+      "sha256": "2e9be9cc77b1549ca64c3a44590a753dad7e1e287e7d2a2b03edbaa863f39536"
+    },
+    "controls/no-outage/kafka/arm.json": {
+      "bytes": 100667,
+      "sha256": "dac47f78cff06463c745a51698bf5492eeb5b8ab574731bffaac7dc20b7154ef"
+    },
+    "controls/no-outage/kafka/arrivals.json": {
+      "bytes": 556592,
+      "sha256": "f046425c38ae0d2a89a2ef7a7362500c2cc784ec8f474ac16f9e77d2d7431abe"
+    },
+    "controls/no-outage/kafka/checker-evidence.json": {
+      "bytes": 292399,
+      "sha256": "33fa6c03cccde252596d10ab2dba76d9dd21eec2a776f9087c993d0bfe2d36b7"
+    },
+    "controls/no-outage/kafka/checker-live.json": {
+      "bytes": 8753305,
+      "sha256": "53455757af22618301eb26de59c3334273f4ee8316610b8d6efd2db4e4590c87"
+    },
+    "controls/no-outage/kafka/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/kafka/checker-offline.json": {
+      "bytes": 8728087,
+      "sha256": "3f050672f259ddaec68ca11cdc9770d250f68b8ed8562c51874aadbfd49542af"
+    },
+    "controls/no-outage/kafka/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/kafka/checker-replay.json": {
+      "bytes": 153,
+      "sha256": "ad15aaf9e87a2af9c13526aaf292561841a4bf2840a96d63072c28224d7e3164"
+    },
+    "controls/no-outage/kafka/checker-snapshot.json": {
+      "bytes": 8659753,
+      "sha256": "4fea09974cf85d2c02e8e91adf1c836f5b5ab4bde22fb656a081fef54dd8ad52"
+    },
+    "controls/no-outage/kafka/clock.json": {
+      "bytes": 482,
+      "sha256": "728ab559a4a655084a3b2252d335c74d2e6256d3dfdbb8fd63509d8e837427d5"
+    },
+    "controls/no-outage/kafka/close-cut.json": {
+      "bytes": 4814515,
+      "sha256": "b39996cc6f1cc6362c211553bb0ae1e46ee054e589a767a11144a0f9dfdf2e79"
+    },
+    "controls/no-outage/kafka/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "controls/no-outage/kafka/consumer-01.jsonl": {
+      "bytes": 2135551,
+      "sha256": "5a5806b28d236c4a8ba7e3cda23a9f11e4ebd87fba9dfebd4b9c13beeb00b2cd"
+    },
+    "controls/no-outage/kafka/consumer-23.jsonl": {
+      "bytes": 2120699,
+      "sha256": "552d3f3390bcd895a31f0b5f069676959caae9a46b2737920f376f904d4fdae7"
+    },
+    "controls/no-outage/kafka/dispatch.jsonl": {
+      "bytes": 746062,
+      "sha256": "ded5b5acd0fcfe963a9f0281111c0ab78d7478fec40f09920a439d4d714a5473"
+    },
+    "controls/no-outage/kafka/effective-settings.json": {
+      "bytes": 27263,
+      "sha256": "9819791c77c6bb6d3510e8da7ffd2fe4018a9f75398d1a4e922c51ef1ebb74cf"
+    },
+    "controls/no-outage/kafka/event.jsonl": {
+      "bytes": 6735490,
+      "sha256": "2b2f874201d4192f8c505a56ba05547dd2ff8fb299673395b584a9fee44a7561"
+    },
+    "controls/no-outage/kafka/infrastructure.json": {
+      "bytes": 5370,
+      "sha256": "b100dada8da828b1ac0752e456e6f3b0fcdf8505988a9f029a3fd227698092b4"
+    },
+    "controls/no-outage/kafka/initial-ready.json": {
+      "bytes": 2343,
+      "sha256": "9848274b398c57ba0a4f0c7cd62af0755c260d019d7338d02b5fea6dd0435a80"
+    },
+    "controls/no-outage/kafka/invocations.json": {
+      "bytes": 664503,
+      "sha256": "bbb201cd8d56946fdc073f28fe52debff630fac937a27c487da366c8fffc6146"
+    },
+    "controls/no-outage/kafka/j6-verdict.json": {
+      "bytes": 299474,
+      "sha256": "b9153ce551c795141782956b7cb05aab29a88a7e9a63b09b0a74c8e983690e00"
+    },
+    "controls/no-outage/kafka/overlay.json": {
+      "bytes": 53016,
+      "sha256": "b26844917791c6ff7273f456cc1f729a6f6899da0e7ae70cfa17556cc77271de"
+    },
+    "controls/no-outage/kafka/paired-pre-sender.json": {
+      "bytes": 60808,
+      "sha256": "d14694a627c8e2aeb6dde4a20cfe67e537add960373d0fc2aac91b4fd4138681"
+    },
+    "controls/no-outage/kafka/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "fee19cbd175ce14ab4865c7039050de98b284434920329b1ed6770f4fe8b045d"
+    },
+    "controls/no-outage/kafka/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "8fa3a23f7aac691f97d033be459c89d95c378468cf99ecfa27b2a5b9386efec7"
+    },
+    "controls/no-outage/kafka/reset.json": {
+      "bytes": 2017,
+      "sha256": "a04609e7d9dd76c737b41bb50848d161a16164fbe2454419c442d6ac034f37ae"
+    },
+    "controls/no-outage/kafka/restart-cut.json": {
+      "bytes": 4814519,
+      "sha256": "69ecdfdf123579784d40da8c7a167ae816e913097def016383b8d6e71a0c5e2d"
+    },
+    "controls/no-outage/kafka/samples.jsonl": {
+      "bytes": 9030186,
+      "sha256": "842a7706b716ed2a2e31f313b4061766edd6161c6100e660e32144163e35590c"
+    },
+    "controls/no-outage/kafka/schedule.json": {
+      "bytes": 520,
+      "sha256": "f24f0444de523f5048d48416558ba1a3123b46c86be6f6e47d7b5fe6bedf604b"
+    },
+    "controls/no-outage/kafka/sender.log": {
+      "bytes": 317,
+      "sha256": "8809e47979a4be02789679986f1b5605ff45cd29743ae0210d275d81da77ae16"
+    },
+    "controls/no-outage/kafka/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/kafka/task.jsonl": {
+      "bytes": 3383484,
+      "sha256": "b8da0b76af7be81b250cc63d1835a84e7eb5f5da5be6be529c4aa19e78dc565a"
+    },
+    "controls/no-outage/kafka/warmup-cut.json": {
+      "bytes": 2755819,
+      "sha256": "1a4c7f01a45001bc1acf4a9dca50e04a77508f032d399621b40d6908c0d45b4e"
+    },
+    "controls/no-outage/kafka/witness-forward.log": {
+      "bytes": 22966,
+      "sha256": "30b9365f0ab8568f427d143cafa52c56ab1b98ce9f5b5d33dc5793f26218299e"
+    },
+    "controls/no-outage/kafka/witness.jsonl": {
+      "bytes": 459679673,
+      "sha256": "96d0fb0a7b6a1e3d63a676edd62f47f63fc40192221a9d1822b5edc30af4f174"
+    },
+    "controls/no-outage/kafka/witness.log": {
+      "bytes": 249,
+      "sha256": "2450b049eb5f0ec1e353bf07b5204a383420539891b6646e7a862dec306428b9"
+    },
+    "controls/no-outage/pg/arm.json": {
+      "bytes": 100662,
+      "sha256": "58f7b9ce736899415fcb93890faafe3e2e95a3591e9ab2ddc98a735f8e689fa9"
+    },
+    "controls/no-outage/pg/arrivals.json": {
+      "bytes": 556588,
+      "sha256": "6044432c54a18b027bcc8dc6cbbb3494dff559c87f1619199ea470a02eb042ed"
+    },
+    "controls/no-outage/pg/checker-evidence.json": {
+      "bytes": 292399,
+      "sha256": "580715b39a0228f22fa7c626291c7c6b36d1990758e3a6f85ab7f47d7087d08a"
+    },
+    "controls/no-outage/pg/checker-live.json": {
+      "bytes": 8753274,
+      "sha256": "84039453bc4b71959680132693221e78dee5b6a0ef43c575dc5554ecd4d1dd89"
+    },
+    "controls/no-outage/pg/checker-live.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/pg/checker-offline.json": {
+      "bytes": 8728048,
+      "sha256": "f3cc4a860667b80f10492150a8543f178799c080d8fc7d3c55260bd72d30cb1f"
+    },
+    "controls/no-outage/pg/checker-offline.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/pg/checker-replay.json": {
+      "bytes": 153,
+      "sha256": "ad15aaf9e87a2af9c13526aaf292561841a4bf2840a96d63072c28224d7e3164"
+    },
+    "controls/no-outage/pg/checker-snapshot.json": {
+      "bytes": 8659722,
+      "sha256": "61832b5ef7b0efaf8764636f910685cb163e4f3f57c25e645fb372deb4a83578"
+    },
+    "controls/no-outage/pg/clock.json": {
+      "bytes": 482,
+      "sha256": "bf4f24f8a6fd84b3004456519de0a92b0ba59dbe55dc35a2a82ca93c6afa8847"
+    },
+    "controls/no-outage/pg/close-cut.json": {
+      "bytes": 4685203,
+      "sha256": "46e52026e4aee9197a2e54509509295c3bde0fa6de7be930a9f3cba468e16436"
+    },
+    "controls/no-outage/pg/connection-budget.json": {
+      "bytes": 349,
+      "sha256": "09b87f7316dc7c88fec377709356c96eec3c09921174a34dafa4946075292b8e"
+    },
+    "controls/no-outage/pg/consumer-01.jsonl": {
+      "bytes": 1391264,
+      "sha256": "ebaec2a01d20860fd9212caba9289cf8b2b9c5e870f011d71bf735a84f619640"
+    },
+    "controls/no-outage/pg/consumer-23.jsonl": {
+      "bytes": 1217356,
+      "sha256": "73231a460382d9060b56c3a11a94f8db1ee860c026f558c73d3bf719b69c8cfb"
+    },
+    "controls/no-outage/pg/dispatch.jsonl": {
+      "bytes": 746062,
+      "sha256": "9152f1bde135118f536cf86587232f17d130eda824496a6d4b226ca4227be274"
+    },
+    "controls/no-outage/pg/effective-settings.json": {
+      "bytes": 26870,
+      "sha256": "feeaf79cfe2f42a465c8e83a947519d764dca46132f8b8f3b0bbc23b929c1013"
+    },
+    "controls/no-outage/pg/event.jsonl": {
+      "bytes": 6736186,
+      "sha256": "fe80541fa5e0479b032d0da5dd255dcf187fc23f1410e17fd6fe703245275f11"
+    },
+    "controls/no-outage/pg/infrastructure.json": {
+      "bytes": 5370,
+      "sha256": "86a11ddcbba42c208ceb3cc88cacd1b7462ef29d8d99725a450baeca80c5dd2f"
+    },
+    "controls/no-outage/pg/initial-ready.json": {
+      "bytes": 2638,
+      "sha256": "480529eecc4efae6d5081c96166a2bfffcb136767982d3fbe1c1749aae2746fe"
+    },
+    "controls/no-outage/pg/invocations.json": {
+      "bytes": 664503,
+      "sha256": "ac1a93c95a9135528a23a491be6b4e9173a688ea4443704593d43296a468e8c0"
+    },
+    "controls/no-outage/pg/j6-verdict.json": {
+      "bytes": 299468,
+      "sha256": "5f1553945266d826e31b23b0313bffd4abf829f3397793891f7b729b0f4b0628"
+    },
+    "controls/no-outage/pg/overlay.json": {
+      "bytes": 55292,
+      "sha256": "d046d35df7226d7c16b00b46056a5c0a2f3f228eeb8f4477dc04693d5299b166"
+    },
+    "controls/no-outage/pg/pre-sender.json": {
+      "bytes": 6889,
+      "sha256": "fee19cbd175ce14ab4865c7039050de98b284434920329b1ed6770f4fe8b045d"
+    },
+    "controls/no-outage/pg/precommit-plan.json": {
+      "bytes": 239,
+      "sha256": "d4e039512ed6fed9cb93025192fb85900ea76d04086786f3810f0810deef8d54"
+    },
+    "controls/no-outage/pg/reset.json": {
+      "bytes": 1984,
+      "sha256": "fd98c9e5a85ac2daa1f7b8ef609cc79921526ca2ff1a12a3b4bd50cf4877ec67"
+    },
+    "controls/no-outage/pg/restart-cut.json": {
+      "bytes": 4685208,
+      "sha256": "d9908b141f1beae50f83004c2a5d84e3c81aac6f9011a3c6fc33a0fd5c35701b"
+    },
+    "controls/no-outage/pg/samples.jsonl": {
+      "bytes": 9026804,
+      "sha256": "eab7adb10d3218193ebb6c9183d9fdc4edf276b07a14c0c2ea5f9cdf0a4be48c"
+    },
+    "controls/no-outage/pg/schedule.json": {
+      "bytes": 520,
+      "sha256": "3baa1a3dbdc6f24da703510a316f19e06f91cbee92c99fcceab84cd2ffdabd18"
+    },
+    "controls/no-outage/pg/sender.log": {
+      "bytes": 317,
+      "sha256": "5339a5d2faffe40ef413a2004885e3c7af6ddb03294e4ae27f6a595272ed2b20"
+    },
+    "controls/no-outage/pg/sender.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "controls/no-outage/pg/task.jsonl": {
+      "bytes": 3383542,
+      "sha256": "99e9e8dd952d69102980d28ed7c95219e7aca763e5d46c2d785c80e82790aa19"
+    },
+    "controls/no-outage/pg/warmup-cut.json": {
+      "bytes": 2717300,
+      "sha256": "6ccd320b6d2f29c50d43691eabec6c20631e9640e7dd5ed85c0cd3d5f94ba139"
+    },
+    "controls/no-outage/pg/witness-forward.log": {
+      "bytes": 23176,
+      "sha256": "fb782fc28093c520ac1b80430b078e9a4e6bd3e1b889de76971014fb5d17a178"
+    },
+    "controls/no-outage/pg/witness.jsonl": {
+      "bytes": 459456570,
+      "sha256": "0f7d8312e56d126559fdd4e8721c0b4300ee8ff8db226390da60c1dd52fd7191"
+    },
+    "controls/no-outage/pg/witness.log": {
+      "bytes": 249,
+      "sha256": "3c145080c33f13c29852e546549411ccbd04164a0f919d86a2f1d7efefa968fb"
+    },
+    "forecast-before-final.json": {
+      "bytes": 272,
+      "sha256": "205a677433841ce6b87eca22bb2b79fb73effabb7a7f57aab930a4f8f3f1ca0d"
+    },
+    "forecast-before-setup.json": {
+      "bytes": 270,
+      "sha256": "7cbd044c44952e1eaaebb1d5dc801e0abf6d8cfb6c088714aea00152b64ff341"
+    },
+    "forecast-j6-091d6d002cc5d8544c1e5f282718216a.json": {
+      "bytes": 271,
+      "sha256": "951683d06685bccb18a7052760b01b67d01bb324370b6b562ed178420c3daf8f"
+    },
+    "forecast-j6-508fcf117f12ec32bc003a8339f5555f.json": {
+      "bytes": 271,
+      "sha256": "13e828e031fe9ce8a0f0d36454a8fcd678de2894ed521671f8fa8f4bd507fa2a"
+    },
+    "forecast-j6-7926796e4b6b11cd41a96031d5bfcf0c.json": {
+      "bytes": 271,
+      "sha256": "a14d98c6c4dfac8611c7839bc1bb2eff06a3bf25897ca6be0a8b241275e4d661"
+    },
+    "forecast-j6-a085e75b27305e90ae3befb2881f3796.json": {
+      "bytes": 272,
+      "sha256": "970ac1fa34543de2bf006a9c15b2ba6a07fcf2c212fe4cb9edaf709fcaf063d8"
+    },
+    "identity-precommit.json": {
+      "bytes": 2324,
+      "sha256": "8ec494deb22b778da7c93e3c6256b55b962d98f44a6b902ad98eb7cb2a3838a6"
+    },
+    "identity-precommit.sha256": {
+      "bytes": 90,
+      "sha256": "cdf357c1fed4316564ad245e4b2d8164967466587dfca319cecff859a8086882"
+    },
+    "image-build.json": {
+      "bytes": 80618,
+      "sha256": "5535268dbb8dfaedad9988e4e11e98ecf7025c184b1065a927a651680fcf7209"
+    },
+    "image-inventory.json": {
+      "bytes": 13912,
+      "sha256": "3d1e89afedd0ca61e21651aba5c23262a9b56cb3c35ff973a760ee714710e71b"
+    },
+    "paired-summary.json": {
+      "bytes": 466782,
+      "sha256": "a93bfb9e7f12fc783ed2d50fa2d01c1d6a928286213ac00b0e3991d5f854065f"
+    },
+    "results.md": {
+      "bytes": 1216,
+      "sha256": "7ecbda204f8e81546143a4cc9fbb4dd6673cca68c97fae58195f7fbf4a39ee1b"
+    }
+  },
+  "schema": "j6.index.v1"
+}

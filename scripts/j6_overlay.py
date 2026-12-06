@@ -22,7 +22,8 @@ CONSUMERS = ("consumer-01", "consumer-23")
 LANES = {lane: (lane // 2, CONSUMERS[lane // 4]) for lane in range(8)}
 PORTS = {"api": 8080, "worker-control": 8080, "consumer": 8081, "witness": 8082}
 FIXTURE = ROOT / "deploy/k8s/tools.lock.json"
-CHECKER = ROOT / "experiments/portfolio/load-envelope/checker.lock.json"
+# Amendment 3: J6 runs its own checker lock; the J2 lock stays J2 evidence.
+CHECKER = ROOT / "deploy/j6/checker.lock.json"
 RUNTIME = ("100m", "64Mi", "1000m", "256Mi")
 WORKER = ("200m", "128Mi", "1000m", "512Mi")
 OBSERVER = ("100m", "512Mi", "1000m", "2Gi")

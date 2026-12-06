@@ -1,0 +1,1624 @@
+{
+  "arms": {
+    "kafka": {
+      "arm": "kafka",
+      "execution_id": "j6-508fcf117f12ec32bc003a8339f5555f",
+      "observations": {
+        "broker": {
+          "cleanup_policy": "delete",
+          "healthy": true,
+          "partitions": 8,
+          "replication_factor": 1,
+          "retention_bytes": -1,
+          "retention_ms": 86400000
+        },
+        "checker_sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
+        "instrumentation": {
+          "j6_stage_trace": true,
+          "sample_gap_max_seconds": 5,
+          "sample_seconds": 1,
+          "witness_pool": 1,
+          "witness_statement_timeout_ms": 2000
+        },
+        "migration_inventory": [
+          {
+            "path": "migrations/000001_bootstrap.up.sql",
+            "sha256": "1a11c21197a529302a78feab77ba7f0210c4655aa2e005ab7e6019c08871370b",
+            "version": 1
+          },
+          {
+            "path": "migrations/000002_durable_state.up.sql",
+            "sha256": "6e6086e06e9b65fc2cbca62325be423b9e86c10290a5be64b89ca04bce1d459d",
+            "version": 2
+          },
+          {
+            "path": "migrations/000003_dur005_integrity.up.sql",
+            "sha256": "0bd99e0e730e50fb1c11e9dd477ef47e2d7b30196b5b0a5ebe25d3f8b5121441",
+            "version": 3
+          },
+          {
+            "path": "migrations/000004_dur007_timers.up.sql",
+            "sha256": "8ffbdf9e0608fc275d25bb444a6b5ca69ea9e817a76546fb6a3e545117519cbf",
+            "version": 4
+          },
+          {
+            "path": "migrations/000005_dur007_timer_state.up.sql",
+            "sha256": "f5bf419be9057820d166f40ceb84eb205d4bb98d1fae2f9dc5525010e21c857c",
+            "version": 5
+          },
+          {
+            "path": "migrations/000006_m3_transport.up.sql",
+            "sha256": "7d3a4923cd65f3d83623fbf175261d20ced631f3531666697a932b7e238be2dd",
+            "version": 6
+          },
+          {
+            "path": "migrations/000007_m3_inbox_cleanup.up.sql",
+            "sha256": "8a7717f2b1c1e20fef138dd800d88c7db6764ddb60a05c820f47e6a9f96bf8d6",
+            "version": 7
+          },
+          {
+            "path": "migrations/000008_m3_transport_quarantine.up.sql",
+            "sha256": "dbca7e592e547531fe4dfd4106748386fb37be810c35a883791a6d40342d85d9",
+            "version": 8
+          },
+          {
+            "path": "migrations/000009_m3_poison_reconciliation.up.sql",
+            "sha256": "2d98b7808da26537e15829d5ff8b0af6a1d5300e2d91c7e79c0844051cf69200",
+            "version": 9
+          },
+          {
+            "path": "migrations/000010_m4_recovery_effects_approvals.up.sql",
+            "sha256": "32139ade1f3ba28abc885d78a4745c4f33acf4ae6151785505d74892d32ff02c",
+            "version": 10
+          },
+          {
+            "path": "migrations/000011_m4_effect_resolution_audit.up.sql",
+            "sha256": "a30c462632dff3570ffb771397c353dd466fe661b1915969ea717d301ff6f86b",
+            "version": 11
+          },
+          {
+            "path": "migrations/000012_m4_effect_service_schema.up.sql",
+            "sha256": "b7299f8fcdba905d79bbad8d743f30a82df12069f51ff378238d211bc2091bcb",
+            "version": 12
+          },
+          {
+            "path": "migrations/000013_m4_effect_grant_binding.up.sql",
+            "sha256": "f78aa99e3480f84bb769bf6818e021fb2038123f6ed2b1829d8c6c1b52384edc",
+            "version": 13
+          },
+          {
+            "path": "migrations/000014_m6_incident_source_corpus.up.sql",
+            "sha256": "6359b72ca1c0305eb0f5c886ed9fecb2c44865a7633373984a79c0fb67f2ea1f",
+            "version": 14
+          },
+          {
+            "path": "migrations/000015_dur048_trace_context.up.sql",
+            "sha256": "dc081f3d1cbd2fa15cbd7a575186b3f07229ca79d4c761f14076c19f3ad83ba1",
+            "version": 15
+          },
+          {
+            "path": "migrations/000016_dur049_lease_acquisitions.up.sql",
+            "sha256": "a0c37f7fd9abc2e2e3c6b1af87ebcc4821c3691ec053343ed8eb13ebb94de49b",
+            "version": 16
+          },
+          {
+            "path": "migrations/000017_dur050_admission.up.sql",
+            "sha256": "885dec037f32432b8586d7cf04f9c4bd8dfffdaa6c59dbfc08506f89a6566ff4",
+            "version": 17
+          },
+          {
+            "path": "migrations/000018_dur050_pg_stat_statements.up.sql",
+            "sha256": "d250b3071c4031c74b834e58a6178517c519cb5fe01b2fdba7230d37591817a1",
+            "version": 18
+          },
+          {
+            "path": "migrations/000019_k2_demand.up.sql",
+            "sha256": "083a40f9d7805307d93ab31e251a063d5db9ef63ce02c7a330cd4fe599f6abab",
+            "version": 19
+          },
+          {
+            "path": "migrations/000020_k4_audit.up.sql",
+            "sha256": "e6991a9a480a97a97e994804db1c4bcf7c5258c3607ae9fff84723d6dbb308fd",
+            "version": 20
+          },
+          {
+            "path": "migrations/000021_k4_claim_audit.up.sql",
+            "sha256": "c20f8942f56910be87fa9b93885918705f435978db95f94f3d8168fb311ed242",
+            "version": 21
+          },
+          {
+            "path": "migrations/000022_k6_authorization.up.sql",
+            "sha256": "6316bbad0e97a6c953c958bf86c6691676493aacbc16fab6c0650d988fada3c0",
+            "version": 22
+          },
+          {
+            "path": "migrations/000023_k6_dispatch.up.sql",
+            "sha256": "7e7b20c8a40d4030c5bbce167489907cb969353cb5d3edd84eba1461ac26c89b",
+            "version": 23
+          },
+          {
+            "path": "migrations/000027_lease_nonce.up.sql",
+            "sha256": "22513d18fa0820747cbcaab6db6df2b040bf687ba1b15219c85b1e60f5dcb41a",
+            "version": 27
+          },
+          {
+            "path": "migrations/j6/000059_j6_claim_witnesses.up.sql",
+            "sha256": "3717da9c8d749465436d14ae2ecd4f01e733367c329430cf1621a464b2fe46cc",
+            "version": 59
+          }
+        ],
+        "node_class": "kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f",
+        "overlay_sha256": "eeeebca748081afaa9b977e8ab0abf0ead2a2874540374a945555e1234839f76",
+        "postgres": {
+          "fsync": "on",
+          "full_page_writes": "on",
+          "synchronous_commit": "on"
+        },
+        "runner_class": "ubuntu-24.04",
+        "schema": "engine"
+      },
+      "roles": {
+        "api": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "56811c60-7771-4e96-ab76-13aa2ee9db35",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "c344d156-a9a4-4db5-a31c-e29d7f065e67",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "checker": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [],
+            "pod_uid": "58f07d92-e17a-4a97-940f-7407af0be871",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "2Gi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "512Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "consumer": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [
+              {
+                "component": "consumer",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "activity": "pure.echo/v1",
+                  "adapter": "kafka-static",
+                  "auto_commit": false,
+                  "claim_before_ack": true,
+                  "fetch_max_bytes": 1048576,
+                  "fetch_max_wait_ms": 100,
+                  "fetch_min_bytes": 1,
+                  "heartbeat_ms": 5000,
+                  "in_flight_per_slot": 1,
+                  "queue": 0,
+                  "slots": [
+                    0,
+                    1
+                  ]
+                }
+              }
+            ],
+            "pod_uid": "7f67e386-aa69-49ff-b333-bfe14c089a6d",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": "0,1",
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": "kafka",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [
+              {
+                "component": "consumer",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "activity": "pure.echo/v1",
+                  "adapter": "kafka-static",
+                  "auto_commit": false,
+                  "claim_before_ack": true,
+                  "fetch_max_bytes": 1048576,
+                  "fetch_max_wait_ms": 100,
+                  "fetch_min_bytes": 1,
+                  "heartbeat_ms": 5000,
+                  "in_flight_per_slot": 1,
+                  "queue": 0,
+                  "slots": [
+                    2,
+                    3
+                  ]
+                }
+              }
+            ],
+            "pod_uid": "93be4d21-37e4-4934-b53a-4f8a51738deb",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": "2,3",
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": "kafka",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "event": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "relay",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "acks": -1,
+                  "async": false,
+                  "batch_size": 10,
+                  "batch_timeout_ms": 10,
+                  "broker": "kafka",
+                  "claim_lease_ms": 60000,
+                  "continue": "err_nil_and_full_batch_and_zero_failures",
+                  "full_batch_loop": true,
+                  "partition_id": null,
+                  "poll_ms": 1000,
+                  "retry_ms": 1000,
+                  "selection": "created_at,event_id",
+                  "serial": true,
+                  "task_sort": false,
+                  "topic": "durable-agent.events.v1",
+                  "trace": true,
+                  "wake_sources": [
+                    "postgres_notify:durable_agent_outbox",
+                    "ticker"
+                  ],
+                  "write_attempts": 1
+                },
+                "time": "2026-12-06T12:37:20.274053808Z"
+              }
+            ],
+            "pod_uid": "0bdabaa2-3888-4f11-bd22-3ef61068e065",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": "event",
+              "RUNTIME_J6_TASK_TRANSPORT": "kafka",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": "1",
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "kafka": [
+          {
+            "image": "apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+            "image_id": "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+            "logs": [],
+            "pod_uid": "029fd3bfed21d944e19771f7f62eff4f72edb0639fa1fac9ef4668536228c901",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "2Gi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "2Gi"
+              }
+            },
+            "restart_count": 0,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "postgres": [
+          {
+            "image": "postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
+            "image_id": "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
+            "logs": [],
+            "pod_uid": "fc00a80c1894323cbccc40497ff997f5fcf92f13ffe0e92536cdd06a6fda5859",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "1Gi"
+              }
+            },
+            "restart_count": 0,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "scheduler": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "scheduler",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "dispatch_lease_ms": 30000,
+                  "iteration_ms": 5000,
+                  "ownership_lease_ms": 15000,
+                  "ownership_partitions": 16,
+                  "page_size": 100,
+                  "scan_ms": 500,
+                  "scan_rule": "namespace:keyset/workflow_id:active_or_pending_wakeup_or_cancel",
+                  "timeout_retry": false,
+                  "waiting_approval": false,
+                  "wake_sources": [
+                    "ticker",
+                    "kafka_event_ingestor"
+                  ]
+                },
+                "time": "2026-12-06T12:37:20.130105685Z"
+              }
+            ],
+            "pod_uid": "d768a4df-a52e-45f5-bca8-655003feea80",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "scheduler",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "dispatch_lease_ms": 30000,
+                  "iteration_ms": 5000,
+                  "ownership_lease_ms": 15000,
+                  "ownership_partitions": 16,
+                  "page_size": 100,
+                  "scan_ms": 500,
+                  "scan_rule": "namespace:keyset/workflow_id:active_or_pending_wakeup_or_cancel",
+                  "timeout_retry": false,
+                  "waiting_approval": false,
+                  "wake_sources": [
+                    "ticker",
+                    "kafka_event_ingestor"
+                  ]
+                },
+                "time": "2026-12-06T12:37:20.566171198Z"
+              }
+            ],
+            "pod_uid": "129d4e69-ed5e-49d8-9e1c-878312778632",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "sender": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [],
+            "pod_uid": "41f68a5e-5e6d-4698-a5c5-88c3eadd9ea4",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "task": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "relay",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "acks": -1,
+                  "async": false,
+                  "batch_size": 10,
+                  "batch_timeout_ms": 10,
+                  "broker": "kafka",
+                  "claim_lease_ms": 60000,
+                  "continue": "err_nil_and_full_batch_and_zero_failures",
+                  "full_batch_loop": true,
+                  "partition_id": null,
+                  "poll_ms": 1000,
+                  "retry_ms": 1000,
+                  "selection": "created_at,event_id",
+                  "serial": true,
+                  "task_sort": true,
+                  "topic": "durable-agent.tasks.v1",
+                  "trace": true,
+                  "wake_sources": [
+                    "postgres_notify:durable_agent_outbox",
+                    "ticker"
+                  ],
+                  "write_attempts": 1
+                },
+                "time": "2026-12-06T12:37:20.640559058Z"
+              }
+            ],
+            "pod_uid": "a7f1f409-db22-4b19-9b17-f844e01670b0",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": "task",
+              "RUNTIME_J6_TASK_TRANSPORT": "kafka",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": "1",
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "witness": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "a2bc8f05-3116-4c1f-bd34-ebcc8b6e6615",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "500m",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "worker-control": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "worker-control",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "claim_lease_ms": 60000
+                },
+                "time": "2026-12-06T12:37:20.704837408Z"
+              }
+            ],
+            "pod_uid": "743c7d7f-ad76-49bb-9603-436012245f39",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "worker-control",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "claim_lease_ms": 60000
+                },
+                "time": "2026-12-06T12:37:19.930807002Z"
+              }
+            ],
+            "pod_uid": "7fb6dba4-7680-48a0-9575-da54d3fc2d59",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ]
+      }
+    },
+    "pg": {
+      "arm": "pg",
+      "execution_id": "j6-7926796e4b6b11cd41a96031d5bfcf0c",
+      "observations": {
+        "broker": {
+          "cleanup_policy": "delete",
+          "healthy": true,
+          "partitions": 8,
+          "replication_factor": 1,
+          "retention_bytes": -1,
+          "retention_ms": 86400000
+        },
+        "checker_sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
+        "instrumentation": {
+          "j6_stage_trace": true,
+          "sample_gap_max_seconds": 5,
+          "sample_seconds": 1,
+          "witness_pool": 1,
+          "witness_statement_timeout_ms": 2000
+        },
+        "migration_inventory": [
+          {
+            "path": "migrations/000001_bootstrap.up.sql",
+            "sha256": "1a11c21197a529302a78feab77ba7f0210c4655aa2e005ab7e6019c08871370b",
+            "version": 1
+          },
+          {
+            "path": "migrations/000002_durable_state.up.sql",
+            "sha256": "6e6086e06e9b65fc2cbca62325be423b9e86c10290a5be64b89ca04bce1d459d",
+            "version": 2
+          },
+          {
+            "path": "migrations/000003_dur005_integrity.up.sql",
+            "sha256": "0bd99e0e730e50fb1c11e9dd477ef47e2d7b30196b5b0a5ebe25d3f8b5121441",
+            "version": 3
+          },
+          {
+            "path": "migrations/000004_dur007_timers.up.sql",
+            "sha256": "8ffbdf9e0608fc275d25bb444a6b5ca69ea9e817a76546fb6a3e545117519cbf",
+            "version": 4
+          },
+          {
+            "path": "migrations/000005_dur007_timer_state.up.sql",
+            "sha256": "f5bf419be9057820d166f40ceb84eb205d4bb98d1fae2f9dc5525010e21c857c",
+            "version": 5
+          },
+          {
+            "path": "migrations/000006_m3_transport.up.sql",
+            "sha256": "7d3a4923cd65f3d83623fbf175261d20ced631f3531666697a932b7e238be2dd",
+            "version": 6
+          },
+          {
+            "path": "migrations/000007_m3_inbox_cleanup.up.sql",
+            "sha256": "8a7717f2b1c1e20fef138dd800d88c7db6764ddb60a05c820f47e6a9f96bf8d6",
+            "version": 7
+          },
+          {
+            "path": "migrations/000008_m3_transport_quarantine.up.sql",
+            "sha256": "dbca7e592e547531fe4dfd4106748386fb37be810c35a883791a6d40342d85d9",
+            "version": 8
+          },
+          {
+            "path": "migrations/000009_m3_poison_reconciliation.up.sql",
+            "sha256": "2d98b7808da26537e15829d5ff8b0af6a1d5300e2d91c7e79c0844051cf69200",
+            "version": 9
+          },
+          {
+            "path": "migrations/000010_m4_recovery_effects_approvals.up.sql",
+            "sha256": "32139ade1f3ba28abc885d78a4745c4f33acf4ae6151785505d74892d32ff02c",
+            "version": 10
+          },
+          {
+            "path": "migrations/000011_m4_effect_resolution_audit.up.sql",
+            "sha256": "a30c462632dff3570ffb771397c353dd466fe661b1915969ea717d301ff6f86b",
+            "version": 11
+          },
+          {
+            "path": "migrations/000012_m4_effect_service_schema.up.sql",
+            "sha256": "b7299f8fcdba905d79bbad8d743f30a82df12069f51ff378238d211bc2091bcb",
+            "version": 12
+          },
+          {
+            "path": "migrations/000013_m4_effect_grant_binding.up.sql",
+            "sha256": "f78aa99e3480f84bb769bf6818e021fb2038123f6ed2b1829d8c6c1b52384edc",
+            "version": 13
+          },
+          {
+            "path": "migrations/000014_m6_incident_source_corpus.up.sql",
+            "sha256": "6359b72ca1c0305eb0f5c886ed9fecb2c44865a7633373984a79c0fb67f2ea1f",
+            "version": 14
+          },
+          {
+            "path": "migrations/000015_dur048_trace_context.up.sql",
+            "sha256": "dc081f3d1cbd2fa15cbd7a575186b3f07229ca79d4c761f14076c19f3ad83ba1",
+            "version": 15
+          },
+          {
+            "path": "migrations/000016_dur049_lease_acquisitions.up.sql",
+            "sha256": "a0c37f7fd9abc2e2e3c6b1af87ebcc4821c3691ec053343ed8eb13ebb94de49b",
+            "version": 16
+          },
+          {
+            "path": "migrations/000017_dur050_admission.up.sql",
+            "sha256": "885dec037f32432b8586d7cf04f9c4bd8dfffdaa6c59dbfc08506f89a6566ff4",
+            "version": 17
+          },
+          {
+            "path": "migrations/000018_dur050_pg_stat_statements.up.sql",
+            "sha256": "d250b3071c4031c74b834e58a6178517c519cb5fe01b2fdba7230d37591817a1",
+            "version": 18
+          },
+          {
+            "path": "migrations/000019_k2_demand.up.sql",
+            "sha256": "083a40f9d7805307d93ab31e251a063d5db9ef63ce02c7a330cd4fe599f6abab",
+            "version": 19
+          },
+          {
+            "path": "migrations/000020_k4_audit.up.sql",
+            "sha256": "e6991a9a480a97a97e994804db1c4bcf7c5258c3607ae9fff84723d6dbb308fd",
+            "version": 20
+          },
+          {
+            "path": "migrations/000021_k4_claim_audit.up.sql",
+            "sha256": "c20f8942f56910be87fa9b93885918705f435978db95f94f3d8168fb311ed242",
+            "version": 21
+          },
+          {
+            "path": "migrations/000022_k6_authorization.up.sql",
+            "sha256": "6316bbad0e97a6c953c958bf86c6691676493aacbc16fab6c0650d988fada3c0",
+            "version": 22
+          },
+          {
+            "path": "migrations/000023_k6_dispatch.up.sql",
+            "sha256": "7e7b20c8a40d4030c5bbce167489907cb969353cb5d3edd84eba1461ac26c89b",
+            "version": 23
+          },
+          {
+            "path": "migrations/000027_lease_nonce.up.sql",
+            "sha256": "22513d18fa0820747cbcaab6db6df2b040bf687ba1b15219c85b1e60f5dcb41a",
+            "version": 27
+          },
+          {
+            "path": "migrations/j6/000059_j6_claim_witnesses.up.sql",
+            "sha256": "3717da9c8d749465436d14ae2ecd4f01e733367c329430cf1621a464b2fe46cc",
+            "version": 59
+          }
+        ],
+        "node_class": "kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f",
+        "overlay_sha256": "eeeebca748081afaa9b977e8ab0abf0ead2a2874540374a945555e1234839f76",
+        "postgres": {
+          "fsync": "on",
+          "full_page_writes": "on",
+          "synchronous_commit": "on"
+        },
+        "runner_class": "ubuntu-24.04",
+        "schema": "engine"
+      },
+      "roles": {
+        "api": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "f0ca4950-3b72-49d1-872b-c82c76de0407",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "0deccd63-d948-431b-89c0-41de02933c30",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "checker": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [],
+            "pod_uid": "42b4f101-661f-49bb-a8b4-b271e81a22ba",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "2Gi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "512Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "consumer": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [
+              {
+                "component": "consumer",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "activity": "pure.echo/v1",
+                  "adapter": "pg-direct",
+                  "claim_before_ack": true,
+                  "heartbeat_ms": 5000,
+                  "in_flight_per_slot": 1,
+                  "queue": 0,
+                  "slots": [
+                    0,
+                    1
+                  ]
+                }
+              }
+            ],
+            "pod_uid": "18cdc04f-5380-4e2b-999e-70f5b66615a5",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": "0,1",
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": "pg",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [
+              {
+                "component": "consumer",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "activity": "pure.echo/v1",
+                  "adapter": "pg-direct",
+                  "claim_before_ack": true,
+                  "heartbeat_ms": 5000,
+                  "in_flight_per_slot": 1,
+                  "queue": 0,
+                  "slots": [
+                    2,
+                    3
+                  ]
+                }
+              }
+            ],
+            "pod_uid": "ccb4bf78-a06c-4876-b17f-6ef37d4c2fde",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": "2,3",
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": "pg",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "event": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "relay",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "acks": -1,
+                  "async": false,
+                  "batch_size": 10,
+                  "batch_timeout_ms": 10,
+                  "broker": "kafka",
+                  "claim_lease_ms": 60000,
+                  "continue": "err_nil_and_full_batch_and_zero_failures",
+                  "full_batch_loop": true,
+                  "partition_id": null,
+                  "poll_ms": 1000,
+                  "retry_ms": 1000,
+                  "selection": "created_at,event_id",
+                  "serial": true,
+                  "task_sort": false,
+                  "topic": "durable-agent.events.v1",
+                  "trace": true,
+                  "wake_sources": [
+                    "postgres_notify:durable_agent_outbox",
+                    "ticker"
+                  ],
+                  "write_attempts": 1
+                },
+                "time": "2026-12-06T12:31:35.866207939Z"
+              }
+            ],
+            "pod_uid": "842b3a85-9f21-495c-aa84-f5493ecbfa80",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": "event",
+              "RUNTIME_J6_TASK_TRANSPORT": "pg",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": "1",
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "kafka": [
+          {
+            "image": "apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+            "image_id": "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+            "logs": [],
+            "pod_uid": "9d1dfb5814e273cd663ccdbcdc55eac290d84af83f702dcedcb74326ddeb232d",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "2Gi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "2Gi"
+              }
+            },
+            "restart_count": 0,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "postgres": [
+          {
+            "image": "postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
+            "image_id": "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
+            "logs": [],
+            "pod_uid": "fc00a80c1894323cbccc40497ff997f5fcf92f13ffe0e92536cdd06a6fda5859",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "1Gi"
+              }
+            },
+            "restart_count": 0,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "scheduler": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "scheduler",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "dispatch_lease_ms": 30000,
+                  "iteration_ms": 5000,
+                  "ownership_lease_ms": 15000,
+                  "ownership_partitions": 16,
+                  "page_size": 100,
+                  "scan_ms": 500,
+                  "scan_rule": "namespace:keyset/workflow_id:active_or_pending_wakeup_or_cancel",
+                  "timeout_retry": false,
+                  "waiting_approval": false,
+                  "wake_sources": [
+                    "ticker",
+                    "kafka_event_ingestor"
+                  ]
+                },
+                "time": "2026-12-06T12:31:35.171739843Z"
+              }
+            ],
+            "pod_uid": "7662fd46-e36d-4c72-afd6-dea6d08d0371",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "scheduler",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "dispatch_lease_ms": 30000,
+                  "iteration_ms": 5000,
+                  "ownership_lease_ms": 15000,
+                  "ownership_partitions": 16,
+                  "page_size": 100,
+                  "scan_ms": 500,
+                  "scan_rule": "namespace:keyset/workflow_id:active_or_pending_wakeup_or_cancel",
+                  "timeout_retry": false,
+                  "waiting_approval": false,
+                  "wake_sources": [
+                    "ticker",
+                    "kafka_event_ingestor"
+                  ]
+                },
+                "time": "2026-12-06T12:31:35.538514793Z"
+              }
+            ],
+            "pod_uid": "18f6f68d-d4bd-4378-b8c2-09e91b448eb4",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "sender": [
+          {
+            "image": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "image_id": "localhost:5001/j6-worker@sha256:e48f4a0a09f81bf7b71620d77a6615dd3084807ccf71bcd96df4bff421c6269c",
+            "logs": [],
+            "pod_uid": "4adcc2f6-9bd9-4ee2-a2aa-c2d85c13ae98",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "task": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "relay",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "batch_size": 10,
+                  "broker": "pg",
+                  "claim_lease_ms": 60000,
+                  "continue": "err_nil_and_full_batch_and_zero_failures",
+                  "delivery_timeout_ms": 1000,
+                  "full_batch_loop": true,
+                  "partition_id": null,
+                  "poll_ms": 1000,
+                  "retry_ms": 1000,
+                  "selection": "created_at,event_id",
+                  "serial": true,
+                  "slots": 4,
+                  "task_sort": true,
+                  "topic": "durable-agent.tasks.v1",
+                  "trace": true,
+                  "wake_sources": [
+                    "postgres_notify:durable_agent_outbox",
+                    "ticker"
+                  ]
+                },
+                "time": "2026-12-06T12:31:35.89903583Z"
+              }
+            ],
+            "pod_uid": "7b67e7a6-6e8f-4f73-b4eb-4890865c0c7e",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": "task",
+              "RUNTIME_J6_TASK_TRANSPORT": "pg",
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": "1",
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "witness": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [],
+            "pod_uid": "b740bd79-c1c1-45af-a98f-9d6a28774e5f",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "500m",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": null,
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ],
+        "worker-control": [
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "worker-control",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "claim_lease_ms": 60000
+                },
+                "time": "2026-12-06T12:31:35.719388284Z"
+              }
+            ],
+            "pod_uid": "858c0d4b-9121-4e83-8788-adb5e387a000",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          },
+          {
+            "image": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "image_id": "localhost:5001/j6-runtime@sha256:93427c2183391ec7938bc5bc4c144fe0c37eb58da0371ede3e5a29672d8aee54",
+            "logs": [
+              {
+                "component": "worker-control",
+                "level": "INFO",
+                "msg": "j6 effective settings",
+                "settings": {
+                  "claim_lease_ms": 60000
+                },
+                "time": "2026-12-06T12:31:35.676852152Z"
+              }
+            ],
+            "pod_uid": "5415a79f-6fd9-4b65-a832-794f7b6c7b4a",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restart_count": 0,
+            "slot_annotation": null,
+            "switches": {
+              "DUR053_K4_CAMPAIGN": null,
+              "DUR053_K6_CAPTURE": null,
+              "RUNTIME_J6_CLAIM_BEFORE_ACK": "1",
+              "RUNTIME_J6_RELAY_SCOPE": null,
+              "RUNTIME_J6_TASK_TRANSPORT": null,
+              "RUNTIME_J9A_STAGE_TIMINGS": null,
+              "RUNTIME_RELAY_FULL_BATCH_LOOP": null,
+              "RUNTIME_SCHEDULER_HOLD_AFTER_ACQUIRE_MS": null,
+              "RUNTIME_TIMEOUT_RETRY_POLICY": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  "checked": [
+    "EQ1",
+    "EQ2-settings",
+    "EQ3",
+    "EQ4-settings",
+    "EQ9",
+    "EQ11-settings"
+  ],
+  "post_run": {
+    "checked": [
+      "EQ2-trace",
+      "EQ4-resume",
+      "EQ5",
+      "EQ6",
+      "EQ7",
+      "EQ8",
+      "EQ10",
+      "EQ11-sampling"
+    ],
+    "exempt_counts": [
+      0,
+      0
+    ],
+    "stage_residuals": {},
+    "workload_sha256": "ad0a50cd1396a8a835b3d1f14cff0fa9c1a156f3879e4d0a837890fa728594c4"
+  },
+  "run_evidence_required": [
+    "EQ2-trace",
+    "EQ4-resume",
+    "EQ5",
+    "EQ6",
+    "EQ7",
+    "EQ8",
+    "EQ10",
+    "EQ11-sampling"
+  ],
+  "schema": "j6.equivalence.v1",
+  "status": "PASS"
+}

@@ -552,7 +552,8 @@ J2 bracket uncertainty `u`.
 Every accepted work identity and durable receipt is reconciled by the
 independent checker: the J2-pinned
 [`cmd/dur049-checker`](../../../cmd/dur049-checker/main.go) at
-[`checker.lock.json`](../load-envelope/checker.lock.json), live and
+[`checker.lock.json`](../load-envelope/checker.lock.json) (Amendment 3
+replaces this pin for J6 with the J6 checker lock and its opt-in J6 mode), live and
 offline with identical verdicts, and a separate J6 verifier that joins the
 sender journal, the witnesses, the claim witness, the disposition ledger
 and checked cuts in both directions. Reconcile planned, sent, acknowledged
@@ -869,6 +870,7 @@ worker-control, scheduler, task and event relays and witness. The worker
 manifest binds the consumers and the sender and checker containers. The
 checker binary SHA-256 is
 `823646d3fbd3584b6d22d305ab7aefd4d3f74f9b4e6e12f5604b122bc7be717e`.
+Amendment 3 replaces that J6 checker pin with the J6 checker lock.
 Use the following fixture images from the tools lock.
 
 | Fixture | Immutable reference |
@@ -1037,3 +1039,164 @@ or altered file, a digest mismatch, or an arm whose workload digest differs from
 the sealed one. The Population rule to record IDs, seeds and planned byte digests
 "before dispatch" is read as: formulas and inputs before dispatch, concrete values
 sealed and hashed before the first offer. The run ID cannot be known earlier.
+
+### Amendment 3 (2026-12-06, before any J6 measurement)
+
+Claude decided the changes below on technical grounds after the unmeasured
+qualification `j6-q10` (run 47574054491) stopped on the checker, and before any
+J6 measurement dispatch. The Claude Opus 5.5 builder implemented them (builder
+and reviewer are both Claude models). After the gpt-6.2-sol cross-review
+(Round 1184, R560 to R568) and the `j6-q11` death-proof finding (R569), the
+same builder tightened 3a to 3c and added 3f, still before any measurement.
+They add no claim, rate, outage, population or cap, and no registered bound
+changes: the 60 s consumer claim lease, the 5 s activity heartbeat, the 1 s
+delivery bound, the 900 ms witness request budget and the 1 s permit client
+timeout stay as registered.
+
+**Trigger.** In `j6-q10` the replacement consumer claimed two backlog attempts
+about 40 ms after its first fetch. The witness refused both permits within
+8 ms, most likely because the API server did not yet show the new container as
+running (the refusal reason was not recorded). The worker dropped the committed
+claims. Each sat out the 60 s lease, went `TIMED_OUT` and was completed by
+attempt 2, and the pinned checker failed `claimed attempt missing invocation
+witness` for both. The end state is legitimate under D4 and D5, but the 60 s
+penalty is a harness artefact that would bias `M1` and `M2` in arm `K` only.
+
+**3a. D5 clarification: the adapter re-requests a refused permit.** For a
+`CLAIMED` disposition, when a permit try fails with a transport error (no HTTP
+response) or HTTP 409 or 503, the adapter re-requests the permit for the same
+binding and delivery ID after a 25 ms pause. Every try, the first included,
+runs against one absolute deadline, slot admission plus the registered 1 s
+delivery bound, across connect, request, headers and body: no socket phase gets
+more than the time left, and never more than the registered 1 s. A permit
+accepted at or after that deadline, or after an abort, is a failure. A retry
+starts only after a transient failure, only while the deadline still has room
+for the pause, and only before the deadline. On exhaustion, abort or any other
+failure the delivery stays unacknowledged as before and D4 reconciles it; both
+adapters handle every terminal permit failure as one error type, so the slot
+keeps running. A late or mismatched permit, a malformed or truncated body, any
+other status and a duplicate disposition are not retried. Every failed try is
+journaled as one `permit_failed` worker-ledger row with `permit_try` (1, 2,
+...), `try_start_ns`, `status` (the received HTTP status, also when the body
+read fails after it, or 0 without a response) and a reason of at most 256
+characters. A retried delivery's `permit` row also carries `permit_try`,
+`try_start_ns` and `accepted_ns`. The J6 verifier accepts `permit_failed` as
+the only repeatable delivery stage. It checks the required fields of every such
+row before any filtering, and requires: tries numbered 1 to n in ledger order,
+each row bound to the delivery's own disposition binding, admission worker and
+admission, and inside the delivery's lifetime (after the disposition, before
+any permit and before the release); each try starting no earlier than the
+previous failure (or the disposition) and ending after it starts; for every
+failure followed by another try or a permit, a `CLAIMED` disposition, a
+transient status (0, 409 or 503) and room for the pause before admission plus 1
+s; every retry starting at least 25 ms after the previous failure and before
+admission plus 1 s; and a permit after failures being the next try, started at
+least 25 ms after the last failure and accepted before admission plus 1 s
+(`PERMIT_FAILURE_RECORD`, `PERMIT_RETRY_RULE`).
+
+**3b. D5 clarification: the witness waits for pod status inside its budget.**
+When the identity step finds no running container for the slot, the witness
+lists the slot's pods again every 25 ms until the existing 900 ms request
+budget ends, then refuses with 409, but only while the delivering worker's
+container is genuinely not yet observed: its pod is listed with a container
+that has not started, or no pod of the slot is listed yet. A restarted or
+exited container in the delivering worker's pod, slot pods that do not include
+the delivering worker, a slot pod without a name or UID, ambiguous slot
+ownership, a different running slot owner and every other identity error are
+refused at once. The witness never issues a permit before it observes the
+delivering worker's running container. Each refusal after an authenticated
+request is logged and journaled as a `refusal` record with a sequence number,
+stage (`binding`, `identity`, `kafka`, `state` or `journal`), HTTP status, a
+reason redacted of the witness secrets and cut to 256 bytes, the delivery's
+public identity and the time. The request-supplied worker ID is included only
+for the stages after identity, once the observed slot owner has proved it. At
+most 1,024 refusals are reported per witness process. Logging and journaling
+run on one background writer, off the request path, through a queue of at most
+64 refusals: a refusal that finds the queue full is dropped and counted
+(`dropped`), and a refusal journal row is not synced, so neither can delay a
+permit or exceed the request budget. The J6 verifier type-checks those records
+and reports their counts by stage and status in `j6-verdict.json`
+(`WITNESS_REFUSAL_RECORD`). A refusal is diagnostic only and never stands in
+for a permit. The harness also keeps the witness container's log tail (at most
+4,000 lines, scrubbed) as `witness.log` in each arm's packet, at most 1 MiB
+including omission markers and the final newline.
+
+**3c. Checker J6 mode.** `cmd/dur049-checker` gains the opt-in flag
+`-j6-superseded-claims` (default off) with its required input `-j6-evidence`.
+Both are refused unless given together with `-arrivals` and `-witness-export`,
+and both are refused with the lifecycle and clock-probe modes; the check runs
+before any mode dispatch. Without them every verdict and report byte is
+unchanged. With them the checker accepts exactly two shapes that
+claim-before-acknowledgment makes legitimate under D4 and the
+kill-at-acknowledgment control:
+
+- a claimed attempt with no invocation `start`, and
+- an invocation with a `start` and no `end` (a kill between them),
+
+each only when, in both the trace projection and the attempt's single hashed
+raw `engine.activity_attempts` row (state, current flag, result, claim token
+and worker), the attempt is `TIMED_OUT`, not current and without a result; it
+has no `ATTEMPT_RESULT_RECORDED` history and no
+`engine.attempt_result_evidence` row; and a later attempt of the same workflow,
+node and iteration exists whose projection agrees with its raw row. Live and
+offline runs read the same hashed rows, so they reach the same verdict. The
+attempt must have at most one invocation start: in J6 mode a second start for
+one attempt is itself a violation. A start must match the engine claim. The
+evidence input (`j6.checker-evidence.v1`) holds the `execute_start` and
+`execute_end` rows of every worker delivery ledger and the arm's `kill.json`,
+or null when nothing was killed. The two ledgers must agree: a claim without a
+start must have no `execute_start` or `execute_end`, and an unfinished
+invocation must have an `execute_start` and no `execute_end`. For an unfinished
+invocation the later attempt must also have `SUCCEEDED` with a recorded result,
+and independent kill evidence is required: a death receipt in `kill.json` for
+the invocation's own pod whose `finished_at` is after the invocation start,
+with the start before the kill command's upper database bracket. Without it a
+missing log tail cannot be told apart from an interrupted execution. Malformed
+or missing evidence fails the campaign. Any other claimed attempt without a
+start, or unfinished invocation, still fails as before. The report lists every
+accepted case under `campaign.j6_superseded_claims` (`unexecuted_claims` by
+attempt key and `unfinished_invocations` as invocation ID and attempt key, both
+sorted). The J6 harness passes both flags in every checker run that has proof
+inputs, retains the evidence as `checker-evidence.json`, requires the field and
+records the accepted cases in `checker-replay.json`. After 3a and 3b a
+qualification or outage cell should report no accepted case; a non-zero count
+is a reason to investigate. The kill-at-acknowledgment control needs the first
+shape for its abandoned claim.
+
+J6 invocation-ledger writes fail closed. A worker that cannot durably write an
+invocation `start` does not execute, a session that has lost a write starts
+nothing more, and a worker that cannot write the `end` reports no result. The
+exported inventory takes the attempted count from the session's own sequence
+numbers, so a lost write shows as an error instead of being hidden by counting
+the surviving rows.
+
+**3d. J6 checker lock.** J6 pins its checker by
+[`deploy/j6/checker.lock.json`](../../../deploy/j6/checker.lock.json) instead of
+the J2 lock, which stays unchanged as J2 evidence. The lock keeps the J2 lock's
+toolchain, environment and flags (`go1.27.4`, `CGO_ENABLED=0`, `linux/amd64`,
+`GOAMD64=v1`, `-p 1 -mod=readonly -buildvcs=false -trimpath -ldflags=-s -w`),
+pins `go.mod` and `go.sum`, and builds `./cmd/dur049-checker` from
+`git archive` of the reviewed head (`go.mod`, `go.sum`, `cmd/dur049-checker`,
+`internal`, `migrations`, LF line endings). Its binary SHA-256 is
+`341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769`.
+[`scripts/j6_checker.py`](../../../scripts/j6_checker.py) builds and verifies
+it during setup and reproduces it with `--revision <commit>` or `--worktree
+--print`. The same recipe applied to the J2 lock's source commit reproduces the
+J2 digest `823646d3...717e`. Both files are harness inputs.
+
+**3e. Live/offline agreement (R558).** The live and offline checker reports
+must agree exactly except for two order effects of the checker's map
+iteration: the order of `violations` (compared as sorted lists, so a
+duplicated or missing entry still differs) and the floating-point sums
+`busy_seconds` and `reexecuted_seconds` (equal within 1 ns). In `j6-q10` both
+effects occurred.
+
+**3f. Death proof before deletion (R569).** In `j6-q11` (run 47635360375) the
+kill's 5 s death-proof wait expired for one pod: the zero-grace deletion let
+the kubelet remove the exited container before the node reader inspected it.
+The kill step now inspects each killed or self-exited container on the node
+right after its `crictl stop` returns, caches the receipt (or keeps the reason
+there is none), and deletes the pods only after every inspection has returned.
+Scaling to zero still runs alongside as the recreation fence. The node stays
+the proof source, the termination lookup answers from the cache, and the 5 s
+bound is unchanged.

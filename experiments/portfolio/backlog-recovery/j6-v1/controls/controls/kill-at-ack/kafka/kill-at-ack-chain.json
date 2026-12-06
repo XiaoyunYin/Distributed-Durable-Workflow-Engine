@@ -1,0 +1,63 @@
+{
+  "claim": [
+    "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060",
+    "pure.echo",
+    0,
+    1
+  ],
+  "hook": {
+    "attempt_number": 1,
+    "claim_request_id": "consumer-01-595bdf5cb8-lprbw:0:0579ea99-443f-443d-b96b-496c2b4307fe",
+    "claim_token_sha256": "1ce659c699fe88959ad1bda6d046048046eee47826b6ff660966b15f8f5e7361",
+    "delivery_id": "e438e799-1de8-4e6a-b03c-8e7336ce25f0",
+    "disposition": "CLAIMED",
+    "event_id": "7d82ad32-35f0-409b-9fda-2768c91638fc",
+    "event_type": "attempt.dispatch",
+    "iteration": 0,
+    "lane": 1,
+    "monotonic_ns": 1020093683802,
+    "node_id": "pure.echo",
+    "offset": 7,
+    "permit_id": "533ea40a-df7e-4ea5-a4e9-4b07c911c6f5",
+    "slot": 0,
+    "stage": "kill_at_ack",
+    "time_ns": 1796561043436923457,
+    "transport": "kafka",
+    "worker": "consumer-01-595bdf5cb8-lprbw",
+    "worker_id": "consumer-01-595bdf5cb8-lprbw:0",
+    "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+  },
+  "receipt": {
+    "attempt_number": 2,
+    "iteration": 0,
+    "node_id": "pure.echo",
+    "result": {
+      "run_id": "31c6d8cffd6aa47caddcd8a132fafec4",
+      "sequence": 60
+    },
+    "revision": 5,
+    "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+  },
+  "redelivery": [
+    {
+      "attempt_number": 1,
+      "delivery_id": "93840eb4-a452-483e-934d-0bd837cac6f6",
+      "disposition": "DUPLICATE_ALREADY_CLAIMED",
+      "event_id": "7d82ad32-35f0-409b-9fda-2768c91638fc",
+      "event_type": "attempt.dispatch",
+      "iteration": 0,
+      "lane": 1,
+      "monotonic_ns": 1066970218063,
+      "node_id": "pure.echo",
+      "offset": 7,
+      "permit_id": "91663e43-df24-4afb-9258-8a2f3a0595a7",
+      "slot": 0,
+      "stage": "ack_complete",
+      "time_ns": 1796561090313457698,
+      "transport": "kafka",
+      "worker": "consumer-01-595bdf5cb8-2nw6s",
+      "worker_id": "consumer-01-595bdf5cb8-2nw6s:0",
+      "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+    }
+  ]
+}

@@ -13,9 +13,9 @@ from urllib.parse import urlencode
 
 from j2_offline import clock_evidence
 from j2_schedule import timestamp
-from j6_cluster import wait_for
+from j6_cluster import clip, pod_ids, started_pod_id, wait_for
 from j6_overlay import CONSUMERS, ROLE, encode, sha
-from j6_plan import SECOND, require
+from j6_plan import DEATH_SCHEMA, DEATH_TEXT_CHARS, SECOND, require
 from j6_verify import DUPLICATE, STALE, bracket, key, stamp
 
 SELECT = f"{ROLE}=consumer"
@@ -34,11 +34,6 @@ def lines(path):
         for line in path.read_bytes().splitlines(keepends=True)
         if line.endswith(b"\n")
     ]
-
-
-def pod_id(p):
-    meta, status = p["metadata"], p["status"]["containerStatuses"][0]
-    return meta["uid"], status["containerID"]
 
 
 def pod_name(p):
@@ -94,7 +89,7 @@ class Observer:
                     return int(line.split(":")[1].split()[0])
             return None
 
-        self.port = wait_for(bound, time.monotonic() + 10)
+        self.port = wait_for(bound, time.monotonic() + 10, label="witness port-forward bound")
 
     def get(self, operation, *, timeout=5.5, **query):
         suffix = "?" + urlencode(query) if query else ""
@@ -116,10 +111,11 @@ class Observer:
             "observer_after": timestamp(time.time_ns()),
         }
 
-    def event_clock(self, target, action):
-        before = self.get("clock", timeout=0.8)
+    def event_clock(self, target, action, label=None):
         if target is not None:
             sleep_until(target)
+        # The lower read follows the sleep so the bracket spans only the command.
+        before = self.get("clock", timeout=0.8)
         actual = time.monotonic()
         with ThreadPoolExecutor(max_workers=1) as pool:
             issued = threading.Event()
@@ -139,14 +135,29 @@ class Observer:
             "target": target,
         }
         lo, hi = bracket(result)
+        late = None if target is None else actual - target
         require(
-            hi - lo <= SECOND and (target is None or 0 <= actual - target <= 1),
-            "J6 command clock bracket or target bound failed",
+            hi - lo <= SECOND and (late is None or 0 <= late <= 1),
+            "J6 command clock bracket or target bound failed: "
+            + clock_failure(label or getattr(action, "__name__", "command"), hi - lo, late, result),
         )
         return result
 
     def cut(self, label, timeout=5.5):
         return self.get("cut", label=label, timeout=timeout)["value"]
+
+
+def clock_failure(label, width, late, result):
+    """Name a failed command bracket with bounded, non-secret values."""
+
+    def bounded(value):
+        return str(value)[:64]
+
+    lateness = "none" if late is None else f"{late:.6f}"
+    return (
+        f"event={bounded(label)} width_ns={width} late_s={lateness} "
+        f"db_lower={bounded(result['db_lower'])} db_upper={bounded(result['db_upper'])}"
+    )
 
 
 def sleep_until(target):
@@ -155,59 +166,134 @@ def sleep_until(target):
 
 
 def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
-    initial = {pod_id(p) for p in observer.get("pods", timeout=0.8)["value"]}
+    initial = pod_ids(observer.get("pods", timeout=0.8)["value"])
     require(
-        initial == {pod_id(p) for p in pods} or self_exit in {uid for uid, _ in initial},
+        initial == {started_pod_id(p) for p in pods} or self_exit in {uid for uid, _ in initial},
         "J6 witness could not bind original consumer generations",
     )
 
+    record = getattr(getattr(cluster, "node_reader", None), "record", None)
+
+    def kill(uid, cid):
+        try:
+            if uid != self_exit:
+                cluster.node_exec("crictl", "stop", "--timeout", "0", cid.split("//")[1], timeout=4)
+        finally:
+            # R569: inspect the exited container on the node and keep its receipt
+            # (or the reason there is none) before deletion lets the kubelet
+            # remove it. The node stays the proof source; the cache answers later.
+            if record is not None:
+                record(uid, cid)
+
     def stop():
         # The CRI zero timeout sends SIGKILL to the exact live containers.
-        # Scaling fences recreation and the API deletion has zero grace.
+        # Scaling fences recreation and runs alongside; the API deletion has zero
+        # grace, so it waits until every kill and inspection has returned.
         with ThreadPoolExecutor(max_workers=3) as pool:
             scale = pool.submit(cluster.scale, 0)
-            kills = [
-                pool.submit(
-                    cluster.node_exec,
-                    "crictl",
-                    "stop",
-                    "--timeout",
-                    "0",
-                    cid.split("//")[1],
-                    timeout=4,
-                )
-                for uid, cid in map(pod_id, pods)
-                if uid != self_exit
-            ]
+            kills = [pool.submit(kill, uid, cid) for uid, cid in map(started_pod_id, pods)]
             scale.result()
+            failures = [command.exception() for command in kills]
             cluster.delete_consumers(pods)
-            for command in kills:
-                command.result()
+            for failure in failures:
+                if failure is not None:
+                    raise failure
 
-    event = observer.event_clock(target, stop)
+    event = observer.event_clock(target, stop, "kill-consumers")
     deadline = event["monotonic"] + 5
     proofs = {}
+    record = death_record(pods, self_exit)
+    cluster.death_proofs = record
+    rows = {row["pod_uid"]: row for row in record["pods"]}
+    reader = getattr(cluster, "node_reader", None)
 
     def death():
-        for uid, cid in map(pod_id, pods):
+        for uid, cid in map(started_pod_id, pods):
             if uid not in proofs:
+                row = rows[uid]
+                row["attempts"] += 1
                 try:
                     found = observer.get("termination", pod_uid=uid, container_id=cid, timeout=0.8)
-                except (urllib.error.URLError, TimeoutError):
+                except (urllib.error.URLError, TimeoutError) as err:
+                    row["last_error"], row["http_status"] = lookup_error(err)
+                    row["reader"] = (
+                        clip(reader.reason(uid, cid), DEATH_TEXT_CHARS) if reader else ""
+                    )
                     continue
-                expected = 86 if uid == self_exit else 137
+                row["exit_code"] = found["value"]["exit_code"]
+                row["finished_at"] = found["value"].get("finished_at", "")
+                row["last_error"], row["http_status"], row["reader"] = "", None, ""
                 require(
-                    found["value"]["exit_code"] == expected,
+                    row["exit_code"] == row["expected_exit_code"],
                     "J6 consumer death was not the requested kill",
                 )
+                row["found"] = True
                 proofs[uid] = found
-        no_pods = not observer.get("pods", timeout=0.8)["value"]
-        return len(proofs) == len(pods) and no_pods
+        try:
+            record["pods_remaining"] = len(observer.get("pods", timeout=0.8)["value"])
+            record.pop("pods_error", None)
+        except (urllib.error.URLError, TimeoutError) as err:
+            record["pods_error"] = lookup_error(err)[0]
+            return False
+        return len(proofs) == len(pods) and record["pods_remaining"] == 0
 
-    wait_for(death, deadline, interval=0.05)
+    wait_for(
+        death,
+        deadline,
+        interval=0.05,
+        label="consumer death proof within five seconds",
+        last=lambda: death_summary(record),
+    )
     confirmation = observer.get("clock", timeout=0.8)
     require(time.monotonic() <= deadline, "J6 consumer death was not witnessed within five seconds")
     return event, {"confirmation": confirmation, "receipts": proofs}
+
+
+def death_record(pods, self_exit):
+    """The per-pod proof attempts of one consumer kill, bounded and kept when the wait fails."""
+    return {
+        "schema": DEATH_SCHEMA,
+        "bound_seconds": 5,
+        "pods": [
+            {
+                "pod_uid": uid,
+                "container_id": cid,
+                "expected_exit_code": 86 if uid == self_exit else 137,
+                "attempts": 0,
+                "found": False,
+            }
+            for uid, cid in map(started_pod_id, pods)
+        ],
+    }
+
+
+def lookup_error(err):
+    """The type, HTTP status and redacted body tail of a failed proof lookup."""
+    status = getattr(err, "code", None)
+    text = type(err).__name__
+    if isinstance(err, urllib.error.HTTPError):
+        try:
+            body = err.read(200).decode("utf-8", "replace").strip()
+        except (OSError, ValueError):
+            body = ""
+        text += f" {status} {err.reason}" + (f": {body}" if body else "")
+    else:
+        text += f": {getattr(err, 'reason', err)}"
+    return clip(text, DEATH_TEXT_CHARS), status if isinstance(status, int) else None
+
+
+def death_summary(record):
+    """One bounded line per pod for the expired-wait error."""
+    bits = []
+    for row in record["pods"]:
+        state = f"exit {row['exit_code']}" if row["found"] else "no proof"
+        detail = "; ".join(x for x in (row.get("last_error"), row.get("reader")) if x)
+        bits.append(
+            f"pod {row['pod_uid'][:8]} {state} after {row['attempts']} lookups"
+            + (f" ({detail[:250]})" if detail else "")
+        )
+    listing = record.get("pods_error") or f"{record.get('pods_remaining', '?')} pods listed"
+    return "; ".join(bits) + f"; {listing}"
 
 
 def warmup_bound(before, after):
@@ -250,11 +336,12 @@ def clean_outage(claims, death, restart, original, replacements):
 
 def readiness(arm, observer, pods, worker_paths):
     if len(pods) != 2 or any(
-        not p["status"].get("containerStatuses") or not p["status"]["containerStatuses"][0]["ready"]
+        not p["status"].get("containerStatuses")
+        or not p["status"]["containerStatuses"][0].get("ready")
         for p in pods
     ):
         return None
-    if {pod_id(p) for p in observer.get("pods")["value"]} != {pod_id(p) for p in pods}:
+    if pod_ids(observer.get("pods")["value"]) != pod_ids(pods):
         return None
     workers = {pod_name(p): p["metadata"]["uid"] for p in pods}
     if arm == "pg":
@@ -351,6 +438,16 @@ def invocation_export(paths, pods):
                 "J6 invocation session is incomplete",
             )
             head = rows[0]
+            # R560: the session numbers every write it attempts, so the last
+            # sequence is the attempted count; a lost write stays visible as
+            # errors instead of being hidden by counting surviving rows.
+            sequences = [r.get("sequence") for r in rows]
+            require(
+                all(type(n) is int for n in sequences)
+                and all(a < b for a, b in zip(sequences, sequences[1:], strict=False)),
+                "J6 invocation session sequence is not increasing",
+            )
+            attempted = sequences[-1]
             ledgers.append(
                 {
                     "inventory": {
@@ -358,11 +455,11 @@ def invocation_export(paths, pods):
                         "pod_name": head["pod_name"],
                         "pod_uid": head["pod_uid"],
                         "file": path.name,
-                        "attempted": len(rows),
+                        "attempted": attempted,
                         "written": len(rows),
-                        "errors": 0,
+                        "errors": attempted - len(rows),
                         "sha256": sha(raw),
-                        "complete": True,
+                        "complete": attempted == len(rows),
                     },
                     "data": base64.b64encode(raw).decode(),
                 }
@@ -373,6 +470,37 @@ def invocation_export(paths, pods):
         "J6 invocation pod coverage differs",
     )
     return {"expected_pods": sorted(expected), "ledgers": ledgers}
+
+
+CHECKER_EVIDENCE_SCHEMA = "j6.checker-evidence.v1"
+EXECUTION_FIELDS = (
+    "workflow_id",
+    "node_id",
+    "iteration",
+    "attempt_number",
+    "stage",
+    "claim_token_sha256",
+    "worker",
+)
+
+
+def checker_evidence(worker_rows, kill):
+    """The J6 checker's Amendment 3 evidence: delivery executions and the kill record.
+
+    Every execute_start and execute_end row of the worker delivery ledgers, so
+    the checker can cross-check them against the invocation ledgers, and the
+    arm's kill.json (`{"command", "death"}`), or None when nothing was killed,
+    as the independent kill evidence for an unfinished invocation.
+    """
+    return {
+        "schema": CHECKER_EVIDENCE_SCHEMA,
+        "executions": [
+            {k: r[k] for k in EXECUTION_FIELDS}
+            for r in worker_rows
+            if r.get("stage") in {"execute_start", "execute_end"}
+        ],
+        "kill": kill,
+    }
 
 
 def checker_input(sender_path, schedule):

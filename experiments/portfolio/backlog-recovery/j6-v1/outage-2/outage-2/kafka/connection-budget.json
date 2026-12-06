@@ -1,0 +1,19 @@
+{
+  "active_role_bounds": {
+    "api": 12,
+    "checker": 0,
+    "consumer-01": 0,
+    "consumer-23": 0,
+    "event": 4,
+    "scheduler": 18,
+    "sender": 0,
+    "task": 4,
+    "witness": 1,
+    "worker-control": 12
+  },
+  "headroom": 17,
+  "max_connections": 100,
+  "other_clients_and_reserves": 32,
+  "registered_bound": 87,
+  "with_admin": 83
+}

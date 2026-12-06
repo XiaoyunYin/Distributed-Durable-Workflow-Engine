@@ -1,0 +1,81 @@
+{
+  "postgres": [
+    "on",
+    "on",
+    "on",
+    "100"
+  ],
+  "registered_routes": {
+    "private": [
+      "/v1/j6/claim-delivery",
+      "/v1/j6/publication-status"
+    ],
+    "public": "/v1/workflows",
+    "worker_delivery": [
+      "/j6/deliver",
+      "/j6/probe"
+    ]
+  },
+  "routes": {
+    "api/claim-delivery": 404,
+    "api/publication-status": 404,
+    "worker-control/claim-delivery": 400,
+    "worker-control/publication-status": 400
+  },
+  "siblings": {
+    "kafka": {
+      "id": "449d87744f6742a6e5832df1f152c430096ea203032e24899550c4ec4cfd6bfd",
+      "image": "apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837",
+      "memory": 2147483648,
+      "nano_cpus": 1000000000,
+      "repo_digests": [
+        "apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837"
+      ],
+      "state": {
+        "Dead": false,
+        "Error": "",
+        "ExitCode": 0,
+        "FinishedAt": "0001-01-01T00:00:00Z",
+        "OOMKilled": false,
+        "Paused": false,
+        "Pid": 13146,
+        "Restarting": false,
+        "Running": true,
+        "StartedAt": "2026-12-06T11:55:00.982570827Z",
+        "Status": "running"
+      }
+    },
+    "postgres": {
+      "id": "2329deba037130e0f1c3af673fb9c551839771a841db420fda51719c70a5f472",
+      "image": "postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
+      "memory": 1073741824,
+      "nano_cpus": 1000000000,
+      "repo_digests": [
+        "postgres@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
+      ],
+      "state": {
+        "Dead": false,
+        "Error": "",
+        "ExitCode": 0,
+        "FinishedAt": "0001-01-01T00:00:00Z",
+        "OOMKilled": false,
+        "Paused": false,
+        "Pid": 11856,
+        "Restarting": false,
+        "Running": true,
+        "StartedAt": "2026-12-06T11:54:56.096332003Z",
+        "Status": "running"
+      }
+    }
+  },
+  "topics": {
+    "durable-agent.events.v1": {
+      "configs": "Dynamic configs for topic durable-agent.events.v1 are:\n  cleanup.policy=delete sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:cleanup.policy=delete, DEFAULT_CONFIG:log.cleanup.policy=delete}\n  max.message.bytes=1048576 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:max.message.bytes=1048576, DEFAULT_CONFIG:message.max.bytes=1048588}\n  retention.bytes=-1 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:retention.bytes=-1, DEFAULT_CONFIG:log.retention.bytes=-1}\n  retention.ms=86400000 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:retention.ms=86400000}\n",
+      "describe": "Topic: durable-agent.events.v1\tTopicId: Tq3lGWH2SbyD3iXJ4roYWQ\tPartitionCount: 8\tReplicationFactor: 1\tConfigs: min.insync.replicas=1,cleanup.policy=delete,retention.ms=86400000,max.message.bytes=1048576,retention.bytes=-1\n\tTopic: durable-agent.events.v1\tPartition: 0\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 1\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 2\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 3\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 4\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 5\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 6\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.events.v1\tPartition: 7\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n"
+    },
+    "durable-agent.tasks.v1": {
+      "configs": "Dynamic configs for topic durable-agent.tasks.v1 are:\n  cleanup.policy=delete sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:cleanup.policy=delete, DEFAULT_CONFIG:log.cleanup.policy=delete}\n  max.message.bytes=1048576 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:max.message.bytes=1048576, DEFAULT_CONFIG:message.max.bytes=1048588}\n  retention.bytes=-1 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:retention.bytes=-1, DEFAULT_CONFIG:log.retention.bytes=-1}\n  retention.ms=86400000 sensitive=false synonyms={DYNAMIC_TOPIC_CONFIG:retention.ms=86400000}\n",
+      "describe": "Topic: durable-agent.tasks.v1\tTopicId: mKqW2h6GTVegGfieQS3JiA\tPartitionCount: 8\tReplicationFactor: 1\tConfigs: min.insync.replicas=1,cleanup.policy=delete,retention.ms=86400000,max.message.bytes=1048576,retention.bytes=-1\n\tTopic: durable-agent.tasks.v1\tPartition: 0\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 1\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 2\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 3\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 4\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 5\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 6\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n\tTopic: durable-agent.tasks.v1\tPartition: 7\tLeader: 1\tReplicas: 1\tIsr: 1\tElr: \tLastKnownElr: \n"
+    }
+  }
+}

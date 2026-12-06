@@ -8,9 +8,22 @@ from pathlib import Path, PurePosixPath
 
 from j6_overlay import encode, sha
 from j6_plan import (
+    DEATH_ROWS,
+    DEATH_SCHEMA,
+    DEATH_TEXT_CHARS,
+    DIAGNOSTIC_COMMANDS,
+    DIAGNOSTIC_FIELD_CHARS,
+    DIAGNOSTIC_MEMBER_BYTES,
+    DIAGNOSTIC_NAME_CHARS,
+    DIAGNOSTIC_STEP_STATUSES,
+    DIAGNOSTIC_STEPS,
+    DIAGNOSTICS_SCHEMA,
     JOBS,
     PACKET_CAP,
     PLATFORM_MANIFESTS,
+    RESTART_NAME_CHARS,
+    RESTART_ROWS,
+    RESTARTS_SCHEMA,
     TOTAL_PACKETS,
     built_images,
     check_precommit,
@@ -25,6 +38,7 @@ from j6_verify import sender_rows
 
 ROOT = "experiments/portfolio/backlog-recovery"
 PLAN_FIELDS = ("workflow_id", "key", "activity", "scheduled_ns", "request")
+STOP_CHARS = 8000
 EXPECTED = {
     "qualification": ["qualification"],
     **{f"outage-{i}": ["outage"] for i in range(1, 4)},
@@ -89,11 +103,16 @@ def verify_identity(archive, base, campaign, summary):
     )
     names = set(archive.namelist())
 
-    def load(name, required):
+    def load(name, required, limit=None):
         member = str(base / name)
         require(member in names or not required, f"J6 packet is missing {name}")
         if member not in names:
             return None
+        # Size is read from the archive's own header, before anything is decoded.
+        require(
+            limit is None or archive.getinfo(member).file_size <= limit,
+            f"J6 packet member exceeds its size limit: {name}",
+        )
         # A member that is present must decode to an object: JSON null or any
         # other value is malformed evidence, not an absent optional member.
         value = json.loads(archive.read(member))
@@ -104,6 +123,21 @@ def verify_identity(archive, base, campaign, summary):
         require(str(base / name) in names, f"J6 packet is missing {name}")
         return archive.read(str(base / name))
 
+    # Failure evidence from a setup that stopped. A packet that passed has none.
+    diagnostics = load("setup-diagnostics.json", False, DIAGNOSTIC_MEMBER_BYTES)
+    if diagnostics is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds setup diagnostics")
+        verify_diagnostics(diagnostics)
+    # Pods that restarted or were not Ready when a run stopped. A packet that passed has none.
+    restarts = load("pod-restarts.json", False, DIAGNOSTIC_MEMBER_BYTES)
+    if restarts is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds pod restart evidence")
+        verify_restarts(restarts)
+    # The consumer kill's per-pod death proof attempts. A packet that passed has none.
+    deaths = load("death-proofs.json", False, DIAGNOSTIC_MEMBER_BYTES)
+    if deaths is not None:
+        require(campaign["status"] == "FAIL", "J6 passing packet holds death proof attempts")
+        verify_deaths(deaths)
     sealed = {str(base / "identity-precommit.json"), str(base / "identity-precommit.sha256")}
     if campaign.get("identity_precommit_sha256") is None:
         # A run that stopped before it could seal anything: nothing may claim a seal.
@@ -113,6 +147,9 @@ def verify_identity(archive, base, campaign, summary):
         require(
             campaign["status"] == "FAIL"
             and not sealed & names
+            and diagnostics is None
+            and restarts is None
+            and deaths is None
             and not {str(base / "image-build.json"), str(base / "image-inventory.json")} & names
             and summary == []
             and all(row["status"] == "UNPERFORMED" for row in campaign["cell_ledger"].values())
@@ -157,6 +194,136 @@ def verify_identity(archive, base, campaign, summary):
         )
         for pair in precommit["pairs"]:
             verify_pair(campaign, pair, precommit, summary, base, load, member_bytes, grid)
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_text(value, limit):
+    return isinstance(value, str) and len(value) <= limit
+
+
+def verify_diagnostics(value):
+    """Failure diagnostics are closed-schema, bounded data: keys, types and lengths are checked."""
+    require(
+        isinstance(value, dict)
+        and set(value)
+        <= {"schema", "error", "error_type", "steps", "commands", "diagnostics_error"}
+        and {"schema", "error", "error_type", "steps", "commands"} <= set(value)
+        and value["schema"] == DIAGNOSTICS_SCHEMA
+        and is_text(value["error"], DIAGNOSTIC_FIELD_CHARS)
+        and is_text(value["error_type"], DIAGNOSTIC_NAME_CHARS)
+        and is_text(value.get("diagnostics_error", ""), DIAGNOSTIC_FIELD_CHARS)
+        and isinstance(value["steps"], list)
+        and len(value["steps"]) <= DIAGNOSTIC_STEPS
+        and isinstance(value["commands"], list)
+        and len(value["commands"]) <= DIAGNOSTIC_COMMANDS,
+        "J6 setup diagnostics are malformed",
+    )
+    for row in value["steps"]:
+        require(
+            isinstance(row, dict)
+            and set(row) == {"step", "status", "seconds"}
+            and is_text(row["step"], DIAGNOSTIC_NAME_CHARS)
+            and row["status"] in DIAGNOSTIC_STEP_STATUSES
+            and (is_int(row["seconds"]) or isinstance(row["seconds"], float))
+            and not isinstance(row["seconds"], bool)
+            and 0 <= row["seconds"] <= 86_400,
+            "J6 setup diagnostics are malformed: step",
+        )
+    texts = ("args", "stdout", "stderr", "error")
+    for row in value["commands"]:
+        require(
+            isinstance(row, dict)
+            and set(row) <= {"name", "returncode", "dropped_bytes", *texts}
+            and is_text(row.get("name"), DIAGNOSTIC_NAME_CHARS)
+            and all(is_text(row.get(field, ""), DIAGNOSTIC_FIELD_CHARS) for field in texts)
+            and all(is_int(row.get(f, 0)) for f in ("returncode", "dropped_bytes"))
+            and 0 <= row.get("dropped_bytes", 0) <= 1 << 40,
+            "J6 setup diagnostics hold an unbounded, unknown or non-text field",
+        )
+
+
+def verify_restarts(value):
+    """Pod restart evidence is closed-schema, bounded data: keys, types and lengths are checked."""
+    require(
+        isinstance(value, dict)
+        and set(value) <= {"schema", "pods", "error"}
+        and {"schema", "pods"} <= set(value)
+        and value["schema"] == RESTARTS_SCHEMA
+        and is_text(value.get("error", ""), DIAGNOSTIC_FIELD_CHARS)
+        and isinstance(value["pods"], list)
+        and len(value["pods"]) <= RESTART_ROWS,
+        "J6 pod restart evidence is malformed",
+    )
+    required = {"pod", "container", "phase", "ready", "restart_count"}
+    optional = {"waiting_reason", "terminated", "previous_log", "log_error", "probe_error"}
+    texts = ("previous_log", "log_error", "probe_error", "waiting_reason")
+    stamps = {"reason", "exit_code", "message", "started_at", "finished_at"}
+    for row in value["pods"]:
+        last = row.get("terminated") if isinstance(row, dict) else None
+        require(
+            isinstance(row, dict)
+            and required <= set(row) <= required | optional
+            and is_text(row["pod"], RESTART_NAME_CHARS)
+            and is_text(row["container"], RESTART_NAME_CHARS)
+            and is_text(row["phase"], DIAGNOSTIC_NAME_CHARS)
+            and isinstance(row["ready"], bool)
+            and is_int(row["restart_count"])
+            and 0 <= row["restart_count"] <= 1_000_000
+            and all(is_text(row.get(name, ""), DIAGNOSTIC_FIELD_CHARS) for name in texts)
+            and (
+                last is None
+                or (
+                    isinstance(last, dict)
+                    and set(last) == stamps
+                    and all(
+                        is_text(last[k], DIAGNOSTIC_FIELD_CHARS)
+                        for k in ("reason", "message", "started_at", "finished_at")
+                    )
+                    and (last["exit_code"] is None or is_int(last["exit_code"]))
+                    and abs(last["exit_code"] or 0) <= 1 << 16
+                )
+            ),
+            "J6 pod restart evidence holds an unbounded, unknown or non-text field",
+        )
+
+
+def verify_deaths(value):
+    """Death proof attempts are closed-schema, bounded data: keys, types and lengths are checked."""
+    require(
+        isinstance(value, dict)
+        and set(value) <= {"schema", "bound_seconds", "pods", "pods_remaining", "pods_error"}
+        and {"schema", "bound_seconds", "pods"} <= set(value)
+        and value["schema"] == DEATH_SCHEMA
+        and value["bound_seconds"] == 5
+        and (value.get("pods_remaining") is None or is_int(value["pods_remaining"]))
+        and is_text(value.get("pods_error", ""), DEATH_TEXT_CHARS)
+        and isinstance(value["pods"], list)
+        and len(value["pods"]) <= DEATH_ROWS,
+        "J6 death proof attempts are malformed",
+    )
+    required = {"pod_uid", "container_id", "expected_exit_code", "attempts", "found"}
+    optional = {"exit_code", "finished_at", "http_status", "last_error", "reader"}
+    texts = ("last_error", "reader", "finished_at")
+    for row in value["pods"]:
+        require(
+            isinstance(row, dict)
+            and required <= set(row) <= required | optional
+            and is_text(row["pod_uid"], RESTART_NAME_CHARS)
+            and is_text(row["container_id"], RESTART_NAME_CHARS)
+            and row["expected_exit_code"] in {86, 137}
+            and is_int(row["attempts"])
+            and 0 <= row["attempts"] <= 1_000_000
+            and isinstance(row["found"], bool)
+            and all(is_text(row.get(name, ""), DEATH_TEXT_CHARS) for name in texts)
+            and all(
+                row.get(name) is None or is_int(row[name]) for name in ("exit_code", "http_status")
+            )
+            and abs(row.get("exit_code") or 0) <= 1 << 16,
+            "J6 death proof attempts hold an unbounded, unknown or non-text field",
+        )
 
 
 def verify_images(campaign, registration, load, passed):
@@ -396,7 +563,12 @@ def markdown(packets):
     report = results(packets)
     text = ["# J6 backlog recovery", "", f"Campaign disposition **{report['status']}**.", ""]
     for job, reason in report["invalid_or_unperformed"].items():
-        text.append(f"- {job} — {reason}")
+        # A command failure is several lines: the first leads the bullet and the
+        # rest follow as an indented block, bounded however the packet was written.
+        head, *rest = str(reason)[:STOP_CHARS].splitlines() or [""]
+        text.append(f"- {job} — {head}")
+        if rest:
+            text.extend(["", *("        " + line for line in rest), ""])
     for detail in report["integrity"]:
         text.append(f"- Integrity finding — {json.dumps(detail, sort_keys=True)}")
     text.extend(
