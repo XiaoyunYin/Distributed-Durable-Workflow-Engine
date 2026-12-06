@@ -32,7 +32,7 @@
     "-trimpath",
     "-ldflags=-s -w"
   ],
-  "sha256": "cb291acea9a03dd19ac420f2c7d3a7650fb5786df33d54496512c65ff2625155",
+  "sha256": "341c232eace1f2dde8b04c58002127822bd07655bac1e74cd865b43a7aa5a769",
   "gomemlimit": "1200MiB",
   "supersedes_for_j6": {
     "lock": "experiments/portfolio/load-envelope/checker.lock.json",

@@ -172,28 +172,32 @@ def kill_consumers(cluster, observer, pods, target, *, self_exit=None):
         "J6 witness could not bind original consumer generations",
     )
 
+    record = getattr(getattr(cluster, "node_reader", None), "record", None)
+
+    def kill(uid, cid):
+        try:
+            if uid != self_exit:
+                cluster.node_exec("crictl", "stop", "--timeout", "0", cid.split("//")[1], timeout=4)
+        finally:
+            # R569: inspect the exited container on the node and keep its receipt
+            # (or the reason there is none) before deletion lets the kubelet
+            # remove it. The node stays the proof source; the cache answers later.
+            if record is not None:
+                record(uid, cid)
+
     def stop():
         # The CRI zero timeout sends SIGKILL to the exact live containers.
-        # Scaling fences recreation and the API deletion has zero grace.
+        # Scaling fences recreation and runs alongside; the API deletion has zero
+        # grace, so it waits until every kill and inspection has returned.
         with ThreadPoolExecutor(max_workers=3) as pool:
             scale = pool.submit(cluster.scale, 0)
-            kills = [
-                pool.submit(
-                    cluster.node_exec,
-                    "crictl",
-                    "stop",
-                    "--timeout",
-                    "0",
-                    cid.split("//")[1],
-                    timeout=4,
-                )
-                for uid, cid in map(started_pod_id, pods)
-                if uid != self_exit
-            ]
+            kills = [pool.submit(kill, uid, cid) for uid, cid in map(started_pod_id, pods)]
             scale.result()
+            failures = [command.exception() for command in kills]
             cluster.delete_consumers(pods)
-            for command in kills:
-                command.result()
+            for failure in failures:
+                if failure is not None:
+                    raise failure
 
     event = observer.event_clock(target, stop, "kill-consumers")
     deadline = event["monotonic"] + 5
@@ -434,6 +438,16 @@ def invocation_export(paths, pods):
                 "J6 invocation session is incomplete",
             )
             head = rows[0]
+            # R560: the session numbers every write it attempts, so the last
+            # sequence is the attempted count; a lost write stays visible as
+            # errors instead of being hidden by counting surviving rows.
+            sequences = [r.get("sequence") for r in rows]
+            require(
+                all(type(n) is int for n in sequences)
+                and all(a < b for a, b in zip(sequences, sequences[1:], strict=False)),
+                "J6 invocation session sequence is not increasing",
+            )
+            attempted = sequences[-1]
             ledgers.append(
                 {
                     "inventory": {
@@ -441,11 +455,11 @@ def invocation_export(paths, pods):
                         "pod_name": head["pod_name"],
                         "pod_uid": head["pod_uid"],
                         "file": path.name,
-                        "attempted": len(rows),
+                        "attempted": attempted,
                         "written": len(rows),
-                        "errors": 0,
+                        "errors": attempted - len(rows),
                         "sha256": sha(raw),
-                        "complete": True,
+                        "complete": attempted == len(rows),
                     },
                     "data": base64.b64encode(raw).decode(),
                 }
@@ -456,6 +470,37 @@ def invocation_export(paths, pods):
         "J6 invocation pod coverage differs",
     )
     return {"expected_pods": sorted(expected), "ledgers": ledgers}
+
+
+CHECKER_EVIDENCE_SCHEMA = "j6.checker-evidence.v1"
+EXECUTION_FIELDS = (
+    "workflow_id",
+    "node_id",
+    "iteration",
+    "attempt_number",
+    "stage",
+    "claim_token_sha256",
+    "worker",
+)
+
+
+def checker_evidence(worker_rows, kill):
+    """The J6 checker's Amendment 3 evidence: delivery executions and the kill record.
+
+    Every execute_start and execute_end row of the worker delivery ledgers, so
+    the checker can cross-check them against the invocation ledgers, and the
+    arm's kill.json (`{"command", "death"}`), or None when nothing was killed,
+    as the independent kill evidence for an unfinished invocation.
+    """
+    return {
+        "schema": CHECKER_EVIDENCE_SCHEMA,
+        "executions": [
+            {k: r[k] for k in EXECUTION_FIELDS}
+            for r in worker_rows
+            if r.get("stage") in {"execute_start", "execute_end"}
+        ],
+        "kill": kill,
+    }
 
 
 def checker_input(sender_path, schedule):

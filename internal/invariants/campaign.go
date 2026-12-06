@@ -123,11 +123,93 @@ type CampaignOptions struct {
 	// Amendment 3). A J6 consumer commits its claim before the witness permit and
 	// the acknowledgment, so a claim can be abandoned before its invocation starts,
 	// or killed between start and end. Such an attempt is accepted only when it is
-	// TIMED_OUT, not current, has no recorded result and no ATTEMPT_RESULT_RECORDED
-	// history, and a later attempt of the same iteration exists; an unfinished
-	// invocation also needs that later attempt to have succeeded with a recorded
-	// result. Every accepted case is reported by identity.
+	// TIMED_OUT, not current, has no recorded result, no ATTEMPT_RESULT_RECORDED
+	// history and no stale result evidence, both in the trace projection and in
+	// its hashed raw engine.activity_attempts row, and a later attempt of the
+	// same iteration exists that agrees with its raw row. It also needs at most
+	// one invocation start for the attempt, a start that matches the claim, and
+	// delivery ledgers in J6Evidence that agree: no execute_start or execute_end
+	// for a claim without a start, and an execute_start without an execute_end
+	// for an unfinished invocation. An unfinished invocation further needs the
+	// later attempt to have succeeded with a recorded result, and a death receipt of its own pod in J6Evidence whose finish is after the
+	// start, with the start before the kill command's upper bracket. Every
+	// accepted case is reported by identity.
 	J6SupersededClaims bool
+	// J6Evidence is the harness evidence the J6 mode cross-checks; it is
+	// required with J6SupersededClaims.
+	J6Evidence *J6Evidence
+}
+
+// J6EvidenceSchema names the harness evidence document of the J6 mode.
+const J6EvidenceSchema = "j6.checker-evidence.v1"
+
+// J6Evidence is the J6 harness evidence for the superseded-claim exemption: the
+// execute_start and execute_end rows of every worker delivery ledger, and the
+// arm's kill record (kill.json, verbatim) or null when the arm killed nothing.
+type J6Evidence struct {
+	Schema     string        `json:"schema"`
+	Executions []J6Execution `json:"executions"`
+	Kill       *J6Kill       `json:"kill"`
+}
+
+// J6Execution is one execute_start or execute_end row of a worker ledger.
+type J6Execution struct {
+	WorkflowID       string `json:"workflow_id"`
+	NodeID           string `json:"node_id"`
+	Iteration        int    `json:"iteration"`
+	AttemptNumber    int64  `json:"attempt_number"`
+	Stage            string `json:"stage"`
+	ClaimTokenSHA256 string `json:"claim_token_sha256"`
+	Worker           string `json:"worker"`
+}
+
+// J6Kill is the harness kill.json: the kill command's database bracket and
+// one node death receipt per killed pod, keyed by pod UID.
+type J6Kill struct {
+	Command struct {
+		Lower time.Time `json:"db_lower"`
+		Upper time.Time `json:"db_upper"`
+	} `json:"command"`
+	Death struct {
+		Receipts map[string]J6DeathReceipt `json:"receipts"`
+	} `json:"death"`
+}
+
+// J6DeathReceipt is one bracketed node termination receipt of kill.json.
+type J6DeathReceipt struct {
+	Lower time.Time `json:"db_lower"`
+	Upper time.Time `json:"db_upper"`
+	Value struct {
+		ContainerID string    `json:"container_id"`
+		ExitCode    *int      `json:"exit_code"`
+		FinishedAt  time.Time `json:"finished_at"`
+		PodUID      string    `json:"pod_uid"`
+	} `json:"value"`
+}
+
+// validJ6Evidence checks the shape of the J6 evidence; anything malformed
+// fails the campaign rather than widening or narrowing the exemption.
+func validJ6Evidence(e *J6Evidence) bool {
+	if e == nil || e.Schema != J6EvidenceSchema || e.Executions == nil {
+		return false
+	}
+	for _, x := range e.Executions {
+		if x.WorkflowID == "" || x.NodeID == "" || x.Iteration < 0 || x.AttemptNumber < 1 || x.Worker == "" || len(x.ClaimTokenSHA256) != 64 ||
+			(x.Stage != "execute_start" && x.Stage != "execute_end") {
+			return false
+		}
+	}
+	if k := e.Kill; k != nil {
+		if k.Command.Lower.IsZero() || k.Command.Upper.Before(k.Command.Lower) || len(k.Death.Receipts) == 0 {
+			return false
+		}
+		for uid, r := range k.Death.Receipts {
+			if uid == "" || r.Value.PodUID != uid || r.Value.ContainerID == "" || r.Value.ExitCode == nil || r.Value.FinishedAt.IsZero() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // J6Superseded lists the cases accepted by CampaignOptions.J6SupersededClaims:
@@ -442,6 +524,8 @@ func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts
 	}
 	attempts := make(map[string]*AttemptRecord, attemptCount)
 	witnessed := make(map[string]bool, len(starts))
+	startCount := make(map[string]int, len(starts))
+	mismatched := map[string]bool{}
 	metrics := make(map[string]*ExecutionMetric, len(starts))
 	first := make(map[string]string, len(starts))
 	firstAt := make(map[string]int64, len(starts))
@@ -454,8 +538,10 @@ func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts
 		a, ok := attempts[key]
 		if !ok || a.ClaimToken != e.ClaimToken || !(a.WorkerID == e.WorkerID || strings.HasSuffix(a.WorkerID, ":uid:"+e.PodUID)) {
 			fail("invocation does not match engine claim: " + id)
+			mismatched[id] = true
 		}
 		witnessed[key] = true
+		startCount[key]++
 		end, done := ends[id]
 		if !done {
 			if opts.J6SupersededClaims {
@@ -509,13 +595,29 @@ func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts
 			}
 		}
 	}
-	superseded := j6SupersededRule(attempts, receipts)
+	var superseded func(string, *AttemptRecord, bool) bool
+	var executed map[string]string
+	var killedBy func(WitnessEvent) bool
+	evidenceOK := false
 	if opts.J6SupersededClaims {
 		r.J6Superseded = &J6Superseded{UnexecutedClaims: []string{}, UnfinishedInvocations: []string{}}
+		evidenceOK = validJ6Evidence(opts.J6Evidence)
+		if !evidenceOK {
+			fail("invalid or missing J6 checker evidence")
+		}
+		superseded = j6SupersededRule(attempts, receipts, j6RawAttempts(t, attempts))
+		executed = j6Executions(opts.J6Evidence)
+		killedBy = j6KilledBy(opts.J6Evidence)
+		for key, n := range startCount {
+			if n > 1 {
+				fail("duplicate invocation start for attempt: " + key)
+			}
+		}
 		for _, invocation := range unfinished {
 			e := starts[invocation]
 			key := attemptKey(e.WorkflowID, e.NodeID, e.Iteration, e.AttemptNumber)
-			if a, ok := attempts[key]; ok && superseded(key, a, true) {
+			if a, ok := attempts[key]; ok && evidenceOK && !mismatched[invocation] && startCount[key] == 1 &&
+				executed[key] == "execute_start" && killedBy(e) && superseded(key, a, true) {
 				r.J6Superseded.UnfinishedInvocations = append(r.J6Superseded.UnfinishedInvocations, invocation+" "+key)
 			} else {
 				fail("unfinished invocation in prerequisites: " + invocation)
@@ -524,7 +626,7 @@ func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts
 	}
 	for key, a := range attempts {
 		if a.ClaimToken != "" && !witnessed[key] {
-			if opts.J6SupersededClaims && superseded(key, a, false) {
+			if opts.J6SupersededClaims && evidenceOK && executed[key] == "" && superseded(key, a, false) {
 				r.J6Superseded.UnexecutedClaims = append(r.J6Superseded.UnexecutedClaims, key)
 			} else {
 				fail("claimed attempt missing invocation witness: " + key)
@@ -600,22 +702,105 @@ func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts
 }
 
 // j6SupersededRule returns the J6 acceptance predicate for an attempt that was
-// claimed but has no complete invocation. It reads only the exported attempt rows
-// and the result history: the attempt must be TIMED_OUT, not current, without a
-// recorded result or ATTEMPT_RESULT_RECORDED history, and superseded by a later
-// attempt of the same iteration. With needSuccess, that later attempt must have
-// SUCCEEDED with a recorded result.
-func j6SupersededRule(attempts map[string]*AttemptRecord, receipts map[string]int) func(string, *AttemptRecord, bool) bool {
+// claimed but has no complete invocation. The attempt must be TIMED_OUT, not
+// current, without a recorded result, ATTEMPT_RESULT_RECORDED history or stale
+// result evidence, and superseded by a later attempt of the same iteration.
+// With needSuccess, that later attempt must have SUCCEEDED with a recorded
+// result. Both attempts must agree with their hashed raw activity rows (raw), so
+// an offline projection cannot contradict the snapshot it was hashed with.
+func j6SupersededRule(attempts map[string]*AttemptRecord, receipts map[string]int, raw map[string]j6RawAttempt) func(string, *AttemptRecord, bool) bool {
 	return func(key string, a *AttemptRecord, needSuccess bool) bool {
-		if a.State != "TIMED_OUT" || a.IsCurrent || a.ResultRecorded || receipts[key] != 0 {
+		self, ok := raw[key]
+		if !ok || !self.agrees || self.evidence || a.State != "TIMED_OUT" || a.IsCurrent || a.ResultRecorded || receipts[key] != 0 {
 			return false
 		}
-		for _, b := range attempts {
+		for bkey, b := range attempts {
 			if b.WorkflowID == a.WorkflowID && b.NodeID == a.NodeID && b.Iteration == a.Iteration && b.AttemptNumber > a.AttemptNumber &&
-				(!needSuccess || (b.State == "SUCCEEDED" && b.ResultRecorded)) {
+				raw[bkey].agrees && (!needSuccess || (b.State == "SUCCEEDED" && b.ResultRecorded)) {
 				return true
 			}
 		}
 		return false
+	}
+}
+
+// j6RawAttempt says whether an attempt's projection agrees with its single
+// hashed raw engine.activity_attempts row, and whether raw stale result
+// evidence (engine.attempt_result_evidence) exists for it.
+type j6RawAttempt struct {
+	agrees, evidence bool
+}
+
+func j6RawAttempts(t Trace, attempts map[string]*AttemptRecord) map[string]j6RawAttempt {
+	type rawRow struct {
+		WorkflowID    string          `json:"workflow_id"`
+		NodeID        string          `json:"node_id"`
+		Iteration     int             `json:"iteration"`
+		AttemptNumber int64           `json:"attempt_number"`
+		State         string          `json:"state"`
+		IsCurrent     bool            `json:"is_current"`
+		Result        json.RawMessage `json:"result"`
+		ClaimToken    *string         `json:"claim_token"`
+		WorkerID      *string         `json:"worker_id"`
+	}
+	text := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	seen := map[string]int{}
+	out := make(map[string]j6RawAttempt, len(attempts))
+	for _, line := range t.Snapshot["engine.activity_attempts"].Rows {
+		var row rawRow
+		if json.Unmarshal(line, &row) != nil {
+			continue
+		}
+		key := attemptKey(row.WorkflowID, row.NodeID, row.Iteration, row.AttemptNumber)
+		seen[key]++
+		a, ok := attempts[key]
+		recorded := len(row.Result) > 0 && !bytes.Equal(bytes.TrimSpace(row.Result), []byte("null"))
+		out[key] = j6RawAttempt{agrees: ok && seen[key] == 1 && row.State == a.State && row.IsCurrent == a.IsCurrent &&
+			recorded == a.ResultRecorded && text(row.ClaimToken) == a.ClaimToken && text(row.WorkerID) == a.WorkerID}
+	}
+	for _, line := range t.Snapshot["engine.attempt_result_evidence"].Rows {
+		var row rawRow
+		if json.Unmarshal(line, &row) != nil {
+			continue
+		}
+		key := attemptKey(row.WorkflowID, row.NodeID, row.Iteration, row.AttemptNumber)
+		v := out[key]
+		v.evidence = true
+		out[key] = v
+	}
+	return out
+}
+
+// j6Executions maps an attempt key to the furthest delivery execution stage the
+// worker ledgers recorded for it: "execute_end", "execute_start" or absent.
+func j6Executions(e *J6Evidence) map[string]string {
+	out := map[string]string{}
+	if e == nil {
+		return out
+	}
+	for _, x := range e.Executions {
+		key := attemptKey(x.WorkflowID, x.NodeID, x.Iteration, x.AttemptNumber)
+		if out[key] != "execute_end" {
+			out[key] = x.Stage
+		}
+	}
+	return out
+}
+
+// j6KilledBy reports whether an invocation start has independent kill evidence:
+// a node death receipt of the invocation's own pod that finished after the start,
+// with the start before the kill command's upper bracket.
+func j6KilledBy(e *J6Evidence) func(WitnessEvent) bool {
+	return func(start WitnessEvent) bool {
+		if e == nil || e.Kill == nil || start.Timestamp.IsZero() || !start.Timestamp.Before(e.Kill.Command.Upper) {
+			return false
+		}
+		r, ok := e.Kill.Death.Receipts[start.PodUID]
+		return ok && r.Value.PodUID == start.PodUID && r.Value.FinishedAt.After(start.Timestamp)
 	}
 }

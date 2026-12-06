@@ -29,13 +29,19 @@ const (
 
 // MaxRefusalReason bounds the reason text of a refusal, and MaxRefusals bounds
 // how many refusals are reported, so the journal and log stay bounded.
+// MaxQueuedRefusals bounds the refusals waiting for the background writer; a
+// refusal that finds the queue full is dropped and counted, never waited for.
 const (
-	MaxRefusalReason = 256
-	MaxRefusals      = 1024
+	MaxRefusalReason  = 256
+	MaxRefusals       = 1024
+	MaxQueuedRefusals = 64
 )
 
 // Refusal records why a permit was not issued. It carries no secret: no token,
-// no claim token and no proof row, only the delivery's public identity.
+// no claim token and no proof row, only the delivery's public identity. The
+// request-supplied worker ID is reported only once the slot's observed owner
+// has proved it (stages after identity). Dropped counts the earlier refusals
+// that found the writer queue full.
 type Refusal struct {
 	Sequence    int       `json:"sequence"`
 	Stage       string    `json:"stage"`
@@ -46,6 +52,7 @@ type Refusal struct {
 	Slot        *int      `json:"slot,omitempty"`
 	WorkerID    string    `json:"worker_id,omitempty"`
 	Disposition string    `json:"disposition,omitempty"`
+	Dropped     int       `json:"dropped,omitempty"`
 	At          time.Time `json:"at"`
 }
 
@@ -83,11 +90,16 @@ type Authority struct {
 	Redact func(string) string
 	// Refused, when set, receives each of the first MaxRefusals refusals after an
 	// authenticated request (log and journal; an error there changes no response).
+	// It runs on one background writer, off the request path; Close drains it.
 	Refused func(Refusal)
 
 	mu       sync.Mutex
 	issued   map[string]struct{}
 	refusals int
+	queue    chan Refusal
+	dropped  int
+	closed   bool
+	writer   sync.WaitGroup
 }
 
 // boundReason cuts a reason to MaxRefusalReason bytes on a rune boundary.
@@ -120,19 +132,88 @@ func (a *Authority) refuse(w http.ResponseWriter, stage string, status int, publ
 	r := Refusal{Sequence: sequence, Stage: stage, Status: status, Reason: boundReason(reason), At: time.Now().UTC()}
 	if b != nil {
 		slot := b.Slot
-		r.DeliveryID, r.EventID, r.Slot, r.WorkerID, r.Disposition = b.DeliveryID, b.EventID, &slot, b.WorkerID, b.Disposition
+		r.DeliveryID, r.EventID, r.Slot, r.Disposition = b.DeliveryID, b.EventID, &slot, b.Disposition
+		if stage != "identity" {
+			// Past the identity stage the observed slot owner equals the worker ID.
+			r.WorkerID = b.WorkerID
+		}
 	}
-	a.Refused(r)
+	a.enqueue(r)
 }
 
-// locate proves the slot's worker. While the API server shows no running container
-// for the slot, it lists again until the request budget ends; every other answer,
-// including ambiguous ownership, is returned at once.
-func (a *Authority) locate(ctx context.Context, slot int) (string, string, error) {
+// enqueue hands a refusal to the background writer without waiting. A full
+// queue, or a closed authority, drops the refusal and counts it.
+func (a *Authority) enqueue(r Refusal) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		a.dropped++
+		return
+	}
+	if a.queue == nil {
+		a.queue = make(chan Refusal, MaxQueuedRefusals)
+		a.writer.Add(1)
+		go func(queue <-chan Refusal, report func(Refusal)) {
+			defer a.writer.Done()
+			for r := range queue {
+				report(r)
+			}
+		}(a.queue, a.Refused)
+	}
+	r.Dropped = a.dropped
+	select {
+	case a.queue <- r:
+	default:
+		a.dropped++
+	}
+}
+
+// Close writes every queued refusal, stops the background writer and returns
+// how many refusals were dropped. Later refusals are dropped.
+func (a *Authority) Close() int {
+	a.mu.Lock()
+	if !a.closed {
+		a.closed = true
+		if a.queue != nil {
+			close(a.queue)
+		}
+	}
+	a.mu.Unlock()
+	a.writer.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.dropped
+}
+
+// Definitive identity failures of a slot without a running container.
+var (
+	errRequesterRestarted = errors.New("requesting worker's container restarted")
+	errRequesterExited    = errors.New("requesting worker's container is not running")
+	errRequesterAbsent    = errors.New("slot candidate pods do not include the requesting worker")
+)
+
+// locate proves the slot's worker. It lists again until the request budget ends
+// only while the requesting worker's container is genuinely not yet observed:
+// its pod is pending, or no pod of the slot is listed yet. A restarted or exited
+// container of the requester, slot candidates that exclude the requester,
+// ambiguous ownership, an incomplete pod and a list error are returned at once.
+func (a *Authority) locate(ctx context.Context, slot int, want string) (string, string, error) {
 	for {
 		worker, podUID, err := a.LocateWorker(ctx, slot)
 		if !errors.Is(err, ErrNoObservedContainer) {
 			return worker, podUID, err
+		}
+		var pending *NotObservedError
+		if errors.As(err, &pending) && len(pending.Candidates) > 0 {
+			switch pending.Candidates[want] {
+			case CandidatePending:
+			case CandidateRestarted:
+				return "", "", errRequesterRestarted
+			case CandidateExited:
+				return "", "", errRequesterExited
+			default:
+				return "", "", errRequesterAbsent
+			}
 		}
 		timer := time.NewTimer(relistInterval)
 		select {
@@ -259,7 +340,7 @@ func (a *Authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), permitBudget)
 	defer cancel()
-	worker, podUID, err := a.locate(ctx, b.Slot)
+	worker, podUID, err := a.locate(ctx, b.Slot, b.WorkerID)
 	if err != nil || podUID == "" || worker != b.WorkerID {
 		reason := errText(err, "observed slot owner "+worker+" without the delivering worker")
 		a.refuse(w, "identity", http.StatusConflict, "worker identity is unproved", reason, &b)

@@ -667,22 +667,34 @@ def test_relay_pass_boundaries_without_an_event_belong_to_their_pass_and_are_not
         j6.check_relay_trace(rows[:2] + [dict(rows[2], relay_owner="intruder")], [])
 
 
-def with_failures(worker, statuses, *, gap=1):
-    """The fixture ledger with failed permit calls between disposition and permit."""
-    rows = [dict(r, worker="pod", monotonic_ns=10 * r["monotonic_ns"]) for r in worker]
+MS = 1_000_000
+
+
+def with_failures(worker, statuses):
+    """The fixture ledger with failed permit calls between disposition and permit.
+
+    Stages are 100 ms apart; each failed try lasts 1 ms and the next try starts
+    after the 25 ms pause, so every try and the permit fall inside the bound.
+    """
+    rows = [dict(r, worker="pod", monotonic_ns=100 * MS * r["monotonic_ns"]) for r in worker]
     at = next(i for i, r in enumerate(rows) if r["stage"] == "permit")
     base = {k: v for k, v in rows[at].items() if k != "permit_id"}
-    failed = [
-        dict(
-            base,
-            stage="permit_failed",
-            permit_try=n,
-            status=status,
-            reason="worker identity is unproved",
-            monotonic_ns=10 + gap * n,
+    failed = []
+    start = 101 * MS
+    for n, status in enumerate(statuses, 1):
+        failed.append(
+            dict(
+                base,
+                stage="permit_failed",
+                permit_try=n,
+                try_start_ns=start,
+                status=status,
+                reason="worker identity is unproved",
+                monotonic_ns=start + MS,
+            )
         )
-        for n, status in enumerate(statuses, 1)
-    ]
+        start += MS + j6.PERMIT_RETRY_NS + MS
+    rows[at].update(permit_try=len(statuses) + 1, try_start_ns=start, accepted_ns=start + MS)
     return rows[:at] + failed + rows[at:]
 
 
@@ -700,15 +712,29 @@ def test_an_exhausted_permit_retry_leaves_an_unacknowledged_delivery():
     worker = with_failures(worker, [])
     lost = {k: v for k, v in worker[1].items() if k not in {"permit_id", "monotonic_ns", "stage"}}
     lost["delivery_id"] = "lost"
+    failed = dict(lost, stage="permit_failed")
     exhausted = [
-        dict(lost, stage="admitted", monotonic_ns=-9),
-        dict(lost, stage="disposition", monotonic_ns=-8),
-        dict(lost, stage="permit_failed", permit_try=1, status=409, reason="", monotonic_ns=-7),
-        dict(lost, stage="permit_failed", permit_try=2, status=0, reason="x", monotonic_ns=-6),
-        dict(lost, stage="released", monotonic_ns=-5),
+        dict(lost, stage="admitted", monotonic_ns=-90 * MS),
+        dict(lost, stage="disposition", monotonic_ns=-80 * MS),
+        dict(
+            failed,
+            permit_try=1,
+            status=409,
+            reason="",
+            try_start_ns=-79 * MS,
+            monotonic_ns=-78 * MS,
+        ),
+        dict(
+            failed, permit_try=2, status=0, reason="x", try_start_ns=-50 * MS, monotonic_ns=-49 * MS
+        ),
+        dict(lost, stage="released", monotonic_ns=-40 * MS),
     ]
     result = j6.verify("pg", sender, restart, terminal, exhausted + worker, permits)
     assert result["status"] == "PASS"
+    # R565: the delivery lifetime ends at its release.
+    exhausted[3]["monotonic_ns"] = -30 * MS
+    with pytest.raises(j6.EvidenceError, match="PERMIT_FAILURE_RECORD"):
+        j6.verify("pg", sender, restart, terminal, exhausted + worker, permits)
 
 
 @pytest.mark.parametrize(
@@ -728,6 +754,16 @@ def test_an_exhausted_permit_retry_leaves_an_unacknowledged_delivery():
         ("after_permit", "PERMIT_FAILURE_RECORD"),
         ("out_of_order", "PERMIT_FAILURE_RECORD"),
         ("no_admission", "MISSING_DELIVERY_ADMISSION"),
+        ("no_delivery_id", "PERMIT_FAILURE_RECORD"),
+        ("no_try_start", "PERMIT_FAILURE_RECORD"),
+        ("try_start_after_end", "PERMIT_FAILURE_RECORD"),
+        ("admission_worker", "PERMIT_FAILURE_RECORD"),
+        ("short_pause", "PERMIT_RETRY_RULE"),
+        ("try_past_bound", "PERMIT_RETRY_RULE"),
+        ("late_permit", "PERMIT_RETRY_RULE"),
+        ("permit_short_pause", "PERMIT_RETRY_RULE"),
+        ("permit_try", "PERMIT_RETRY_RULE"),
+        ("permit_untimed", "PERMIT_RETRY_RULE"),
     ],
 )
 def test_permit_failures_outside_the_amendment_3_rule_are_rejected(change, reason):
@@ -759,13 +795,46 @@ def test_permit_failures_outside_the_amendment_3_rule_are_rejected(change, reaso
     elif change == "long_reason":
         first["reason"] = "x" * (j6.PERMIT_REASON_CHARS + 1)
     elif change == "before_disposition":
-        first["monotonic_ns"] = 5
+        first["try_start_ns"] = 5 * MS
     elif change == "after_permit":
-        second["monotonic_ns"] = 25
+        second["monotonic_ns"] = 250 * MS
     elif change == "out_of_order":
-        first["monotonic_ns"], second["monotonic_ns"] = 12, 11
+        first["monotonic_ns"] = second["monotonic_ns"] + 1
     elif change == "no_admission":
         worker.append(dict(second, delivery_id="unadmitted"))
+    elif change == "no_delivery_id":
+        # Sol's probe: such a row used to be skipped silently.
+        worker.append({k: v for k, v in second.items() if k != "delivery_id"})
+    elif change == "no_try_start":
+        del first["try_start_ns"]
+    elif change == "try_start_after_end":
+        first["try_start_ns"] = first["monotonic_ns"] + 1
+    elif change == "admission_worker":
+        worker[0]["worker"] = "other-pod"
+    elif change == "short_pause":
+        # Sol's probe: failures 1 ns apart.
+        second["try_start_ns"] = first["monotonic_ns"] + 1
+    elif change == "try_past_bound":
+        first["try_start_ns"], first["monotonic_ns"] = 960 * MS, 961 * MS
+        second["try_start_ns"], second["monotonic_ns"] = 1001 * MS, 1002 * MS
+        for row in worker:
+            if row["stage"] not in {"admitted", "disposition", "permit_failed"}:
+                row["monotonic_ns"] += j6.DELIVERY_BOUND_NS
+        permit = next(r for r in worker if r["stage"] == "permit")
+        permit.update(try_start_ns=1030 * MS, accepted_ns=1031 * MS)
+    elif change == "late_permit":
+        # Sol's probe: a permit over 2 s after admission.
+        permit = next(r for r in worker if r["stage"] == "permit")
+        for row in worker:
+            if row["stage"] not in {"admitted", "disposition", "permit_failed"}:
+                row["monotonic_ns"] += 2 * j6.DELIVERY_BOUND_NS
+        permit["accepted_ns"] = permit["monotonic_ns"] - MS
+    elif change == "permit_short_pause":
+        next(r for r in worker if r["stage"] == "permit")["try_start_ns"] = second["monotonic_ns"]
+    elif change == "permit_try":
+        next(r for r in worker if r["stage"] == "permit")["permit_try"] = 2
+    elif change == "permit_untimed":
+        del next(r for r in worker if r["stage"] == "permit")["accepted_ns"]
     with pytest.raises(j6.EvidenceError, match=reason):
         j6.verify("pg", sender, restart, terminal, worker, permits)
 
@@ -795,6 +864,9 @@ def test_witness_refusals_are_counted_by_stage_and_status():
         "by_stage": {"binding/400": 1, "identity/409": 1, "journal/503": 1},
     }
     assert j6.witness_refusals([]) == {"count": 0, "by_stage": {}}
+    proved = refusal_row(4, "state", 409, "durable disposition is unproved")
+    proved["data"].update(worker_id="pod:0", dropped=2)
+    assert j6.witness_refusals([proved])["count"] == 1
 
 
 @pytest.mark.parametrize(
@@ -807,8 +879,10 @@ def test_witness_refusals_are_counted_by_stage_and_status():
         refusal_row("1"),
         refusal_row(1, reason="é" * 129),
         refusal_row(1, reason=None),
+        {"kind": "refusal", "data": dict(refusal_row(1)["data"], worker_id="pod:0")},
+        {"kind": "refusal", "data": dict(refusal_row(1)["data"], dropped=-1)},
     ],
-    ids=["stage", "status", "zero", "cap", "text", "long", "none"],
+    ids=["stage", "status", "zero", "cap", "text", "long", "none", "unproved_worker", "dropped"],
 )
 def test_malformed_witness_refusals_are_rejected(bad):
     with pytest.raises(j6.EvidenceError, match="WITNESS_REFUSAL_RECORD"):
@@ -829,15 +903,24 @@ def ledger_delivery(disposition="CLAIMED", statuses=(409, 409), permit=True):
         binding.update(claim_request_id="r", claim_token_sha256="a" * 64)
     stages = {
         "admitted": dict(notice, stage="admitted", worker="pod", monotonic_ns=0),
-        "disposition": dict(binding, stage="disposition", worker="pod", monotonic_ns=10),
+        "disposition": dict(binding, stage="disposition", worker="pod", monotonic_ns=10 * MS),
     }
-    if permit:
-        stages["permit"] = dict(binding, stage="permit", worker="pod", monotonic_ns=90)
     failures = [
         dict(binding, stage="permit_failed", worker="pod", permit_try=n, status=s, reason="")
-        | {"monotonic_ns": 10 + 10 * n}
+        | {"try_start_ns": 30 * MS * n - 19 * MS, "monotonic_ns": 30 * MS * n - 18 * MS}
         for n, s in enumerate(statuses, 1)
     ]
+    if permit:
+        start = 30 * MS * (len(statuses) + 1) - 19 * MS
+        stages["permit"] = dict(
+            binding,
+            stage="permit",
+            worker="pod",
+            monotonic_ns=start + 2 * MS,
+            permit_try=len(statuses) + 1,
+            try_start_ns=start,
+            accepted_ns=start + MS,
+        )
     return stages, failures
 
 
@@ -861,6 +944,17 @@ def test_check_permit_failures_binds_each_retry(change, reason):
         failures[0]["permit_try"] = 2
     with pytest.raises(j6.EvidenceError, match=reason):
         j6.check_permit_failures("d", stages, failures)
+
+
+def test_check_permit_failures_rejects_a_retry_started_past_the_bound():
+    # The last failure was not retried after it, so only its start time is wrong.
+    stages, failures = ledger_delivery(permit=False)
+    failures[0].update(try_start_ns=960 * MS, monotonic_ns=961 * MS)
+    failures[1].update(try_start_ns=1001 * MS, monotonic_ns=1002 * MS)
+    with pytest.raises(j6.EvidenceError, match="PERMIT_RETRY_RULE"):
+        j6.check_permit_failures("d", stages, failures)
+    failures[1].update(try_start_ns=999 * MS, monotonic_ns=1002 * MS)
+    j6.check_permit_failures("d", stages, failures)
 
 
 def test_check_permit_failures_lets_the_last_failure_end_without_a_retry():

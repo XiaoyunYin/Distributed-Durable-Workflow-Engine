@@ -41,6 +41,7 @@ from j6_observe import (
     Observer,
     Sampler,
     checked_clock,
+    checker_evidence,
     checker_input,
     clean_outage,
     comparable_plan,
@@ -139,6 +140,24 @@ def checker_agreement(live, offline):
 # Amendment 3: the witness logs each permit refusal; keep a bounded, scrubbed tail.
 WITNESS_LOG_LINES = 4000
 WITNESS_LOG_BYTES = 1 << 20
+LOG_MARKER_RESERVE = 64
+
+
+def bounded_log(raw, limit=WITNESS_LOG_BYTES):
+    """Scrubbed log bytes, newline-terminated, at most `limit` bytes in all (R567).
+
+    The tail helper's omission marker, line withholding, replacement characters
+    and the final newline are all counted; past the cap, whole leading lines are
+    dropped behind a marker naming how many bytes were omitted.
+    """
+    data = (withhold(tail(raw, limit)) + "\n").encode("utf-8")
+    if len(data) <= limit:
+        return data
+    body = data[len(data) - (limit - LOG_MARKER_RESERVE) :]
+    newline = body.find(b"\n")
+    body = body[newline + 1 :] if newline >= 0 else b""
+    return f"[{len(data) - len(body)} earlier bytes omitted]\n".encode() + body
+
 
 ROUTE_INVENTORY = {
     "public": "/v1/workflows",
@@ -643,14 +662,19 @@ print(json.dumps(result))
             f"--tail={WITNESS_LOG_LINES}",
             f"--limit-bytes={WITNESS_LOG_BYTES}",
         )
-        text = withhold(tail(raw, WITNESS_LOG_BYTES))
-        (output / "witness.log").write_bytes(text.encode("utf-8") + b"\n")
+        (output / "witness.log").write_bytes(bounded_log(raw, WITNESS_LOG_BYTES))
 
-    def run_checker(self, state, output, sender, schedule_row, pods, censored, close):
+    def run_checker(self, state, output, sender, schedule_row, pods, censored, close, kill=None):
         checker = state / "checker"
         invocations = invocation_export([state / name for name in CONSUMERS], pods)
         write(output / "invocations.json", invocations)
         write(checker / "invocations.json", invocations)
+        # Amendment 3: delivery executions and kill.json for the J6 exemption.
+        evidence = checker_evidence(
+            [r for p in worker_paths(state) if p.is_file() for r in lines(p)], kill
+        )
+        write(output / "checker-evidence.json", evidence)
+        write(checker / "j6-evidence.json", evidence)
         arrivals = checker_input(sender, schedule_row)
         write(output / "arrivals.json", arrivals)
         write(checker / "arrivals.json", arrivals)
@@ -667,8 +691,11 @@ print(json.dumps(result))
                 f"{STATE}/arrivals.json",
                 "-witness-export",
                 f"{STATE}/invocations.json",
-                # Amendment 3: accept and report superseded TIMED_OUT claims.
+                # Amendment 3: accept and report superseded TIMED_OUT claims,
+                # cross-checked against the delivery executions and kill.json.
                 "-j6-superseded-claims",
+                "-j6-evidence",
+                f"{STATE}/j6-evidence.json",
             ]
         )
 
@@ -1175,6 +1202,7 @@ print(json.dumps(result))
                 list(pods.values()),
                 censored,
                 run["close"],
+                {"command": run["killed"], "death": run["death"]} if run["killed"] else None,
             )
             workload = comparable_plan(run["sender_report"])
             timing = {}

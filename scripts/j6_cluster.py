@@ -600,6 +600,7 @@ class Terminations:
         self.tls = tls_files(cluster.scratch / "node-tls", gateway)
         self.known = {}
         self.reasons = {}
+        self.recorded = {}
         self.lock = threading.Lock()
         source = self
 
@@ -640,11 +641,32 @@ class Terminations:
         with self.lock:
             self.known = dict.fromkeys(pod_ids(pods))
             self.reasons = {}
+            self.recorded = {}
+
+    def record(self, uid, cid):
+        """Inspect a container right after its kill, before its pod is deleted (R569).
+
+        A receipt is cached, so `/termination` answers from the cache once the
+        kubelet has removed the container; otherwise the reason is kept as the
+        pre-deletion reason. It never raises.
+        """
+        receipt = self.read(uid, cid)
+        with self.lock:
+            if (uid, cid) in self.known:
+                self.recorded[(uid, cid)] = self.reasons.get((uid, cid), "")
+        return receipt
 
     def reason(self, uid, cid):
-        """Why the last lookup of a followed container gave no receipt (empty if it did)."""
+        """Why the last lookup of a followed container gave no receipt (empty if it did).
+
+        A different reason from the pre-deletion inspection is named too.
+        """
         with self.lock:
-            return self.reasons.get((uid, cid), "")
+            last = self.reasons.get((uid, cid), "")
+            first = getattr(self, "recorded", {}).get((uid, cid), "")
+        if first and first != last:
+            return f"before deletion: {first}; last: {last}"
+        return last
 
     def read(self, uid, cid):
         identity = (uid, cid)

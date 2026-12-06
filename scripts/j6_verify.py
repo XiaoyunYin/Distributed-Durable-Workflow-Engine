@@ -46,7 +46,21 @@ BLANK = {"cut": None, "status": "INVALID"}
 # admission has room. Every failed call is one `permit_failed` worker row.
 PERMIT_RETRY_STATUSES = frozenset({0, 409, 503})
 DELIVERY_BOUND_NS = 10**9
+PERMIT_RETRY_NS = 25_000_000
 PERMIT_REASON_CHARS = 256
+# Every `permit_failed` row carries these fields; a row missing one is rejected,
+# never skipped. A retried delivery's `permit` row carries PERMIT_TIMING.
+PERMIT_FAILED_FIELDS = (
+    "delivery_id",
+    "worker",
+    "slot",
+    "permit_try",
+    "try_start_ns",
+    "status",
+    "reason",
+    "monotonic_ns",
+)
+PERMIT_TIMING = ("permit_try", "try_start_ns", "accepted_ns")
 # Amendment 3: the witness journals each permit refusal with its stage.
 REFUSAL_STATUS = {"binding": 400, "identity": 409, "kafka": 409, "state": 409, "journal": 503}
 REFUSAL_CAP = 1024
@@ -528,39 +542,65 @@ def project_binding(row):
 def check_permit_failures(delivery_id, stages, failures):
     """Failed permit calls of one delivery, in ledger order.
 
-    They are tries 1..n of the delivery's own binding, after its disposition and
-    before any permit. Only a CLAIMED delivery retries, only after a transient
-    refusal, and only while the delivery bound from admission still has room.
+    They are tries 1..n of the delivery's own binding, by its admission worker,
+    after its disposition and before any permit or release. Each try starts no
+    earlier than the previous failure (or the disposition) and ends after it
+    starts. Only a CLAIMED delivery retries, only after a transient refusal,
+    only while the delivery bound from admission has room for the 25 ms pause,
+    and each retry starts after that pause and before the bound. A permit that
+    follows failures is the next try, starts after the pause, and was accepted
+    before the bound.
     """
-    admit, disposition, permit = (stages.get(k) for k in ("admitted", "disposition", "permit"))
+    admit, disposition, permit, released = (
+        stages.get(k) for k in ("admitted", "disposition", "permit", "released")
+    )
+    bound = admit["monotonic_ns"] + DELIVERY_BOUND_NS
     previous = disposition["monotonic_ns"] if disposition else None
     for n, row in enumerate(failures, 1):
-        status = row["status"]
+        status, start = row["status"], row["try_start_ns"]
         require(
             disposition is not None
             and type(row["permit_try"]) is int
             and row["permit_try"] == n
-            and row["worker"] == disposition["worker"]
+            and row["worker"] == admit["worker"] == disposition["worker"]
             and project_binding(row) == project_binding(disposition)
             and all(admit[k] == row[k] for k in project_binding(admit))
             and type(status) is int
             and (status == 0 or 100 <= status <= 599)
             and isinstance(row["reason"], str)
             and len(row["reason"]) <= PERMIT_REASON_CHARS
-            and previous <= row["monotonic_ns"]
-            and (permit is None or row["monotonic_ns"] <= permit["monotonic_ns"]),
+            and type(start) is int
+            and type(row["monotonic_ns"]) is int
+            and previous <= start <= row["monotonic_ns"]
+            and (permit is None or row["monotonic_ns"] <= permit["monotonic_ns"])
+            and (released is None or row["monotonic_ns"] <= released["monotonic_ns"]),
             "PERMIT_FAILURE_RECORD",
             (delivery_id, n),
         )
+        require(
+            n == 1 or start - previous >= PERMIT_RETRY_NS, "PERMIT_RETRY_RULE", (delivery_id, n)
+        )
+        require(n == 1 or start < bound, "PERMIT_RETRY_RULE", (delivery_id, n))
         previous = row["monotonic_ns"]
         if n < len(failures) or permit is not None:
             require(
                 disposition["disposition"] == "CLAIMED"
                 and status in PERMIT_RETRY_STATUSES
-                and row["monotonic_ns"] < admit["monotonic_ns"] + DELIVERY_BOUND_NS,
+                and row["monotonic_ns"] + PERMIT_RETRY_NS < bound,
                 "PERMIT_RETRY_RULE",
                 (delivery_id, n),
             )
+    if failures and permit is not None:
+        timing = [permit.get(k) for k in PERMIT_TIMING]
+        require(
+            all(type(v) is int for v in timing)
+            and timing[0] == len(failures) + 1
+            and timing[1] - previous >= PERMIT_RETRY_NS
+            and timing[1] <= timing[2] < bound
+            and timing[2] <= permit["monotonic_ns"],
+            "PERMIT_RETRY_RULE",
+            (delivery_id, "permit"),
+        )
 
 
 def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed, close_label):
@@ -568,11 +608,19 @@ def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed
     failures = defaultdict(list)
     in_flight = {}
     for row in worker_rows:
-        if "delivery_id" not in row or row["stage"] == "busy":
-            continue
-        if row["stage"] == "permit_failed":
+        if row.get("stage") == "permit_failed":
             # The one repeatable stage; its order and rules are checked per delivery.
+            # Its fields are checked before any filtering, so none is skipped.
+            require(
+                all(k in row for k in PERMIT_FAILED_FIELDS)
+                and isinstance(row["delivery_id"], str)
+                and row["delivery_id"],
+                "PERMIT_FAILURE_RECORD",
+                row.get("delivery_id"),
+            )
             failures[row["delivery_id"]].append(row)
+            continue
+        if "delivery_id" not in row or row["stage"] == "busy":
             continue
         delivery = ledger[row["delivery_id"]]
         stage = row["stage"]
@@ -956,7 +1004,10 @@ def witness_refusals(rows):
             and data["stage"] in REFUSAL_STATUS
             and data["status"] == REFUSAL_STATUS[data["stage"]]
             and isinstance(data["reason"], str)
-            and len(data["reason"].encode()) <= PERMIT_REASON_CHARS,
+            and len(data["reason"].encode()) <= PERMIT_REASON_CHARS
+            and ("dropped" not in data or (type(data["dropped"]) is int and data["dropped"] >= 0))
+            # The request-supplied worker ID is reported only once it is proved.
+            and ("worker_id" not in data or data["stage"] in {"kafka", "state", "journal"}),
             "WITNESS_REFUSAL_RECORD",
             sequence,
         )

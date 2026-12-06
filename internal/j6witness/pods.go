@@ -17,12 +17,32 @@ const SlotAnnotation = "j6.durable-agent/slots"
 
 // ErrNoObservedContainer means the API server does not show a running container
 // for the slot yet. A replacement pod can claim before its status catches up, so
-// the permit handler lists again inside its request budget (Amendment 3).
-// ErrAmbiguousOwner is refused at once.
+// the permit handler lists again inside its request budget (Amendment 3), but
+// only while the requesting worker's own pod is not yet observed or its
+// container has not started. ErrAmbiguousOwner and ErrIncompletePod are refused
+// at once.
 var (
 	ErrNoObservedContainer = errors.New("slot has no observed container")
 	ErrAmbiguousOwner      = errors.New("ambiguous slot ownership")
+	ErrIncompletePod       = errors.New("slot pod has no name or UID")
 )
+
+// Candidate states of a slot pod without a running container.
+const (
+	CandidatePending   = "pending"
+	CandidateRestarted = "restarted"
+	CandidateExited    = "exited"
+)
+
+// NotObservedError is ErrNoObservedContainer with the slot's candidate pods,
+// keyed by worker identity ("<pod>:<slot>"), so the permit handler can tell a
+// container that has not started yet from a definitive identity failure.
+type NotObservedError struct {
+	Candidates map[string]string
+}
+
+func (e *NotObservedError) Error() string        { return ErrNoObservedContainer.Error() }
+func (e *NotObservedError) Is(target error) bool { return target == ErrNoObservedContainer }
 
 type ContainerState struct {
 	ID       string    `json:"containerID"`
@@ -122,24 +142,44 @@ func (p Pods) Worker(ctx context.Context, slot int) (string, string, error) {
 func findWorker(pods []Pod, container string, slot int) (string, string, error) {
 	pair := strconv.Itoa(slot/2*2) + "," + strconv.Itoa(slot/2*2+1)
 	var worker, uid string
+	candidates := map[string]string{}
+	incomplete := false
 	for _, pod := range pods {
 		if pod.Metadata.Deleted != nil || pod.Metadata.Annotations[SlotAnnotation] != pair {
 			continue
 		}
+		name := pod.Metadata.Name + ":" + strconv.Itoa(slot)
+		if pod.Metadata.Name == "" || pod.Metadata.UID == "" {
+			incomplete = true
+		}
+		state := CandidatePending
 		for _, c := range pod.Status.Containers {
-			if c.Name != container || c.ID == "" || c.State.Running == nil || c.RestartCount != 0 {
+			if c.Name != container {
 				continue
 			}
-			if worker != "" || pod.Metadata.Name == "" || pod.Metadata.UID == "" {
-				return "", "", ErrAmbiguousOwner
+			switch {
+			case c.RestartCount != 0:
+				state = CandidateRestarted
+			case c.State.Terminated != nil:
+				state = CandidateExited
+			case c.ID != "" && c.State.Running != nil:
+				if worker != "" || pod.Metadata.Name == "" || pod.Metadata.UID == "" {
+					return "", "", ErrAmbiguousOwner
+				}
+				worker, uid, state = name, pod.Metadata.UID, ""
 			}
-			worker, uid = pod.Metadata.Name+":"+strconv.Itoa(slot), pod.Metadata.UID
+		}
+		if state != "" {
+			candidates[name] = state
 		}
 	}
-	if worker == "" {
-		return "", "", ErrNoObservedContainer
+	if worker != "" {
+		return worker, uid, nil
 	}
-	return worker, uid, nil
+	if incomplete {
+		return "", "", ErrIncompletePod
+	}
+	return "", "", &NotObservedError{Candidates: candidates}
 }
 
 type NodeTermination struct {

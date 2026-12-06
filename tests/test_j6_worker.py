@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -58,7 +61,7 @@ def fixture(tmp_path: Path, *, disposition: str = j6.CLAIMED) -> tuple[j6.Slot, 
             },
         }
 
-    def permit(binding):
+    def permit(binding, deadline_ns=None):
         assert binding["attempt_number"] == 3
         assert binding["event_id"] == NOTICE["event_id"] and binding["relay_attempt"] == 2
         if disposition == j6.CLAIMED:
@@ -123,7 +126,7 @@ def test_permit_failure_leaves_delivery_unacknowledged(tmp_path, failure):
     slot, steps = fixture(tmp_path)
     original = slot.permit
 
-    def permit(binding):
+    def permit(binding, deadline_ns=None):
         response = original(binding)
         if failure == "missing":
             response["permit_id"] = ""
@@ -142,9 +145,14 @@ def test_permit_failure_leaves_delivery_unacknowledged(tmp_path, failure):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert "executed" not in steps
-    # A permit whose content mismatches the binding is not a transient refusal.
+    # A permit whose content mismatches the binding is not a transient refusal;
+    # it is journaled with the received status (R564) and never retried.
     assert steps.count("independent_permit") == 1, "J6 retried a mismatched permit"
-    assert "permit_failed" not in [row["stage"] for row in ledger(slot)]
+    [failed] = [row for row in ledger(slot) if row["stage"] == "permit_failed"]
+    assert (failed["status"], failed["reason"]) == (
+        200,
+        "J6 witness permit does not match the delivery",
+    )
 
 
 def refusal(status, body=b"worker identity is unproved\n"):
@@ -156,8 +164,8 @@ def refusing(slot, steps, failures):
     """Fail the first permit calls with `failures`, then use the fixture's witness."""
     original, calls = slot.permit, []
 
-    def permit(binding, **kwargs):
-        calls.append(kwargs)
+    def permit(binding, deadline_ns=None):
+        calls.append(deadline_ns)
         if len(calls) <= len(failures):
             steps.append("refused")
             raise failures[len(calls) - 1]
@@ -179,9 +187,9 @@ def test_transient_refusal_keeps_the_committed_claim(tmp_path):
     assert steps == ["durable", "refused", "refused", "independent_permit", "executed"], (
         "J6 dropped or repeated a committed claim on a transient permit refusal"
     )
-    assert calls[0] == {}, "J6 first permit request must keep the registered timeout"
-    assert all(0 < c["timeout"] <= j6.PERMIT_TIMEOUT for c in calls[1:])
     rows = ledger(slot)
+    deadline = rows[0]["monotonic_ns"] + j6.DELIVERY_BOUND_NS
+    assert calls == [deadline] * 3, "J6 permit tries must share the admission deadline"
     assert [row["stage"] for row in rows] == [
         "admitted",
         "claim_committed",
@@ -204,14 +212,14 @@ def test_transient_refusal_keeps_the_committed_claim(tmp_path):
         assert {k: row[k] for k in disposition if k not in j6_row_meta} == {
             k: disposition[k] for k in disposition if k not in j6_row_meta
         }, "J6 retried a different binding"
-        assert row["monotonic_ns"] + j6.PERMIT_RETRY_NS < rows[0]["monotonic_ns"] + (
-            j6.DELIVERY_BOUND_NS
-        )
-    deadline = rows[0]["monotonic_ns"] + j6.DELIVERY_BOUND_NS
-    for call, row in zip(calls[1:], failed, strict=True):
-        assert call["timeout"] < (deadline - row["monotonic_ns"]) / 1e9, (
-            "J6 permit retry timeout exceeds the delivery bound"
-        )
+        assert row["monotonic_ns"] + j6.PERMIT_RETRY_NS < deadline
+    permit = rows[5]
+    starts = [r["try_start_ns"] for r in failed] + [permit["try_start_ns"]]
+    assert starts[0] >= disposition["monotonic_ns"]
+    for previous, start in zip(failed, starts[1:], strict=True):
+        assert start - previous["monotonic_ns"] >= j6.PERMIT_RETRY_NS, "J6 retry skipped the pause"
+        assert start < deadline
+    assert permit["permit_try"] == 3 and permit["try_start_ns"] <= permit["accepted_ns"] < deadline
 
 
 def test_transport_error_is_retried_as_status_zero(tmp_path):
@@ -231,7 +239,7 @@ def test_persistent_refusal_exhausts_the_bound_without_ack(tmp_path, monkeypatch
     error = refusal(409) if failure == "refused" else TimeoutError("timed out")
     calls = refusing(slot, steps, [error] * 1000)
     ack = Mock(return_value=True)
-    with pytest.raises(OSError):
+    with pytest.raises(j6.PermitError):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert "executed" not in steps and "independent_permit" not in steps
@@ -242,6 +250,7 @@ def test_persistent_refusal_exhausts_the_bound_without_ack(tmp_path, monkeypatch
     deadline = rows[0]["monotonic_ns"] + j6.DELIVERY_BOUND_NS
     # Every retry started inside the bound; only the last failure may end past it.
     assert all(r["monotonic_ns"] + j6.PERMIT_RETRY_NS < deadline for r in failed[:-1])
+    assert all(r["try_start_ns"] < deadline for r in failed[1:])
     assert rows[-1]["stage"] == "permit_failed"
 
 
@@ -250,7 +259,7 @@ def test_non_transient_refusal_is_not_retried(tmp_path, status):
     slot, steps = fixture(tmp_path)
     calls = refusing(slot, steps, [refusal(status, b"invalid J6 permit binding\n")] * 3)
     ack = Mock(return_value=True)
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(j6.PermitError):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert len(calls) == 1 and "executed" not in steps
@@ -263,7 +272,7 @@ def test_duplicate_permit_refusal_is_recorded_not_retried(tmp_path, disposition)
     slot, steps = fixture(tmp_path, disposition=disposition)
     calls = refusing(slot, steps, [refusal(409)] * 3)
     ack = Mock(return_value=True)
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(j6.PermitError):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert len(calls) == 1
@@ -275,7 +284,7 @@ def test_abort_stops_the_permit_retry(tmp_path):
     slot.lifecycle.abort.set()
     calls = refusing(slot, steps, [refusal(503)] * 3)
     ack = Mock(return_value=True)
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(j6.PermitError):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert len(calls) == 1
@@ -580,3 +589,251 @@ def test_direct_probe_is_read_only_and_slot_scoped(tmp_path, monkeypatch):
     finally:
         slot.lifecycle.begin_drain()
         thread.join(2)
+
+
+# R563: one absolute deadline, and a late or aborted success is a failure.
+def test_late_permit_success_is_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(j6, "DELIVERY_BOUND_NS", 50_000_000)
+    slot, steps = fixture(tmp_path)
+    original = slot.permit
+
+    def slow(binding, deadline_ns=None):
+        time.sleep(0.08)
+        return original(binding)
+
+    slot.permit = slow
+    ack = Mock(return_value=True)
+    with pytest.raises(j6.PermitError, match="late permit"):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert "executed" not in steps
+    rows = ledger(slot)
+    [failed] = [row for row in rows if row["stage"] == "permit_failed"]
+    assert (failed["permit_try"], failed["status"]) == (1, 200)
+    assert "permit" not in [row["stage"] for row in rows]
+
+
+def test_permit_after_abort_is_a_failure(tmp_path):
+    slot, steps = fixture(tmp_path)
+    original = slot.permit
+
+    def aborting(binding, deadline_ns=None):
+        slot.lifecycle.abort.set()
+        return original(binding)
+
+    slot.permit = aborting
+    ack = Mock(return_value=True)
+    with pytest.raises(j6.PermitError, match="after abort"):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert "executed" not in steps
+
+
+class SlowWitness(BaseHTTPRequestHandler):
+    """A witness double: `mode` selects slow headers, slow body or a truncated body."""
+
+    mode = "ok"
+
+    def do_POST(self):  # noqa: N802
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.dumps({"permit_id": "p", "binding": {}}).encode()
+        if self.mode == "slow_headers":
+            time.sleep(0.6)
+        status = 409 if self.mode == "refused" else 200
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body) + (50 if self.mode == "truncated" else 0)))
+        self.end_headers()
+        if self.mode == "refused":
+            self.wfile.write(b"worker identity is unproved\n".ljust(len(body)))
+            return
+        if self.mode == "slow_body":
+            self.wfile.write(body[:5])
+            self.wfile.flush()
+            time.sleep(0.6)
+            self.wfile.write(body[5:])
+            return
+        if self.mode == "truncated":
+            self.wfile.write(body[:10])
+            return
+        if self.mode == "malformed":
+            self.wfile.write(b"{" + b" " * (len(body) - 1))
+            return
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        return
+
+
+@pytest.fixture
+def witness_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowWitness)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("mode", ["slow_headers", "slow_body"])
+def test_permit_client_never_outlives_the_absolute_deadline(witness_server, mode):
+    SlowWitness.mode = mode
+    client = j6.PermitClient(f"http://127.0.0.1:{witness_server.server_port}/v1/j6/permit", "t")
+    deadline = time.monotonic_ns() + 300_000_000
+    with pytest.raises(j6.PermitError) as raised:
+        client({"x": 1}, deadline)
+    assert time.monotonic_ns() < deadline + 200_000_000, "J6 permit exchange outlived its deadline"
+    # A failure after the response keeps the received status (R564).
+    assert raised.value.status == (0 if mode == "slow_headers" else 200)
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "reason"),
+    [
+        ("truncated", 200, "IncompleteRead"),
+        ("malformed", 200, "malformed permit body"),
+        ("refused", 409, "worker identity is unproved"),
+    ],
+)
+def test_permit_client_keeps_status_and_reason(witness_server, mode, status, reason):
+    SlowWitness.mode = mode
+    client = j6.PermitClient(f"http://127.0.0.1:{witness_server.server_port}/v1/j6/permit", "t")
+    with pytest.raises(j6.PermitError) as raised:
+        client({"x": 1}, time.monotonic_ns() + 900_000_000)
+    assert raised.value.status == status and reason in raised.value.reason
+    assert isinstance(raised.value, j6.DeliveryError), "both adapters must catch it"
+
+
+# R564: a terminal transport exception is normalized, journaled and catchable.
+@pytest.mark.parametrize(
+    "error", [http.client.IncompleteRead(b"{"), http.client.BadStatusLine("x"), ValueError("bad")]
+)
+def test_terminal_permit_exceptions_are_normalized(tmp_path, error):
+    # A duplicate disposition is never retried, so the first failure is terminal.
+    slot, steps = fixture(tmp_path, disposition="DUPLICATE_ALREADY_CLAIMED")
+    refusing(slot, steps, [error])
+    ack = Mock(return_value=True)
+    with pytest.raises(j6.PermitError) as raised:
+        slot.deliver(NOTICE, ack)
+    assert isinstance(raised.value, j6.DeliveryError)
+    ack.assert_not_called()
+    [failed] = [row for row in ledger(slot) if row["stage"] == "permit_failed"]
+    assert failed["reason"].startswith(type(error).__name__)
+
+
+def test_kafka_slot_survives_a_terminal_permit_error(monkeypatch, tmp_path):
+    slot, _ = fixture(tmp_path)
+    lifecycle = WorkerLifecycle()
+    slot.lifecycle = lifecycle
+    delivered = []
+
+    class Source:
+        lanes = (TopicPartition(j6.TOPIC, 0), TopicPartition(j6.TOPIC, 1))
+        empty_at_end = False
+
+        def __init__(self, *_args):
+            pass
+
+        def position(self, _lane):
+            return 0
+
+        def fetch(self, lane, offset):
+            return SimpleNamespace(
+                headers=[
+                    ("event-id", b"event-1"),
+                    ("event-type", b"attempt.dispatch"),
+                    ("schema-version", b"1"),
+                ],
+                key=b"event-1",
+                offset=offset,
+            )
+
+        def acknowledge(self, *_args):
+            return True
+
+        def close(self):
+            pass
+
+    def deliver(notice, _ack):
+        delivered.append(notice)
+        if len(delivered) >= 2:
+            lifecycle.drain.set()
+        raise j6.PermitError(200, "IncompleteRead: IncompleteRead(1 bytes read)")
+
+    monkeypatch.setattr(j6, "StaticKafka", Source)
+    monkeypatch.setattr(lifecycle, "can_start", lambda: not lifecycle.drain.is_set())
+    slot.deliver = deliver
+    slot.control = SimpleNamespace(traceparent="")
+    slot.execution = SimpleNamespace(control=None)
+    j6.run_kafka_slot("broker", SimpleNamespace(), slot)
+    assert len(delivered) == 2, "J6 Kafka slot died on a terminal permit error"
+
+
+# R560: J6 invocation evidence fails closed.
+def test_fail_closed_witness_refuses_to_start_without_a_durable_start(tmp_path, monkeypatch):
+    from workers import witness as witness_module
+
+    directory = tmp_path / "witness"
+    directory.mkdir()
+    ledger_witness = witness_module.InvocationWitness(
+        str(directory), "pod", "uid", fail_closed=True
+    )
+    monkeypatch.setattr(ledger_witness, "path", tmp_path / "missing" / "ledger.jsonl")
+    with pytest.raises(witness_module.WitnessWriteError):
+        ledger_witness.begin({"workflow_id": "wf"})
+    monkeypatch.setattr(ledger_witness, "path", directory / "ledger.jsonl")
+    with pytest.raises(witness_module.WitnessWriteError, match="incomplete"):
+        ledger_witness.begin({"workflow_id": "wf"})
+    assert not ledger_witness.inventory()["complete"]
+    legacy = witness_module.InvocationWitness(str(directory), "pod", "uid")
+    monkeypatch.setattr(legacy, "path", tmp_path / "missing" / "ledger.jsonl")
+    assert legacy.begin({"workflow_id": "wf"})["invocation_id"], "K3 ledger must stay log-only"
+
+
+def test_j6_mode_selects_the_fail_closed_witness(tmp_path, monkeypatch):
+    from workers import witness as witness_module
+
+    monkeypatch.setattr(witness_module, "_GLOBAL", None)
+    monkeypatch.setenv("DUR053_WITNESS_DIR", str(tmp_path))
+    monkeypatch.setenv("RUNTIME_J6_CLAIM_BEFORE_ACK", "1")
+    monkeypatch.delenv("DUR053_K4_CAMPAIGN", raising=False)
+    monkeypatch.setattr(witness_module, "campaign_enabled", lambda: False)
+    assert witness_module.configured_witness().fail_closed
+    monkeypatch.setattr(witness_module, "_GLOBAL", None)
+    monkeypatch.delenv("RUNTIME_J6_CLAIM_BEFORE_ACK")
+    assert not witness_module.configured_witness().fail_closed
+    monkeypatch.setattr(witness_module, "_GLOBAL", None)
+
+
+@pytest.mark.parametrize("failing", ["start", "end"])
+def test_runner_reports_nothing_without_durable_invocation_evidence(monkeypatch, failing):
+    from workers import runner as runner_module
+    from workers import witness as witness_module
+
+    class Failing:
+        def begin(self, fields):
+            if failing == "start":
+                raise witness_module.WitnessWriteError("start")
+            return {**fields, "invocation_id": "i"}
+
+        def end(self, _invocation, _outcome):
+            raise witness_module.WitnessWriteError("end")
+
+    monkeypatch.setattr(runner_module, "configured_witness", lambda: Failing())
+    control = Mock()
+    control.aborted.return_value = False
+    control.last_result_retry_count = 0
+    calls = []
+    registry = default_registry()
+    original = registry.resolve("pure.echo", "v1")
+
+    def activity(payload):
+        calls.append(payload)
+        return original(payload)
+
+    monkeypatch.setattr(registry, "resolve", lambda *_a: activity)
+    runner = ActivityRunner(control, registry)
+    task = ActivityTask("wf", "pure.echo", 0, "worker", "request", "pure.echo", "v1", {"x": 1})
+    with pytest.raises(witness_module.WitnessWriteError):
+        runner.run_task(task, claimed=Claim(3, "token", "PURE_ACTIVITY", "deadline"))
+    assert calls == ([] if failing == "start" else [{"x": 1}])
+    control.result.assert_not_called()

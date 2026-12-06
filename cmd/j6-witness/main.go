@@ -54,27 +54,41 @@ type journal struct {
 }
 
 func (j *journal) append(kind string, record any) error {
-	j.Lock()
-	defer j.Unlock()
-	row := struct {
+	return j.write(kind, record, true)
+}
+
+// write encodes one row before taking the lock, appends it and, with sync,
+// flushes the file. A diagnostic row is not synced; the next synced row flushes it.
+func (j *journal) write(kind string, record any, sync bool) error {
+	row, err := json.Marshal(struct {
 		Kind string `json:"kind"`
 		Data any    `json:"data"`
-	}{kind, record}
-	if err := json.NewEncoder(j.file).Encode(row); err != nil {
+	}{kind, record})
+	if err != nil {
 		return err
+	}
+	j.Lock()
+	defer j.Unlock()
+	if _, err := j.file.Write(append(row, '\n')); err != nil {
+		return err
+	}
+	if !sync {
+		return nil
 	}
 	return j.file.Sync()
 }
 
 // refused logs and journals one bounded, redacted permit refusal (Amendment 3).
-// A journal error is logged and changes no permit response.
+// It runs on the authority's background writer, never on the request path, and
+// does not sync the journal: a refusal is a diagnostic. A journal error is
+// logged and changes no permit response.
 func refused(j *journal, r j6witness.Refusal) {
-	log.Printf("J6 witness permit refused sequence=%d stage=%s status=%d delivery=%s reason=%q",
-		r.Sequence, r.Stage, r.Status, r.DeliveryID, r.Reason)
+	log.Printf("J6 witness permit refused sequence=%d stage=%s status=%d delivery=%s dropped=%d reason=%q",
+		r.Sequence, r.Stage, r.Status, r.DeliveryID, r.Dropped, r.Reason)
 	if r.Sequence == j6witness.MaxRefusals {
 		log.Printf("J6 witness permit refusals reached %d; later refusals are not reported", j6witness.MaxRefusals)
 	}
-	if err := j.append("refusal", r); err != nil {
+	if err := j.write("refusal", r, false); err != nil {
 		log.Printf("J6 witness refusal journal failed: %v", err)
 	}
 }
@@ -271,6 +285,11 @@ func run(ctx context.Context, c config) error {
 	server := &http.Server{Addr: c.Address, Handler: mux, ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
+	defer func() {
+		if dropped := authority.Close(); dropped > 0 {
+			log.Printf("J6 witness dropped %d permit refusal reports at a full queue", dropped)
+		}
+	}()
 	select {
 	case err := <-done:
 		return err

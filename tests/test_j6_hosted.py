@@ -5363,11 +5363,14 @@ def test_witness_log_is_retained_scrubbed_and_bounded(monkeypatch, tmp_path):
     assert f"--limit-bytes={hosted.WITNESS_LOG_BYTES}" in args
     text = (tmp_path / "witness.log").read_text(encoding="utf-8")
     assert secret not in text, "J6 witness log leaked a registered secret"
-    assert len(text.encode()) <= hosted.WITNESS_LOG_BYTES + 200
+    assert len(text.encode()) <= hosted.WITNESS_LOG_BYTES
     short = b'J6 witness permit refused stage=identity reason="slot has no observed container"\n'
+    short += b"token=" + secret.encode() + b"\n"
     job = SimpleNamespace(cluster=SimpleNamespace(ns=lambda *_a, **_k: short))
     hosted.Job.capture_witness_log(job, tmp_path)
-    assert "stage=identity" in (tmp_path / "witness.log").read_text(encoding="utf-8")
+    text = (tmp_path / "witness.log").read_text(encoding="utf-8")
+    assert "stage=identity" in text
+    assert secret not in text, "J6 witness log leaked a registered secret"
 
 
 def test_j6_runs_its_own_checker_lock_and_leaves_the_j2_lock():
@@ -5408,3 +5411,176 @@ def test_j6_checker_lock_and_worktree_stage_fail_closed(monkeypatch, tmp_path):
     staged.mkdir()
     with pytest.raises(ValueError, match="CR bytes"):
         j6_checker.stage(staged, None, ["go.mod", "pkg"])
+
+
+# R560: the checker receives the delivery executions and kill.json with the J6 mode.
+def test_run_checker_passes_the_j6_evidence(monkeypatch, tmp_path):
+    accepted = {"unexecuted_claims": [], "unfinished_invocations": []}
+    reports = {
+        name: checker_report(superseded=accepted)
+        for name in ("checker-live.json", "checker-offline.json")
+    }
+    job, state, output, close, seen = checker_job(monkeypatch, tmp_path, reports)
+    worker = state / overlay.CONSUMERS[0] / "worker.jsonl"
+    worker.parent.mkdir(parents=True)
+    execution = {
+        "workflow_id": "wf",
+        "node_id": "pure.echo",
+        "iteration": 0,
+        "attempt_number": 1,
+        "claim_token_sha256": "a" * 64,
+        "worker": "pod",
+    }
+    worker.write_text(
+        "".join(
+            json.dumps(dict(execution, stage=stage, monotonic_ns=n)) + "\n"
+            for n, stage in enumerate(["admitted", "execute_start", "execute_end", "released"])
+        )
+    )
+    kill = {"command": {"db_lower": "a", "db_upper": "b"}, "death": {"receipts": {}}}
+    hosted.Job.run_checker(job, state, output, None, None, [], False, close, kill)
+    for args in seen:
+        at = args.index("-j6-evidence")
+        assert args[at + 1] == f"{hosted.STATE}/j6-evidence.json"
+    evidence = json.loads((state / "checker" / "j6-evidence.json").read_text())
+    assert evidence == json.loads((output / "checker-evidence.json").read_text())
+    assert evidence["schema"] == "j6.checker-evidence.v1" and evidence["kill"] == kill
+    assert [e["stage"] for e in evidence["executions"]] == ["execute_start", "execute_end"]
+    assert set(evidence["executions"][0]) == set(observe.EXECUTION_FIELDS)
+    (tmp_path / "censored").mkdir()
+    job, state, output, close, seen = checker_job(monkeypatch, tmp_path / "censored", reports)
+    hosted.Job.run_checker(job, state, output, None, None, [], True, close)
+    assert all("-j6-evidence" not in args for args in seen)
+
+
+def invocation_session(directory, sequences):
+    directory.mkdir(parents=True, exist_ok=True)
+    rows = [{"event": "session", "session": "s", "pod_name": "pod", "pod_uid": "uid"}]
+    rows += [{"event": "start", "invocation_id": f"i{n}"} for n in sequences[1:]]
+    for row, n in zip(rows, sequences, strict=True):
+        row["sequence"] = n
+    (directory / "s.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+# R560: the exported inventory keeps a lost write visible.
+def test_invocation_export_keeps_the_real_inventory(tmp_path):
+    pods = [{"metadata": {"uid": "uid"}}]
+    invocation_session(tmp_path / "a", [1, 2, 3])
+    [ledger] = observe.invocation_export([tmp_path / "a"], pods)["ledgers"]
+    assert ledger["inventory"] | {"sha256": ""} == {
+        "session": "s",
+        "pod_name": "pod",
+        "pod_uid": "uid",
+        "file": "s.jsonl",
+        "attempted": 3,
+        "written": 3,
+        "errors": 0,
+        "sha256": "",
+        "complete": True,
+    }
+    invocation_session(tmp_path / "b", [1, 3, 4])
+    [ledger] = observe.invocation_export([tmp_path / "b"], pods)["ledgers"]
+    assert (ledger["inventory"]["attempted"], ledger["inventory"]["written"]) == (4, 3)
+    assert ledger["inventory"]["errors"] == 1 and not ledger["inventory"]["complete"]
+    invocation_session(tmp_path / "c", [1, 3, 2])
+    with pytest.raises(ValueError, match="sequence is not increasing"):
+        observe.invocation_export([tmp_path / "c"], pods)
+
+
+# R567: the retained witness log is at most 1 MiB including markers and newline.
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"x" * (hosted.WITNESS_LOG_BYTES + 10),
+        (b"y" * 100 + b"\n") * (hosted.WITNESS_LOG_BYTES // 50),
+        b"\xff" * hosted.WITNESS_LOG_BYTES,
+        (b"token=abc\n" + b"z" * 50 + b"\n") * (hosted.WITNESS_LOG_BYTES // 30),
+    ],
+    ids=["one-line", "lines", "invalid-utf8", "withheld"],
+)
+def test_witness_log_cap_counts_markers_and_newline(tmp_path, body):
+    job = SimpleNamespace(cluster=SimpleNamespace(ns=lambda *_a, **_k: body))
+    hosted.Job.capture_witness_log(job, tmp_path)
+    data = (tmp_path / "witness.log").read_bytes()
+    assert len(data) <= hosted.WITNESS_LOG_BYTES and data.endswith(b"\n")
+    data.decode("utf-8")
+
+
+class StoppingObserver(DeathObserver):
+    """The fake witness, but its command clock runs the kill action."""
+
+    def event_clock(self, target, action, label):
+        action()
+        return super().event_clock(target, action, label)
+
+
+# R569: every killed container is inspected before its pod is deleted.
+def test_kill_inspects_every_container_before_deleting_the_pods():
+    pods = killed_pods()
+    events = []
+
+    def record(uid, _cid):
+        time.sleep(0.05)
+        events.append(("record", uid))
+
+    reader = SimpleNamespace(record=record)
+    cluster = {
+        "node_reader": reader,
+        "node_exec": lambda *a, **_k: events.append(("stop", a[-1][:1])),
+        "delete_consumers": lambda *_a: events.append(("delete",)),
+    }
+    observer = StoppingObserver(pods, lambda _uid, _n: 137, lambda _n: [])
+    _, outcome, error = run_kill(observer, pods, cluster=cluster)
+    assert error is None, error
+    assert events[-1] == ("delete",) and events.count(("delete",)) == 1
+    assert sorted(e[1] for e in events if e[0] == "record") == ["a" * 36, "b" * 36]
+    # A self-exited pod is not stopped, but it is still inspected before deletion.
+    events.clear()
+    observer = StoppingObserver(pods, lambda uid, _n: 86 if uid == "a" * 36 else 137, lambda _n: [])
+    _, _, error = run_kill(observer, pods, cluster=cluster, self_exit="a" * 36)
+    assert [e for e in events if e[0] == "stop"] == [("stop", "b")]
+    assert {e[1] for e in events if e[0] == "record"} == {"a" * 36, "b" * 36}
+    assert events[-1] == ("delete",)
+
+
+def test_a_failed_kill_is_still_inspected_and_deleted_then_reported():
+    pods = killed_pods()
+    events = []
+
+    def node_exec(*args, **_kwargs):
+        raise cluster_module.CommandError("crictl stop", 1, b"", b"boom")
+
+    cluster = {
+        "node_reader": SimpleNamespace(record=lambda uid, cid: events.append(("record", uid))),
+        "node_exec": node_exec,
+        "delete_consumers": lambda *_a: events.append(("delete",)),
+    }
+    observer = StoppingObserver(pods, lambda _uid, _n: 137, lambda _n: [])
+    # CommandError is a ValueError, which run_kill reports as the kill's error.
+    _, outcome, error = run_kill(observer, pods, cluster=cluster)
+    assert outcome is None and error is not None and "crictl stop" in error
+    assert events[-1] == ("delete",) and len([e for e in events if e[0] == "record"]) == 2
+
+
+def test_the_node_reader_serves_a_recorded_receipt_after_the_container_is_removed():
+    reader, (uid, cid), calls = node_reader(crictl_status())
+    reader.recorded = {}
+    assert reader.record(uid, cid)["exit_code"] == 137
+    reader.cluster = SimpleNamespace(
+        node_exec=lambda *_a, **_k: (_ for _ in ()).throw(
+            cluster_module.CommandError("crictl inspect", 1, b"", b"not found")
+        )
+    )
+    assert reader.read(uid, cid)["exit_code"] == 137 and len(calls) == 1
+    # An inspection failure before deletion is kept and reported with the last one.
+    reader, (uid, cid), _ = node_reader(crictl_status(state="CONTAINER_RUNNING"))
+    reader.recorded = {}
+    assert reader.record(uid, cid) is None
+    reader.cluster = SimpleNamespace(
+        node_exec=lambda *_a, **_k: (_ for _ in ()).throw(
+            cluster_module.CommandError("crictl inspect", 1, b"", b"not found")
+        )
+    )
+    assert reader.read(uid, cid) is None
+    reason = reader.reason(uid, cid)
+    assert "before deletion: state is CONTAINER_RUNNING" in reason and "CommandError" in reason

@@ -32627,15 +32627,15 @@
         "-q",
         "tests/test_j6_worker.py::test_abort_stops_the_permit_retry"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "assert len(calls) == 1",
       "requires_database": false
     },
     {
       "id": "j6-r559-worker-retry-timeout-past-the-bound",
       "kind": "behavioral",
       "file": "python/workers/j6.py",
-      "old": "timeout = min(PERMIT_TIMEOUT, remaining / 1e9)",
-      "new": "timeout = PERMIT_TIMEOUT",
+      "old": "permit = self.permit(binding, deadline)",
+      "new": "permit = self.permit(binding, deadline + DELIVERY_BOUND_NS)",
       "command": [
         "uv",
         "run",
@@ -32645,14 +32645,14 @@
         "-q",
         "tests/test_j6_worker.py::test_transient_refusal_keeps_the_committed_claim"
       ],
-      "expected": "J6 permit retry timeout exceeds the delivery bound",
+      "expected": "J6 permit tries must share the admission deadline",
       "requires_database": false
     },
     {
       "id": "j6-r559-verifier-failed-call-is-a-repeated-stage",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "if row[\"stage\"] == \"permit_failed\":",
+      "old": "if row.get(\"stage\") == \"permit_failed\":",
       "new": "if False:",
       "command": [
         "uv",
@@ -32706,8 +32706,8 @@
       "id": "j6-r559-verifier-retry-past-the-delivery-bound",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and row[\"monotonic_ns\"] < admit[\"monotonic_ns\"] + DELIVERY_BOUND_NS,",
-      "new": "and True,",
+      "old": "require(n == 1 or start < bound,",
+      "new": "require(True,",
       "command": [
         "uv",
         "run",
@@ -32715,7 +32715,7 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[past_bound-PERMIT_RETRY_RULE]"
+        "tests/test_j6_verify.py::test_check_permit_failures_rejects_a_retry_started_past_the_bound"
       ],
       "expected": "DID NOT RAISE",
       "requires_database": false
@@ -32760,7 +32760,7 @@
       "id": "j6-r559-verifier-failure-worker",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and row[\"worker\"] == disposition[\"worker\"]",
+      "old": "and row[\"worker\"] == admit[\"worker\"] == disposition[\"worker\"]",
       "new": "and True",
       "command": [
         "uv",
@@ -32814,8 +32814,8 @@
       "id": "j6-r559-verifier-failure-before-disposition",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and previous <= row[\"monotonic_ns\"]",
-      "new": "and True",
+      "old": "and previous <= start <= row[\"monotonic_ns\"]",
+      "new": "and start <= row[\"monotonic_ns\"]",
       "command": [
         "uv",
         "run",
@@ -32832,8 +32832,8 @@
       "id": "j6-r559-verifier-failure-after-permit",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and (permit is None or row[\"monotonic_ns\"] <= permit[\"monotonic_ns\"]),",
-      "new": "and True,",
+      "old": "and (permit is None or row[\"monotonic_ns\"] <= permit[\"monotonic_ns\"])",
+      "new": "and True",
       "command": [
         "uv",
         "run",
@@ -32843,7 +32843,7 @@
         "-q",
         "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[after_permit-PERMIT_FAILURE_RECORD]"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "Actual message: \"PERMIT_RETRY_RULE",
       "requires_database": false
     },
     {
@@ -32904,8 +32904,8 @@
       "id": "j6-r559-verifier-refusal-reason-bytes",
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
-      "old": "and len(data[\"reason\"].encode()) <= PERMIT_REASON_CHARS,",
-      "new": "and True,",
+      "old": "and len(data[\"reason\"].encode()) <= PERMIT_REASON_CHARS",
+      "new": "and True",
       "command": [
         "uv",
         "run",
@@ -33012,8 +33012,8 @@
       "id": "j6-r559-harness-witness-log-unscrubbed",
       "kind": "behavioral",
       "file": "scripts/j6_hosted.py",
-      "old": "text = withhold(tail(raw, WITNESS_LOG_BYTES))",
-      "new": "text = raw.decode(\"utf-8\", \"replace\")",
+      "old": "data = (withhold(tail(raw, limit)) + \"\\n\").encode(\"utf-8\")",
+      "new": "data = (raw.decode(\"utf-8\", \"replace\") + \"\\n\").encode(\"utf-8\")",
       "command": [
         "uv",
         "run",
@@ -33130,8 +33130,8 @@
       "id": "j6-r559-checker-accepts-a-non-timed-out-attempt",
       "kind": "behavioral",
       "file": "internal/invariants/campaign.go",
-      "old": "if a.State != \"TIMED_OUT\" || ",
-      "new": "if ",
+      "old": "a.State != \"TIMED_OUT\" || a.IsCurrent",
+      "new": "a.IsCurrent",
       "command": [
         "go",
         "test",
@@ -33270,8 +33270,8 @@
       "id": "j6-r559-checker-flag-without-a-campaign",
       "kind": "behavioral",
       "file": "cmd/dur049-checker/main.go",
-      "old": "if *j6Superseded && *campaignPath == \"\" {",
-      "new": "if false {",
+      "old": "case *campaignPath == \"\" || *witnessPath == \"\":",
+      "new": "case false:",
       "command": [
         "go",
         "test",
@@ -33290,7 +33290,7 @@
       "id": "j6-r559-checker-flag-not-applied",
       "kind": "behavioral",
       "file": "cmd/dur049-checker/main.go",
-      "old": "invariants.CampaignOptions{J6SupersededClaims: *j6Superseded}",
+      "old": "invariants.CampaignOptions{J6SupersededClaims: *j6Superseded, J6Evidence: j6Evidence}",
       "new": "invariants.CampaignOptions{}",
       "command": [
         "go",
@@ -33304,6 +33304,956 @@
         "-v"
       ],
       "expected": "J6 mode must report its (empty) accepted cases",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-checker-malformed-evidence-accepted",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "evidenceOK = validJ6Evidence(opts.J6Evidence)",
+      "new": "evidenceOK = true",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionCrossChecksDeliveryExecutions$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-checker-unexecuted-claim-with-a-delivery-execution",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "evidenceOK && executed[key] == \"\" && superseded(key, a, false)",
+      "new": "evidenceOK && superseded(key, a, false)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionCrossChecksDeliveryExecutions$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-checker-unfinished-without-an-open-delivery-execution",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "executed[key] == \"execute_start\" && killedBy(e)",
+      "new": "killedBy(e)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionCrossChecksDeliveryExecutions$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-checker-cli-evidence-pairing",
+      "kind": "behavioral",
+      "file": "cmd/dur049-checker/main.go",
+      "old": "case !*j6Superseded || *j6EvidencePath == \"\":",
+      "new": "case false:",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/dur049-checker",
+        "-run",
+        "^TestJ6SupersededClaimsFlag$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode without its evidence pairing must fail",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-worker-witness-write-failure-logged-only",
+      "kind": "behavioral",
+      "file": "python/workers/witness.py",
+      "old": "raise WitnessWriteError(\"J6 invocation witness write failed\") from err",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_fail_closed_witness_refuses_to_start_without_a_durable_start"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-worker-witness-incomplete-session-starts",
+      "kind": "behavioral",
+      "file": "python/workers/witness.py",
+      "old": "if self.fail_closed and self.errors:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_fail_closed_witness_refuses_to_start_without_a_durable_start"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-worker-j6-witness-not-fail-closed",
+      "kind": "behavioral",
+      "file": "python/workers/witness.py",
+      "old": "fail_closed=os.getenv(\"RUNTIME_J6_CLAIM_BEFORE_ACK\") == \"1\"",
+      "new": "fail_closed=False",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_j6_mode_selects_the_fail_closed_witness"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-worker-result-after-a-lost-end",
+      "kind": "behavioral",
+      "file": "python/workers/runner.py",
+      "old": "witness.end(invocation, attempt_state)",
+      "new": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_runner_reports_nothing_without_durable_invocation_evidence[end]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-harness-inventory-from-surviving-rows",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "\"attempted\": attempted,",
+      "new": "\"attempted\": len(rows),",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_invocation_export_keeps_the_real_inventory"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r560-harness-checker-evidence-not-passed",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "\"-j6-evidence\",",
+      "new": "",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_run_checker_passes_the_j6_evidence"
+      ],
+      "expected": "is not in list",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r561-checker-duplicate-starts-not-reported",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "if n > 1 {",
+      "new": "if n > 1 && false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionNeedsOneMatchingStart$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "duplicate invocation start for attempt",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r561-checker-duplicate-start-accepted",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "!mismatched[invocation] && startCount[key] == 1 &&",
+      "new": "!mismatched[invocation] &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionNeedsOneMatchingStart$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode listed a rejected case as accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r561-checker-mismatched-start-accepted",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "ok && evidenceOK && !mismatched[invocation] &&",
+      "new": "ok && evidenceOK &&",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionNeedsOneMatchingStart$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode listed a rejected case as accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r562-checker-raw-row-disagreement-ignored",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "!ok || !self.agrees || self.evidence ||",
+      "new": "!ok || self.evidence ||",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionAgreesWithRawAttemptRows$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r562-checker-stale-result-evidence-ignored",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "!ok || !self.agrees || self.evidence ||",
+      "new": "!ok || !self.agrees ||",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionAgreesWithRawAttemptRows$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r562-checker-successor-raw-row-ignored",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "raw[bkey].agrees && ",
+      "new": "(raw[bkey].agrees || true) && ",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionAgreesWithRawAttemptRows$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r562-checker-raw-result-ignored",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "recorded == a.ResultRecorded && ",
+      "new": "(recorded == a.ResultRecorded || true) && ",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionAgreesWithRawAttemptRows$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r562-checker-duplicate-raw-row-ignored",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "seen[key] == 1 && ",
+      "new": "",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6ExemptionAgreesWithRawAttemptRows$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-k1184-checker-unfinished-without-kill-evidence",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "killedBy(e) && superseded(key, a, true)",
+      "new": "(killedBy(e) || true) && superseded(key, a, true)",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6UnfinishedInvocationNeedsKillEvidence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-k1184-checker-death-before-the-start",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "r.Value.FinishedAt.After(start.Timestamp)",
+      "new": "true",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6UnfinishedInvocationNeedsKillEvidence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-k1184-checker-start-after-the-kill-command",
+      "kind": "behavioral",
+      "file": "internal/invariants/campaign.go",
+      "old": "!start.Timestamp.Before(e.Kill.Command.Upper)",
+      "new": "false",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/invariants",
+        "-run",
+        "^TestJ6UnfinishedInvocationNeedsKillEvidence$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "J6 mode accepted the case",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r563-worker-late-permit-accepted",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if accepted >= deadline:",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_late_permit_success_is_a_failure"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r563-worker-permit-after-abort-accepted",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "if self.lifecycle.abort.is_set():",
+      "new": "if False:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_after_abort_is_a_failure"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r563-worker-header-phase-ignores-the-deadline",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "connection.request(\"POST\", self.path, body, headers)\n                connection.sock.settimeout(left())",
+      "new": "connection.request(\"POST\", self.path, body, headers)\n                connection.sock.settimeout(PERMIT_TIMEOUT)",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_client_never_outlives_the_absolute_deadline[slow_headers]"
+      ],
+      "expected": "J6 permit exchange outlived its deadline",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r564-worker-body-failure-loses-the-status",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "raise PermitError(status, bounded_error(err)) from err",
+      "new": "raise PermitError(0, bounded_error(err)) from err",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_client_keeps_status_and_reason[truncated-200-IncompleteRead]"
+      ],
+      "expected": "(0 == 200)",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r564-worker-truncated-body-unchecked",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "response.read()\n                    if response.length is not None",
+      "new": "response.read(MAX_CONTROL_BYTES + 1)\n                    if response.length is not None",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_client_keeps_status_and_reason[truncated-200-IncompleteRead]"
+      ],
+      "expected": "IncompleteRead",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r564-worker-malformed-body-escapes",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "raise PermitError(status, \"malformed permit body: \" + bounded_error(err)) from err",
+      "new": "raise",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_permit_client_keeps_status_and_reason[malformed-200-malformed permit body]"
+      ],
+      "expected": "JSONDecodeError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r564-worker-terminal-error-not-normalized",
+      "kind": "behavioral",
+      "file": "python/workers/j6.py",
+      "old": "raise PermitError(status, reason) from err",
+      "new": "raise",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_worker.py::test_terminal_permit_exceptions_are_normalized[error0]"
+      ],
+      "expected": "IncompleteRead",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-permit-failed-fields-unchecked",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "all(k in row for k in PERMIT_FAILED_FIELDS)",
+      "new": "True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[no_try_start-PERMIT_FAILURE_RECORD]"
+      ],
+      "expected": "KeyError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-admission-worker",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "row[\"worker\"] == admit[\"worker\"] == disposition[\"worker\"]",
+      "new": "row[\"worker\"] == disposition[\"worker\"]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[admission_worker-PERMIT_FAILURE_RECORD]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-try-start-after-its-end",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and previous <= start <= row[\"monotonic_ns\"]",
+      "new": "and previous <= start",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[try_start_after_end-PERMIT_FAILURE_RECORD]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-failure-after-release",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and (released is None or row[\"monotonic_ns\"] <= released[\"monotonic_ns\"])",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_an_exhausted_permit_retry_leaves_an_unacknowledged_delivery"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-retry-pause",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "n == 1 or start - previous >= PERMIT_RETRY_NS, \"PERMIT_RETRY_RULE\"",
+      "new": "True, \"PERMIT_RETRY_RULE\"",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[short_pause-PERMIT_RETRY_RULE]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-permit-past-the-bound",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and timing[1] <= timing[2] < bound",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[late_permit-PERMIT_RETRY_RULE]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-permit-pause",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and timing[1] - previous >= PERMIT_RETRY_NS",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[permit_short_pause-PERMIT_RETRY_RULE]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r565-verifier-permit-try",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and timing[0] == len(failures) + 1",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_permit_failures_outside_the_amendment_3_rule_are_rejected[permit_try-PERMIT_RETRY_RULE]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-relists-a-restarted-requester",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return \"\", \"\", errRequesterRestarted",
+      "new": "break",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitDefinitiveIdentityFailuresAreNotRelisted$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "waited or was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-relists-an-exited-requester",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return \"\", \"\", errRequesterExited",
+      "new": "break",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitDefinitiveIdentityFailuresAreNotRelisted$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "waited or was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-relists-for-another-pending-owner",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "return \"\", \"\", errRequesterAbsent",
+      "new": "break",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitDefinitiveIdentityFailuresAreNotRelisted$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "waited or was accepted",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-restart-not-classified",
+      "kind": "behavioral",
+      "file": "internal/j6witness/pods.go",
+      "old": "case c.RestartCount != 0:",
+      "new": "case false:",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6WitnessFindWorkerNamesTheRetryableCase$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "candidate state restarted was not classified",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-exit-not-classified",
+      "kind": "behavioral",
+      "file": "internal/j6witness/pods.go",
+      "old": "case c.State.Terminated != nil:",
+      "new": "case false:",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6WitnessFindWorkerNamesTheRetryableCase$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "candidate state exited was not classified",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-incomplete-pod-relisted",
+      "kind": "behavioral",
+      "file": "internal/j6witness/pods.go",
+      "old": "if incomplete {",
+      "new": "if incomplete && false {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6WitnessFindWorkerNamesTheRetryableCase$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "a slot pod without a UID must be refused at once",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r566-witness-refusal-on-the-request-path",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "\ta.enqueue(r)\n}",
+      "new": "\ta.Refused(r)\n}",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRefusalWriterIsOffTheRequestPath$",
+        "-count=1",
+        "-v",
+        "-timeout",
+        "20s"
+      ],
+      "expected": "test timed out",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r567-witness-journals-an-unproved-worker",
+      "kind": "behavioral",
+      "file": "internal/j6witness/permit.go",
+      "old": "if stage != \"identity\" {",
+      "new": "if true {",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./internal/j6witness",
+        "-run",
+        "^TestJ6PermitRefusalsAreRecordedBoundedAndRedacted$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "an unproved worker ID was reported",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r567-verifier-unproved-worker-accepted",
+      "kind": "behavioral",
+      "file": "scripts/j6_verify.py",
+      "old": "and (\"worker_id\" not in data or data[\"stage\"] in {\"kafka\", \"state\", \"journal\"})",
+      "new": "and True",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_verify.py::test_malformed_witness_refusals_are_rejected[unproved_worker]"
+      ],
+      "expected": "DID NOT RAISE",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r567-harness-log-cap-ignores-markers",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "if len(data) <= limit:",
+      "new": "if True:",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_witness_log_cap_counts_markers_and_newline[lines]"
+      ],
+      "expected": "len(data) <= hosted.WITNESS_LOG_BYTES",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r568-checker-j6-flags-on-other-paths",
+      "kind": "behavioral",
+      "file": "cmd/dur049-checker/main.go",
+      "old": "case *lifecyclePath != \"\" || *leaseAuditPath != \"\" || *clockProbe:",
+      "new": "case false:",
+      "command": [
+        "go",
+        "test",
+        "-p",
+        "1",
+        "./cmd/dur049-checker",
+        "-run",
+        "^TestJ6ModeIsRejectedOnOtherPaths$",
+        "-count=1",
+        "-v"
+      ],
+      "expected": "must fail before dispatch",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r569-harness-deletes-before-inspection",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "            failures = [command.exception() for command in kills]\n            cluster.delete_consumers(pods)",
+      "new": "            cluster.delete_consumers(pods)\n            failures = [command.exception() for command in kills]",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_kill_inspects_every_container_before_deleting_the_pods"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r569-harness-kill-not-inspected",
+      "kind": "behavioral",
+      "file": "scripts/j6_observe.py",
+      "old": "                record(uid, cid)",
+      "new": "                pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_kill_inspects_every_container_before_deleting_the_pods"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j6-r569-node-reader-record-does-not-inspect",
+      "kind": "behavioral",
+      "file": "scripts/j6_cluster.py",
+      "old": "        receipt = self.read(uid, cid)",
+      "new": "        receipt = None",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_the_node_reader_serves_a_recorded_receipt_after_the_container_is_removed"
+      ],
+      "expected": "TypeError",
       "requires_database": false
     }
   ]
