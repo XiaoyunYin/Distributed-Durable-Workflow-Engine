@@ -262,20 +262,40 @@ def test_structural_restart_sentences_follow_the_cuts():
         assert kafka["unpublished"]["task"] == 0 and pg["published_unread"]["possible"] == 0
 
 
-def test_release_index_is_pending_and_lists_the_five_packets():
+def test_release_index_is_published_and_lists_the_five_packets():
     text = (EVIDENCE / "release-index.md").read_text(encoding="utf-8")
-    assert "pending owner approval" in text.lower()
-    assert "j6-v1-evidence" in text and "tag not created" in text
+    url = "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/tag/j6-v1-evidence"
+    assert "**Status: published.**" in text and f"[`j6-v1-evidence`]({url})" in text
+    assert "2026-12-06" in text and "with the owner's approval" in text
+    assert "The owner approved publication of this pre-release." in text
+    for stale in ("pending", "tag not created", "Planned", "Owner decision needed"):
+        assert stale not in text, stale
+    assert "GitHub's asset digests" in text
     assert MANIFEST["planned_prerelease_tag"] == "j6-v1-evidence"
-    assert "pending owner approval" in MANIFEST["approval_state"]
+    assert MANIFEST["approval_state"].startswith("published 2026-12-06 with owner approval")
+    assert "pending" not in MANIFEST["approval_state"]
+    assert "no release exists" not in (EVIDENCE / "results.md").read_text(encoding="utf-8")
     assert len(MANIFEST["packets"]) == 5
     for label in LABELS:
         packet = MANIFEST["packets"][label]
         assert packet["planned_asset"] in text and packet["j6_zip_sha256"] in text
+        assert f"{packet['j6_zip_bytes']:,}" in text
         assert packet["artifact_digest"].removeprefix("sha256:") in text
-        assert packet["planned_asset"].startswith(
-            f"j6-v1--r{packet['run_id']}--a1--{label}--artifact-"
-        )
+        prefix = f"j6-v1--r{packet['run_id']}--a1--{label}--artifact-"
+        assert packet["planned_asset"].startswith(prefix)
+
+
+def test_claim_map_links_the_published_evidence():
+    row = next(
+        line
+        for line in (ROOT / "experiments/portfolio/recruiter/claim-evidence.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if "backlog-recovery/j6-v1/results.md" in line
+    )
+    url = "https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/tag/j6-v1-evidence"
+    manifest_link = "[Manifest](../backlog-recovery/j6-v1/manifest.json)"
+    assert f"{manifest_link} · [Evidence packets]({url}) · [Actions run 47643904280" in row
 
 
 def test_committed_directory_stays_within_the_budget():
