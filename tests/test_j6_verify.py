@@ -272,6 +272,18 @@ def test_invalid_or_violating_arm(arm, change, reason):
         j6.verify(arm, sender, restart, terminal, worker, permits)
 
 
+def test_permit_binding_claim_must_match_the_durable_claim_row():
+    # The permit's proof is compared with the claim row as a whole (R556), so a forged proof
+    # is rejected there. This forges the binding's claim fields instead, which only the key
+    # comparison against the claim row sees before the later delivery join.
+    _, _, terminal, _, permits = packets("pg")
+    permits[0]["binding"]["claim_request_id"] = "replayed-from-another-claim"
+    tables = terminal["snapshot"]["tables"]
+    with pytest.raises(j6.EvidenceError) as failure:
+        j6.reconcile_delivery("pg", tables, [], permits, {}, set(), "terminal")
+    assert "PERMIT_CLAIM_BINDING" in str(failure.value)
+
+
 def test_kafka_crossing_retained_as_possible():
     sender, restart, terminal, worker, permits = packets("kafka")
     restart["before"]["lanes"][j6.lane_for(EVENT)]["end"] = 0

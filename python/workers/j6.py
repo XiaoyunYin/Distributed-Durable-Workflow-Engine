@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from kafka import KafkaConsumer, TopicPartition
@@ -201,7 +201,7 @@ class PermitClient:
         status, raw = 0, b""
         try:
             kind = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
-            connection = kind(self.host, self.port, timeout=left())
+            connection = kind(cast(str, self.host), self.port, timeout=left())
             try:
                 connection.request("POST", self.path, body, headers)
                 connection.sock.settimeout(left())
@@ -245,7 +245,7 @@ class KillAtAck:
     ) -> None:
         self.arm_file, self.exit_process = arm_file, exit_process
 
-    def __call__(self, record: Callable[[], None]) -> None:
+    def __call__(self, record: Callable[[], object]) -> None:
         if self.arm_file is None:
             return
         try:

@@ -3890,7 +3890,7 @@
       "kind": "behavioral",
       "file": "scripts/j6_verify.py",
       "old": "key(proof[\"claim\"], CLAIM) == key(binding, CLAIM) == key(claims[a], CLAIM)",
-      "new": "key(binding, CLAIM) == key(claims[a], CLAIM)",
+      "new": "True",
       "command": [
         "uv",
         "run",
@@ -3898,9 +3898,9 @@
         "-m",
         "pytest",
         "-q",
-        "tests/test_j6_verify.py::test_invalid_or_violating_arm[pg-forged-PERMIT_CLAIM_BINDING]"
+        "tests/test_j6_verify.py::test_permit_binding_claim_must_match_the_durable_claim_row"
       ],
-      "expected": "DID NOT RAISE",
+      "expected": "assert 'PERMIT_CLAIM_BINDING' in",
       "requires_database": false
     },
     {
