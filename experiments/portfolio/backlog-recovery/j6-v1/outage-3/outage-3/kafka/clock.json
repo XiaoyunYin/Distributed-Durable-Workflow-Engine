@@ -1,0 +1,18 @@
+{
+  "bracket_widths_ns": {
+    "measured": 21059469,
+    "setup": 6462711
+  },
+  "measured": {
+    "database": "2026-12-06T12:18:30.141388Z",
+    "observer_after": "2026-12-06T12:18:30.151212001Z",
+    "observer_before": "2026-12-06T12:18:30.130152532Z"
+  },
+  "setup": {
+    "database": "2026-12-06T12:13:49.713021Z",
+    "observer_after": "2026-12-06T12:13:49.714780130Z",
+    "observer_before": "2026-12-06T12:13:49.708317419Z"
+  },
+  "uncertainty_ns": 21059469,
+  "valid": true
+}

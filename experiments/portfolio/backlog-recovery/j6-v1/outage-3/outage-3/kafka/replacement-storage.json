@@ -1,0 +1,15 @@
+{
+  "marker_consumed": false,
+  "worker_prefixes": [
+    {
+      "path": "consumer-01",
+      "sha256": "909b1c51edbdc0bb9f3b27c0a65547cb33fda8febf1fa4ef8fcfe7c58c793965",
+      "size": 628063
+    },
+    {
+      "path": "consumer-23",
+      "sha256": "fd76014cd93eac760cafb314cc83d040259a3afe14435a68b1f7e8b8db4b7af9",
+      "size": 656951
+    }
+  ]
+}

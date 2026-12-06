@@ -1,0 +1,17 @@
+{
+  "arm": "pure",
+  "campaign": "j6-q13-d7e25745bb38-47643904280-outage-2",
+  "cap": 16,
+  "cell": "outage",
+  "count": 420,
+  "dispatch_journal": "j2.dispatch-journal.v1",
+  "execution_id": "j6-ecd74ee93bba0299392a6386d6fa93a8",
+  "namespace": "j6-4312be6b23f50297b716400b3ad78e00",
+  "origin_ns": 1796558577133906001,
+  "rate": "2.00",
+  "request_timeout": "10s",
+  "seed": 562650933,
+  "stop_ns": 1796558787133906001,
+  "warmup_end_ns": 1796558637133906001,
+  "workload_id": "4312be6b23f50297b716400b3ad78e00"
+}

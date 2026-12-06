@@ -1,0 +1,15 @@
+{
+  "cap_seconds": 10800,
+  "elapsed_seconds": 26,
+  "forecast_seconds": 9806,
+  "remaining_arms": 4,
+  "stage_seconds": {
+    "build": 600,
+    "export": 300,
+    "final": 900,
+    "qualification_checks": 1200,
+    "reset": 480,
+    "run": 840,
+    "setup": 1800
+  }
+}

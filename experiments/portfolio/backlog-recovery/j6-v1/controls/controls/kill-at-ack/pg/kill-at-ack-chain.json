@@ -1,0 +1,65 @@
+{
+  "claim": [
+    "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060",
+    "pure.echo",
+    0,
+    1
+  ],
+  "hook": {
+    "attempt_number": 1,
+    "claim_request_id": "consumer-23-574b4c6fb-pzqts:2:c93c83c9-2489-4333-b7fa-df66adc06bfc",
+    "claim_token_sha256": "8cbc392e56c8f49f3fbbdcadb1f8610a6601ec813b4ca4406b7fc0133f00f5f4",
+    "delivery_id": "a8267811-10d5-5bd4-af1e-5d2ade225291",
+    "disposition": "CLAIMED",
+    "event_id": "0889a638-665d-41c2-a9d0-f6eed47b2a5f",
+    "event_type": "attempt.dispatch",
+    "iteration": 0,
+    "lane": 4,
+    "monotonic_ns": 1303208604790,
+    "node_id": "pure.echo",
+    "permit_id": "c03f7c35-091e-486b-b262-8d9561700451",
+    "relay_attempt": 1,
+    "relay_owner": "24228976-4e85-4252-9f16-406043e34774",
+    "slot": 2,
+    "stage": "kill_at_ack",
+    "time_ns": 1796561326551844567,
+    "transport": "pg",
+    "worker": "consumer-23-574b4c6fb-pzqts",
+    "worker_id": "consumer-23-574b4c6fb-pzqts:2",
+    "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+  },
+  "receipt": {
+    "attempt_number": 2,
+    "iteration": 0,
+    "node_id": "pure.echo",
+    "result": {
+      "run_id": "31c6d8cffd6aa47caddcd8a132fafec4",
+      "sequence": 60
+    },
+    "revision": 5,
+    "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+  },
+  "redelivery": [
+    {
+      "attempt_number": 1,
+      "delivery_id": "02abddbb-2575-573b-bb4f-2130890193f4",
+      "disposition": "DUPLICATE_ALREADY_CLAIMED",
+      "event_id": "0889a638-665d-41c2-a9d0-f6eed47b2a5f",
+      "event_type": "attempt.dispatch",
+      "iteration": 0,
+      "lane": 4,
+      "monotonic_ns": 1351118840248,
+      "node_id": "pure.echo",
+      "permit_id": "5af67f0e-a7a1-4f30-b792-54197504b1ca",
+      "relay_attempt": 13,
+      "relay_owner": "24228976-4e85-4252-9f16-406043e34774",
+      "slot": 2,
+      "stage": "ack_complete",
+      "time_ns": 1796561374462079836,
+      "transport": "pg",
+      "worker": "consumer-23-574b4c6fb-xfsnc",
+      "worker_id": "consumer-23-574b4c6fb-xfsnc:2",
+      "workflow_id": "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060"
+    }
+  ]
+}

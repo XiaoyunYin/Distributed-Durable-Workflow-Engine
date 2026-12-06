@@ -1,0 +1,46 @@
+{
+  "campaign_id": "j6-q13-d7e25745bb38-47643904280-outage-2",
+  "formulas": {
+    "campaign_id": "<prefix>-<first 12 hex of head>-<GITHUB_RUN_ID>-<job>",
+    "execution_id": "j6-<first 32 lowercase hex characters of SHA-256('<head>/<source>/<arm>')>",
+    "namespace": "j6-<workload_id>",
+    "planned_sha256": "SHA-256 of the canonical JSON of the J2 pure plan rows (workflow_id, key, activity, scheduled_ns, request) for run_id=workload_id, namespace, seed, rate and count",
+    "seed": "first 31 bits of SHA-256(source)",
+    "source": "<campaign_id>/<cell>/<repeat>",
+    "version": "j6-identity-v1",
+    "workload_id": "first 32 lowercase hex characters of SHA-256(source)"
+  },
+  "grid": {
+    "outage": 150,
+    "rate": "2.00"
+  },
+  "head": "d7e25745bb380c49016a2bd70a34b52b2545cef1",
+  "job": "outage-2",
+  "pairs": [
+    {
+      "arms": [
+        {
+          "arm": "pg",
+          "execution_id": "j6-8a825c220ccfdda5fc523d263cfa57dc"
+        },
+        {
+          "arm": "kafka",
+          "execution_id": "j6-ecd74ee93bba0299392a6386d6fa93a8"
+        }
+      ],
+      "cell": "outage",
+      "count": 420,
+      "namespace": "j6-4312be6b23f50297b716400b3ad78e00",
+      "planned_sha256": "016ff4227aa33c8b5a8603ab6cad826c029ed2eb7536a540de0c3df2cf471943",
+      "rate": "2.00",
+      "repeat": 2,
+      "seed": 562650933,
+      "seed_source": "j6-q13-d7e25745bb38-47643904280-outage-2/outage/2",
+      "workload_id": "4312be6b23f50297b716400b3ad78e00"
+    }
+  ],
+  "prefix": "j6-q13",
+  "registration_sha256": "50f46fac4addd32e894ac930eef7e642237ab49d699f36b2698694d2e5aacb65",
+  "run_id": "47643904280",
+  "schema": "j6.identity-precommit.v1"
+}

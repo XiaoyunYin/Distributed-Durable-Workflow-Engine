@@ -1,0 +1,265 @@
+{
+  "arm": "pg",
+  "derived": true,
+  "outage_intervals_ns": {
+    "confirmed_death_to_restart_command": [
+      149600788000,
+      149718317000
+    ],
+    "kill_command_to_confirmed_death": [
+      373368000,
+      399383000
+    ],
+    "kill_command_to_restart_command": [
+      149974218000,
+      150117638000
+    ]
+  },
+  "quiet": {
+    "dispositions": [
+      1120,
+      1081
+    ],
+    "endpoint": [
+      1796556008703518000,
+      1796556009703720000
+    ],
+    "quiet_end": 940.620681307,
+    "quiet_start": 909.620708569,
+    "state_fingerprint": "981a21ead9a99085a360e98e03a0a8dee68feb08d08ed4ec7d7809a8b39b7744"
+  },
+  "residual": {
+    "active_attempts": [],
+    "outbox": [],
+    "unconsumed": [],
+    "unread": [],
+    "workflows": []
+  },
+  "restart": {
+    "arm": "pg",
+    "backlog_identity_count": 291,
+    "backlog_union_definite": 291,
+    "backlog_union_possible": 291,
+    "boundary_only": [],
+    "crossings": [],
+    "overlap_attempts": [],
+    "published_unread": {
+      "definite": 0,
+      "definite_attempts": 0,
+      "possible": 0,
+      "possible_attempts": 0
+    },
+    "stranded": [],
+    "unpublished": {
+      "by_type": {
+        "attempt.dispatch": {
+          "oldest_ns": 145587892000,
+          "relay_attempts": 214,
+          "rows": 291
+        },
+        "attempt.redispatch": {
+          "oldest_ns": 115532415000,
+          "relay_attempts": 0,
+          "rows": 561
+        }
+      },
+      "event": 0,
+      "task": 852,
+      "task_attempts": 291,
+      "total": 852
+    }
+  },
+  "restart_offsets": {
+    "after": {
+      "db_lower": "2026-12-06T11:19:10.913375Z",
+      "db_upper": "2026-12-06T11:19:10.927575Z",
+      "lanes": [
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 0,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 1,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 2,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 3,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 4,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 5,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 6,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 7,
+          "next": 0
+        }
+      ]
+    },
+    "before": {
+      "db_lower": "2026-12-06T11:19:10.707147Z",
+      "db_upper": "2026-12-06T11:19:10.808659Z",
+      "lanes": [
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 0,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 1,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 2,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 3,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 4,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 5,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 6,
+          "next": 0
+        },
+        {
+          "earliest": 0,
+          "end": 0,
+          "has_commit": false,
+          "lane": 7,
+          "next": 0
+        }
+      ]
+    }
+  },
+  "schema": "j6.derived-arm-summary.v1",
+  "sources": {
+    "arm.json": {
+      "bytes": 594575,
+      "sha256": "e4817a097eb9512eeec20a67092de14a7ebecae30ad89b8929347b862fb63478"
+    },
+    "j6-verdict.json": {
+      "bytes": 335954,
+      "sha256": "ab73638941630df737f18b78772899d30021255147102aa72ec1da35d20d5e06"
+    },
+    "kill.json": {
+      "bytes": 1273,
+      "sha256": "24d9628ee3f93c4d904db2cf4d1b795bdb4f8180f573dcb9fc05131caf09a74f"
+    },
+    "restart-command.json": {
+      "bytes": 150,
+      "sha256": "1dd26197a5ac5f00f092dd9896ac79c6eab717a752f579c6f9a04d243f57a572"
+    },
+    "restart-cut.json": {
+      "bytes": 3095966,
+      "sha256": "a95681a04f54c74df4920c0b9bf5d47df22abba0c721e0349956135b61a8622c"
+    }
+  },
+  "status": "PASS",
+  "timings": {
+    "clock_uncertainty_ns": 4133206,
+    "first_result_ns": [
+      1883673000,
+      3012441000
+    ],
+    "m1_ns": [
+      2045669000,
+      2193139000
+    ],
+    "m2_ns": [
+      53881036000,
+      54998705000
+    ],
+    "ready_ns": [
+      2877714000,
+      2995445000
+    ]
+  },
+  "verdict": {
+    "accepted_count": 420,
+    "claim_bracket_count": 421,
+    "claim_count": 421,
+    "definite_unread_at_close": 0,
+    "dispositions": {
+      "CLAIMED": 421,
+      "DUPLICATE_ALREADY_CLAIMED": 680
+    },
+    "receipt_count": 420,
+    "redispatch_rows": 680,
+    "residual": {
+      "active_attempts": [],
+      "outbox": [],
+      "unconsumed": [],
+      "unread": [],
+      "workflows": []
+    },
+    "status": "PASS",
+    "witness_refusals": {
+      "by_stage": {},
+      "count": 0
+    }
+  }
+}

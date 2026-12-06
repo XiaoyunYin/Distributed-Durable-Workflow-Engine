@@ -1,0 +1,93 @@
+{
+  "clock": {
+    "db_lower": "2026-12-06T12:02:34.420617Z",
+    "db_upper": "2026-12-06T12:02:34.420721Z",
+    "value": "2026-12-06T12:02:34.420617Z"
+  },
+  "lanes": {
+    "0": {
+      "lane": 0,
+      "monotonic_ns": 716322574044,
+      "offset": 0,
+      "slot": 0,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553542930222,
+      "transport": "kafka",
+      "worker": "consumer-01-866bbdf6b5-t6wd5"
+    },
+    "1": {
+      "lane": 1,
+      "monotonic_ns": 716427775823,
+      "offset": 0,
+      "slot": 0,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553648132051,
+      "transport": "kafka",
+      "worker": "consumer-01-866bbdf6b5-t6wd5"
+    },
+    "2": {
+      "lane": 2,
+      "monotonic_ns": 716323236504,
+      "offset": 0,
+      "slot": 1,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553543593232,
+      "transport": "kafka",
+      "worker": "consumer-01-866bbdf6b5-t6wd5"
+    },
+    "3": {
+      "lane": 3,
+      "monotonic_ns": 716428772638,
+      "offset": 0,
+      "slot": 1,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553649129216,
+      "transport": "kafka",
+      "worker": "consumer-01-866bbdf6b5-t6wd5"
+    },
+    "4": {
+      "lane": 4,
+      "monotonic_ns": 716370353907,
+      "offset": 0,
+      "slot": 2,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553590710485,
+      "transport": "kafka",
+      "worker": "consumer-23-8b58b4d6f-psnpz"
+    },
+    "5": {
+      "lane": 5,
+      "monotonic_ns": 716474977935,
+      "offset": 0,
+      "slot": 2,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553695334623,
+      "transport": "kafka",
+      "worker": "consumer-23-8b58b4d6f-psnpz"
+    },
+    "6": {
+      "lane": 6,
+      "monotonic_ns": 716368469984,
+      "offset": 0,
+      "slot": 3,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553588826372,
+      "transport": "kafka",
+      "worker": "consumer-23-8b58b4d6f-psnpz"
+    },
+    "7": {
+      "lane": 7,
+      "monotonic_ns": 716474211208,
+      "offset": 0,
+      "slot": 3,
+      "stage": "fetch_empty",
+      "time_ns": 1796558553694567576,
+      "transport": "kafka",
+      "worker": "consumer-23-8b58b4d6f-psnpz"
+    }
+  },
+  "pods": {
+    "consumer-01-866bbdf6b5-t6wd5": "762c65e8-09e5-4bc1-b59f-3d9b246e7f3a",
+    "consumer-23-8b58b4d6f-psnpz": "2fa8cc4b-c109-4062-961a-fecfa63aa38f"
+  }
+}

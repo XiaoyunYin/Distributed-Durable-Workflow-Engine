@@ -1,0 +1,10 @@
+{
+  "coverage": "terminal-campaign",
+  "j6_superseded_claims": {
+    "unexecuted_claims": [
+      "dur053-31c6d8cffd6aa47caddcd8a132fafec4-417557607-000060/pure.echo/0/1"
+    ],
+    "unfinished_invocations": []
+  },
+  "status": "PASS"
+}

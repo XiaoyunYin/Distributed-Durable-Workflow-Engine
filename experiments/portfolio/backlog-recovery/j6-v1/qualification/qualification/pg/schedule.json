@@ -1,0 +1,17 @@
+{
+  "arm": "pure",
+  "campaign": "j6-q13-d7e25745bb38-47641928215-qualification",
+  "cap": 16,
+  "cell": "qualification",
+  "count": 420,
+  "dispatch_journal": "j2.dispatch-journal.v1",
+  "execution_id": "j6-026c150b1a9b8e6c1a92db1796c53ca4",
+  "namespace": "j6-53e97037b18ba9f15415530cb3f30c1f",
+  "origin_ns": 1796555744701422687,
+  "rate": "2.00",
+  "request_timeout": "10s",
+  "seed": 703903771,
+  "stop_ns": 1796555954701422687,
+  "warmup_end_ns": 1796555804701422687,
+  "workload_id": "53e97037b18ba9f15415530cb3f30c1f"
+}
