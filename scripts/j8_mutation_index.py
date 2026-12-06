@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from mutation_shards import MANIFEST, REPORT_NAMES, SHARDS, assign_shards, verify_reports
+from mutation_shards import REPORT_NAMES, ROOT, SHARDS, assign_shards, verify_reports
 
 INDEX = "mutation-index.json"
 PRODUCER = "build_scan"
 WORKFLOW = ".github/workflows/ci.yml"
+MANIFEST = "mutations/manifest.json"
 JOB_LABELS = {"linux": "Linux", "powershell": "PowerShell"}
 KINDS = {"behavioral": "behavioral_detections", "configuration_tripwire": "tripwires"}
 MAX_REPORT_BYTES = 32 << 20
@@ -136,17 +137,37 @@ def capture_report(
         return zipped.read(filename)
 
 
+def candidate_blob(commit: str, path: str) -> bytes:
+    try:
+        return subprocess.check_output(
+            ["git", "cat-file", "blob", f"{commit}:{path}"],
+            cwd=ROOT,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+    except subprocess.SubprocessError as error:
+        raise ValueError(f"cannot read candidate blob {commit}:{path}") from error
+
+
 def case_rows(
-    report: dict[str, Any], expected: dict[str, dict[str, Any]], assigned: set[str]
+    report: dict[str, Any],
+    expected: dict[str, dict[str, Any]],
+    assigned: set[str],
+    source_hashes: dict[str, str],
 ) -> list[dict[str, str]]:
-    if report.get("source_basis") != "HEAD" or {row["id"] for row in report["cases"]} != assigned:
-        raise ValueError("report source basis or case membership differs from the candidate shard")
+    if report.get("source_basis") != "working-tree overlay":
+        raise ValueError("report source basis differs from the hosted CI mutation runner")
+    if {row["id"] for row in report["cases"]} != assigned:
+        raise ValueError("report case membership differs from the candidate shard")
     cases = []
     for result in report["cases"]:
         case_id = result["id"]
-        kind = expected[case_id].get("kind", "behavioral")
+        case = expected[case_id]
+        kind = case.get("kind", "behavioral")
         if kind not in KINDS or result.get("kind") != kind:
             raise ValueError(f"{case_id}: mutation detection kind differs from manifest")
+        if result.get("source_sha256") != source_hashes[case["file"]]:
+            raise ValueError(f"{case_id}: source_sha256 differs from candidate blob {case['file']}")
         cases.append({"id": case_id, "kind": kind})
     return cases
 
@@ -162,11 +183,10 @@ def collect(
     tag: str,
     run_id: int,
     output: Path,
-    manifest_path: Path = MANIFEST,
 ) -> dict[str, Any]:
     run_path = f"runs/{run_id}"
     repository_id = validate_run(api.get(run_path), repository, commit, run_id)
-    manifest_bytes = manifest_path.read_bytes()
+    manifest_bytes = candidate_blob(commit, MANIFEST)
     manifest = json.loads(manifest_bytes)
     expected = {case["id"]: case for case in manifest["cases"]}
     if not expected or len(expected) != len(manifest["cases"]):
@@ -235,6 +255,13 @@ def collect(
             }
         verified = verify_reports(manifest, reports, suffix, commit)
 
+    source_hashes = {}
+    for path in sorted({case["file"] for case in expected.values()}):
+        blob = candidate_blob(commit, path)
+        # The runner hashes UTF-8 text read with universal newlines before applying the patch.
+        normalized = blob.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        source_hashes[path] = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
     shells = {}
     for platform, shards in SHARDS.items():
         assignment = assign_shards(manifest["cases"], platform)
@@ -242,7 +269,7 @@ def collect(
         for shard in shards:
             key = (platform, shard)
             assigned = {case for case, owner in assignment.items() if owner == shard}
-            cases = case_rows(verified[key], expected, assigned)
+            cases = case_rows(verified[key], expected, assigned, source_hashes)
             kinds = Counter(row["kind"] for row in cases)
             sources[key].update(counts(kinds), cases=cases)
             totals.update(kinds)
@@ -259,7 +286,7 @@ def collect(
         "tag": tag,
         "ci": {"workflow": WORKFLOW, "run_id": run_id, "attempt": 1, "url": base},
         "manifest": {
-            "path": "mutations/manifest.json",
+            "path": MANIFEST,
             "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         },
         "shells": shells,

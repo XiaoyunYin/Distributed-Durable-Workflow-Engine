@@ -3,6 +3,9 @@
 J8 uses the stock Linux/amd64 runtime and worker Dockerfile targets. The
 [J8 protocol](../../experiments/portfolio/release-verification/protocol.md)
 defines the accepted tier, claims, scan policy and check boundaries.
+The [worker Dockerfile](../local/Dockerfile.worker) pins the Python slim-trixie
+index and installs the Debian OpenSSL security packages at
+`3.5.10-1~deb13u1`. Verify the installed versions in the next worker seal's SBOM.
 
 ## Tooling and hosted qualification
 
@@ -35,6 +38,21 @@ individual Unknown or disputed determinations in `Classifications`. Use
 `advisory` with an advisory ID or `source` with a `Type:Source` key for a
 High exception. Use `family` with a `Type:Source` key for triage. The
 owner's acceptance goes in the release grant.
+
+From the repository root, draft the review and a Markdown worklist using the
+artifact ID from the seal run summary.
+
+```sh
+python scripts/j8_scan_review_draft.py /path/to/j8-seal-1 \
+  --artifact-id "$ARTIFACT_ID" --out-dir /path/to/draft
+```
+
+The Go helper checks the local seal and membership against the raw Grype
+reports, then reports the evaluator's first policy error. The worklist keeps
+the individual classification placeholders, fixable High and Critical
+blockers, proposed High exception groups and family triage groups visible
+after that first error. The draft leaves the reviewer and review record empty.
+Claude fills them after review and updates the draft dates and evidence.
 
 Set `J8_SCAN_REVIEW` to the exact review JSON bytes for a record that fits
 in a single environment secret. For a larger record, gzip those bytes,
@@ -81,9 +99,13 @@ mutation reports are still available (CI retains them for 14 days).
 The seal's `build_scan` job reads the run, attempt-specific jobs and
 artifact metadata with the job's Actions read token. It requires each
 Linux/Bash and PowerShell shard's mutation and upload steps to succeed,
-checks the original artifact ZIP SHA-256 and report source SHA, then
-reconciles case IDs, kinds and counts against the candidate manifest and
-shard selection. An invalid, missing or expired report blocks the seal.
+checks the original artifact ZIP SHA-256, and requires each report's
+`git_commit` to match the candidate and `source_basis` to be
+`working-tree overlay` as emitted by hosted CI. It reconciles case IDs,
+kinds and counts against the committed candidate manifest and shard
+selection. Each case's `source_sha256` must match the SHA-256 of its
+committed source blob with line endings normalized to LF, as in the
+mutation runner. An invalid, missing or expired report blocks the seal.
 
 The seal contains the original ZIPs under `mutation-reports/` and
 `mutation-index.json`. To review the index, compare its candidate, tag
