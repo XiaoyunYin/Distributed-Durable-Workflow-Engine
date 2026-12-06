@@ -753,7 +753,7 @@ print(json.dumps(result))
                 ),
                 "J6 checker did not report its superseded claims",
             )
-        trace = read(checker / "snapshot.json")["snapshot"]["engine.workflow_executions"]["rows"]
+        trace = read(checker / "snapshot.json")["Snapshot"]["engine.workflow_executions"]["rows"]
         require(
             {r["workflow_id"]: (r["state"], r["revision"]) for r in trace}
             == {

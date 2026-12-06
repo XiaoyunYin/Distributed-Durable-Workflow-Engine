@@ -34255,6 +34255,22 @@
       ],
       "expected": "TypeError",
       "requires_database": false
+    },
+    {
+      "id": "j6-r570-checker-snapshot-key",
+      "kind": "behavioral",
+      "file": "scripts/j6_hosted.py",
+      "old": "        trace = read(checker / \"snapshot.json\")[\"Snapshot\"][\"engine.workflow_executions\"][\"rows\"]",
+      "new": "        trace = read(checker / \"snapshot.json\")[\"snapshot\"][\"engine.workflow_executions\"][\"rows\"]",
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_j6_hosted.py::test_run_checker_uses_the_j6_mode_and_retains_its_accepted_cases"
+      ],
+      "expected": "KeyError",
+      "requires_database": false
     }
   ]
 }

@@ -5275,7 +5275,17 @@ def checker_job(monkeypatch, tmp_path, reports):
     def report(path, snapshot=None, **_kwargs):
         if snapshot is not None:
             snapshot.write_text(
-                json.dumps({"snapshot": {"engine.workflow_executions": {"rows": rows}}})
+                json.dumps(
+                    {
+                        "Snapshot": {
+                            "engine.workflow_executions": {
+                                "count": len(rows),
+                                "sha256": "e" * 64,
+                                "rows": rows,
+                            }
+                        }
+                    }
+                )
             )
         return reports[path.name], {}
 
