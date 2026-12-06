@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import os
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -40,6 +42,15 @@ FETCH_WAIT_MS = 100
 FETCH_MIN_BYTES = 1
 MAX_CONTROL_BYTES = 8192
 ATTEMPT_KEYS = ("workflow_id", "node_id", "iteration", "attempt_number")
+PERMIT_TIMEOUT = 1.0
+# A committed claim is not dropped on a transient permit failure. The adapter
+# re-requests the permit for the same binding while a retry can still start
+# inside the registered 1 s delivery bound, measured from admission
+# (protocol Amendment 3). Status 0 is a call that got no HTTP response.
+DELIVERY_BOUND_NS = 1_000_000_000
+PERMIT_RETRY_NS = 25_000_000
+PERMIT_RETRY_STATUSES = frozenset({0, 409, 503})
+PERMIT_REASON_CHARS = 256
 
 
 class DeliveryError(RuntimeError):
@@ -113,7 +124,7 @@ class Ledger:
         with self.path.open("ab"):
             pass
 
-    def record(self, stage: str, notice: dict[str, Any], **fields: Any) -> None:
+    def record(self, stage: str, notice: dict[str, Any], **fields: Any) -> dict[str, Any]:
         with self.lock, self.path.open("ab") as handle:
             row = dict(
                 notice,
@@ -126,6 +137,18 @@ class Ledger:
             handle.write(json.dumps(row, separators=(",", ":")).encode() + b"\n")
             handle.flush()
             os.fsync(handle.fileno())
+        return row
+
+
+def permit_failure(err: OSError | http.client.HTTPException) -> tuple[int, str]:
+    """The HTTP status (0 without a response) and bounded reason of a failed permit call."""
+    if isinstance(err, urllib.error.HTTPError):
+        try:
+            body = err.read(PERMIT_REASON_CHARS + 1).decode("utf-8", "replace")
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
+            body = ""
+        return err.code, (body.strip() or str(err.reason))[:PERMIT_REASON_CHARS]
+    return 0, f"{type(err).__name__}: {err}"[:PERMIT_REASON_CHARS]
 
 
 class PermitClient:
@@ -133,13 +156,13 @@ class PermitClient:
         self.url, self.token = url, token
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
-    def __call__(self, binding: dict[str, Any]) -> dict[str, Any]:
+    def __call__(self, binding: dict[str, Any], timeout: float = PERMIT_TIMEOUT) -> dict[str, Any]:
         request = urllib.request.Request(
             self.url,
             json.dumps(binding, separators=(",", ":")).encode(),
             {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
         )
-        with self.opener.open(request, timeout=1.0) as response:
+        with self.opener.open(request, timeout=min(timeout, PERMIT_TIMEOUT)) as response:
             if response.status != 200:
                 raise DeliveryError("J6 witness did not issue a permit")
             raw = response.read(MAX_CONTROL_BYTES + 1)
@@ -193,7 +216,7 @@ class Slot:
         notice: dict[str, Any],
         acknowledge: Callable[[dict[str, Any]], bool],
     ) -> None:
-        self.ledger.record("admitted", notice)
+        admitted = self.ledger.record("admitted", notice)
         request_id = f"{self.worker}:{uuid.uuid4()}"
         response = self.control._post(
             "/v1/j6/claim-delivery",
@@ -239,7 +262,7 @@ class Slot:
         elif disposition not in DUPLICATES:
             raise DeliveryError("J6 delivery has no durable disposition")
         self.ledger.record("disposition", binding)
-        permit = self.permit(binding)
+        permit = self.request_permit(binding, admitted["monotonic_ns"], claimed=claim is not None)
         permit_id = permit.get("permit_id")
         if not isinstance(permit_id, str) or not permit_id or permit.get("binding") != binding:
             raise DeliveryError("J6 witness permit does not match the delivery")
@@ -262,6 +285,43 @@ class Slot:
                 self.execution.run_task(task, claimed=claim)
             finally:
                 self.ledger.record("execute_end", binding, permit_id=permit_id)
+
+    def request_permit(
+        self, binding: dict[str, Any], admitted_ns: int, *, claimed: bool
+    ) -> dict[str, Any]:
+        """Request the permit; for a committed claim, retry a transient refusal in the bound.
+
+        Every failed call is journaled as one `permit_failed` row with its try,
+        status and reason. A retry starts only while the delivery bound from
+        admission still has room for the backoff, and it times out at that bound.
+        Any other error, such as a malformed body or a permit whose content
+        mismatches the binding (checked by the caller), is never retried.
+        """
+        deadline = admitted_ns + DELIVERY_BOUND_NS
+        timeout = None
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                if timeout is None:
+                    return self.permit(binding)
+                return self.permit(binding, timeout=timeout)
+            except (OSError, http.client.HTTPException) as err:
+                status, reason = permit_failure(err)
+                row = self.ledger.record(
+                    "permit_failed", binding, permit_try=attempt, status=status, reason=reason
+                )
+                if (
+                    not claimed
+                    or status not in PERMIT_RETRY_STATUSES
+                    or row["monotonic_ns"] + PERMIT_RETRY_NS >= deadline
+                    or self.lifecycle.abort.wait(PERMIT_RETRY_NS / 1e9)
+                ):
+                    raise
+                remaining = deadline - time.monotonic_ns()
+                if remaining <= 0:
+                    raise
+                timeout = min(PERMIT_TIMEOUT, remaining / 1e9)
 
     def wait_for_publication(self, notice: dict[str, Any]) -> bool:
         while not self.lifecycle.aborted():

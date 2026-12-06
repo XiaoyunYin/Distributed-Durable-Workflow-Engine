@@ -113,6 +113,29 @@ type CampaignReport struct {
 	InvariantsCovered                   []string          `json:"invariants_covered"`
 	InvariantsNotCovered                []string          `json:"invariants_not_covered"`
 	InvariantOutcomes                   map[string]string `json:"invariant_outcomes"`
+	J6Superseded                        *J6Superseded     `json:"j6_superseded_claims,omitempty"`
+}
+
+// CampaignOptions selects opt-in reconciliation modes. The zero value is the
+// registered DUR-053 and J2 behaviour, and its report is unchanged.
+type CampaignOptions struct {
+	// J6SupersededClaims is the J6 claim-before-acknowledgment mode (J6 protocol
+	// Amendment 3). A J6 consumer commits its claim before the witness permit and
+	// the acknowledgment, so a claim can be abandoned before its invocation starts,
+	// or killed between start and end. Such an attempt is accepted only when it is
+	// TIMED_OUT, not current, has no recorded result and no ATTEMPT_RESULT_RECORDED
+	// history, and a later attempt of the same iteration exists; an unfinished
+	// invocation also needs that later attempt to have succeeded with a recorded
+	// result. Every accepted case is reported by identity.
+	J6SupersededClaims bool
+}
+
+// J6Superseded lists the cases accepted by CampaignOptions.J6SupersededClaims:
+// attempt keys of claims without an invocation start, and "<invocation ID>
+// <attempt key>" of invocations without an end. Both lists are sorted.
+type J6Superseded struct {
+	UnexecutedClaims      []string `json:"unexecuted_claims"`
+	UnfinishedInvocations []string `json:"unfinished_invocations"`
 }
 
 // PureCoverage names the evidence actually checked, rather than treating an
@@ -138,6 +161,11 @@ func CheckCampaign(t Trace, arrivals Arrivals, witness WitnessExport) CampaignRe
 // SnapshotIntegrity for the same trace. The CLI also uses the structural verdict
 // in its top-level report.
 func ReconcileCampaign(t Trace, arrivals Arrivals, witness WitnessExport, v Verdict, integrityErr error) CampaignReport {
+	return ReconcileCampaignWith(t, arrivals, witness, v, integrityErr, CampaignOptions{})
+}
+
+// ReconcileCampaignWith is ReconcileCampaign with opt-in modes.
+func ReconcileCampaignWith(t Trace, arrivals Arrivals, witness WitnessExport, v Verdict, integrityErr error, opts CampaignOptions) CampaignReport {
 	r := CampaignReport{Violations: append([]string{}, v.Violations...), NonTerminal: v.NonTerminal, Offered: len(arrivals.Rows), DuplicateEffects: "NOT COVERED (PURE)", Executions: []ExecutionMetric{}}
 	r.InvariantsCovered, r.InvariantsNotCovered, r.InvariantOutcomes = PureCoverage()
 	fail := func(s string) { r.Violations = append(r.Violations, s) }
@@ -297,7 +325,7 @@ func ReconcileCampaign(t Trace, arrivals Arrivals, witness WitnessExport, v Verd
 			fail("missing accepted activity result: " + k)
 		}
 	}
-	reconcileWitness(t, witness, &r)
+	reconcileWitnessWith(t, witness, &r, opts)
 	r.Valid = len(r.Violations) == 0
 	if !r.Valid {
 		for k, v := range r.InvariantOutcomes {
@@ -331,7 +359,12 @@ func attemptKey(w, n string, i int, a int64) string {
 	return w + "/" + n + "/" + strconv.Itoa(i) + "/" + strconv.FormatInt(a, 10)
 }
 func reconcileWitness(t Trace, export WitnessExport, r *CampaignReport) {
+	reconcileWitnessWith(t, export, r, CampaignOptions{})
+}
+
+func reconcileWitnessWith(t Trace, export WitnessExport, r *CampaignReport, opts CampaignOptions) {
 	fail := func(s string) { r.Violations = append(r.Violations, s) }
+	var unfinished []string
 	expected := map[string]bool{}
 	seenPods := map[string]bool{}
 	sessions := map[string]bool{}
@@ -425,7 +458,11 @@ func reconcileWitness(t Trace, export WitnessExport, r *CampaignReport) {
 		witnessed[key] = true
 		end, done := ends[id]
 		if !done {
-			fail("unfinished invocation in prerequisites: " + id)
+			if opts.J6SupersededClaims {
+				unfinished = append(unfinished, id)
+			} else {
+				fail("unfinished invocation in prerequisites: " + id)
+			}
 		} else if end.Session != e.Session || end.WorkflowID != e.WorkflowID || end.NodeID != e.NodeID || end.Iteration != e.Iteration || end.AttemptNumber != e.AttemptNumber || end.ClaimToken != e.ClaimToken || end.WorkerID != e.WorkerID || end.Outcome != "SUCCEEDED" || end.MonotonicNS < e.MonotonicNS || end.Timestamp.Before(e.Timestamp) {
 			fail("invocation end identity/time mismatch")
 		}
@@ -472,9 +509,26 @@ func reconcileWitness(t Trace, export WitnessExport, r *CampaignReport) {
 			}
 		}
 	}
+	superseded := j6SupersededRule(attempts, receipts)
+	if opts.J6SupersededClaims {
+		r.J6Superseded = &J6Superseded{UnexecutedClaims: []string{}, UnfinishedInvocations: []string{}}
+		for _, invocation := range unfinished {
+			e := starts[invocation]
+			key := attemptKey(e.WorkflowID, e.NodeID, e.Iteration, e.AttemptNumber)
+			if a, ok := attempts[key]; ok && superseded(key, a, true) {
+				r.J6Superseded.UnfinishedInvocations = append(r.J6Superseded.UnfinishedInvocations, invocation+" "+key)
+			} else {
+				fail("unfinished invocation in prerequisites: " + invocation)
+			}
+		}
+	}
 	for key, a := range attempts {
 		if a.ClaimToken != "" && !witnessed[key] {
-			fail("claimed attempt missing invocation witness: " + key)
+			if opts.J6SupersededClaims && superseded(key, a, false) {
+				r.J6Superseded.UnexecutedClaims = append(r.J6Superseded.UnexecutedClaims, key)
+			} else {
+				fail("claimed attempt missing invocation witness: " + key)
+			}
 		}
 		k := iterationKey(a.WorkflowID, a.NodeID, a.Iteration)
 		m := metrics[k]
@@ -513,6 +567,10 @@ func reconcileWitness(t Trace, export WitnessExport, r *CampaignReport) {
 			r.ReexecutedSeconds += float64(end.MonotonicNS-e.MonotonicNS) / 1e9
 		}
 	}
+	if r.J6Superseded != nil {
+		sort.Strings(r.J6Superseded.UnexecutedClaims)
+		sort.Strings(r.J6Superseded.UnfinishedInvocations)
+	}
 	executionKeys := make([]string, 0, len(metrics))
 	for key, m := range metrics {
 		executionKeys = append(executionKeys, key)
@@ -538,5 +596,26 @@ func reconcileWitness(t Trace, export WitnessExport, r *CampaignReport) {
 	}
 	if r.ExecutedIterations == 0 {
 		fail("no external execution witness")
+	}
+}
+
+// j6SupersededRule returns the J6 acceptance predicate for an attempt that was
+// claimed but has no complete invocation. It reads only the exported attempt rows
+// and the result history: the attempt must be TIMED_OUT, not current, without a
+// recorded result or ATTEMPT_RESULT_RECORDED history, and superseded by a later
+// attempt of the same iteration. With needSuccess, that later attempt must have
+// SUCCEEDED with a recorded result.
+func j6SupersededRule(attempts map[string]*AttemptRecord, receipts map[string]int) func(string, *AttemptRecord, bool) bool {
+	return func(key string, a *AttemptRecord, needSuccess bool) bool {
+		if a.State != "TIMED_OUT" || a.IsCurrent || a.ResultRecorded || receipts[key] != 0 {
+			return false
+		}
+		for _, b := range attempts {
+			if b.WorkflowID == a.WorkflowID && b.NodeID == a.NodeID && b.Iteration == a.Iteration && b.AttemptNumber > a.AttemptNumber &&
+				(!needSuccess || (b.State == "SUCCEEDED" && b.ResultRecorded)) {
+				return true
+			}
+		}
+		return false
 	}
 }

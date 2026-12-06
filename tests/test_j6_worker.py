@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import threading
 import urllib.error
@@ -141,6 +142,148 @@ def test_permit_failure_leaves_delivery_unacknowledged(tmp_path, failure):
         slot.deliver(NOTICE, ack)
     ack.assert_not_called()
     assert "executed" not in steps
+    # A permit whose content mismatches the binding is not a transient refusal.
+    assert steps.count("independent_permit") == 1, "J6 retried a mismatched permit"
+    assert "permit_failed" not in [row["stage"] for row in ledger(slot)]
+
+
+def refusal(status, body=b"worker identity is unproved\n"):
+    url = "http://witness/v1/j6/permit"
+    return urllib.error.HTTPError(url, status, "refused", {}, io.BytesIO(body))
+
+
+def refusing(slot, steps, failures):
+    """Fail the first permit calls with `failures`, then use the fixture's witness."""
+    original, calls = slot.permit, []
+
+    def permit(binding, **kwargs):
+        calls.append(kwargs)
+        if len(calls) <= len(failures):
+            steps.append("refused")
+            raise failures[len(calls) - 1]
+        return original(binding)
+
+    slot.permit = permit
+    return calls
+
+
+j6_row_meta = {"stage", "time_ns", "monotonic_ns"}
+
+
+def test_transient_refusal_keeps_the_committed_claim(tmp_path):
+    slot, steps = fixture(tmp_path)
+    calls = refusing(slot, steps, [refusal(409), refusal(503, b"permit journal unavailable\n")])
+    ack = Mock(return_value=True)
+    slot.deliver(NOTICE, ack)
+    ack.assert_called_once()
+    assert steps == ["durable", "refused", "refused", "independent_permit", "executed"], (
+        "J6 dropped or repeated a committed claim on a transient permit refusal"
+    )
+    assert calls[0] == {}, "J6 first permit request must keep the registered timeout"
+    assert all(0 < c["timeout"] <= j6.PERMIT_TIMEOUT for c in calls[1:])
+    rows = ledger(slot)
+    assert [row["stage"] for row in rows] == [
+        "admitted",
+        "claim_committed",
+        "disposition",
+        "permit_failed",
+        "permit_failed",
+        "permit",
+        "ack_issue",
+        "ack_complete",
+        "execute_start",
+        "execute_end",
+    ]
+    failed = [row for row in rows if row["stage"] == "permit_failed"]
+    assert [(r["permit_try"], r["status"], r["reason"]) for r in failed] == [
+        (1, 409, "worker identity is unproved"),
+        (2, 503, "permit journal unavailable"),
+    ]
+    disposition = rows[2]
+    for row in failed:
+        assert {k: row[k] for k in disposition if k not in j6_row_meta} == {
+            k: disposition[k] for k in disposition if k not in j6_row_meta
+        }, "J6 retried a different binding"
+        assert row["monotonic_ns"] + j6.PERMIT_RETRY_NS < rows[0]["monotonic_ns"] + (
+            j6.DELIVERY_BOUND_NS
+        )
+    deadline = rows[0]["monotonic_ns"] + j6.DELIVERY_BOUND_NS
+    for call, row in zip(calls[1:], failed, strict=True):
+        assert call["timeout"] < (deadline - row["monotonic_ns"]) / 1e9, (
+            "J6 permit retry timeout exceeds the delivery bound"
+        )
+
+
+def test_transport_error_is_retried_as_status_zero(tmp_path):
+    slot, steps = fixture(tmp_path)
+    refusing(slot, steps, [urllib.error.URLError(ConnectionRefusedError(111, "refused"))])
+    ack = Mock(return_value=True)
+    slot.deliver(NOTICE, ack)
+    ack.assert_called_once()
+    [failed] = [row for row in ledger(slot) if row["stage"] == "permit_failed"]
+    assert failed["status"] == 0 and failed["reason"].startswith("URLError:")
+
+
+@pytest.mark.parametrize("failure", ["refused", "transport"])
+def test_persistent_refusal_exhausts_the_bound_without_ack(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(j6, "DELIVERY_BOUND_NS", 200_000_000)
+    slot, steps = fixture(tmp_path)
+    error = refusal(409) if failure == "refused" else TimeoutError("timed out")
+    calls = refusing(slot, steps, [error] * 1000)
+    ack = Mock(return_value=True)
+    with pytest.raises(OSError):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert "executed" not in steps and "independent_permit" not in steps
+    rows = ledger(slot)
+    failed = [row for row in rows if row["stage"] == "permit_failed"]
+    assert 2 <= len(failed) == len(calls) < 1000
+    assert [r["permit_try"] for r in failed] == list(range(1, len(failed) + 1))
+    deadline = rows[0]["monotonic_ns"] + j6.DELIVERY_BOUND_NS
+    # Every retry started inside the bound; only the last failure may end past it.
+    assert all(r["monotonic_ns"] + j6.PERMIT_RETRY_NS < deadline for r in failed[:-1])
+    assert rows[-1]["stage"] == "permit_failed"
+
+
+@pytest.mark.parametrize("status", [400, 401, 500])
+def test_non_transient_refusal_is_not_retried(tmp_path, status):
+    slot, steps = fixture(tmp_path)
+    calls = refusing(slot, steps, [refusal(status, b"invalid J6 permit binding\n")] * 3)
+    ack = Mock(return_value=True)
+    with pytest.raises(urllib.error.HTTPError):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert len(calls) == 1 and "executed" not in steps
+    [failed] = [row for row in ledger(slot) if row["stage"] == "permit_failed"]
+    assert (failed["permit_try"], failed["status"]) == (1, status)
+
+
+@pytest.mark.parametrize("disposition", sorted(j6.DUPLICATES))
+def test_duplicate_permit_refusal_is_recorded_not_retried(tmp_path, disposition):
+    slot, steps = fixture(tmp_path, disposition=disposition)
+    calls = refusing(slot, steps, [refusal(409)] * 3)
+    ack = Mock(return_value=True)
+    with pytest.raises(urllib.error.HTTPError):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert len(calls) == 1
+    assert [r["permit_try"] for r in ledger(slot) if r["stage"] == "permit_failed"] == [1]
+
+
+def test_abort_stops_the_permit_retry(tmp_path):
+    slot, steps = fixture(tmp_path)
+    slot.lifecycle.abort.set()
+    calls = refusing(slot, steps, [refusal(503)] * 3)
+    ack = Mock(return_value=True)
+    with pytest.raises(urllib.error.HTTPError):
+        slot.deliver(NOTICE, ack)
+    ack.assert_not_called()
+    assert len(calls) == 1
+
+
+def test_permit_failure_reason_is_bounded():
+    status, reason = j6.permit_failure(refusal(409, b"x" * 5000))
+    assert status == 409 and len(reason) == j6.PERMIT_REASON_CHARS
 
 
 def test_claim_failure_leaves_delivery_unacknowledged(tmp_path):

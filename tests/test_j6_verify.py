@@ -665,3 +665,208 @@ def test_relay_pass_boundaries_without_an_event_belong_to_their_pass_and_are_not
         j6.check_relay_trace(rows[:1] + [dict(rows[2], pass_id="other")], [])
     with pytest.raises(j6.EvidenceError, match="RELAY_PASS_BINDING"):
         j6.check_relay_trace(rows[:2] + [dict(rows[2], relay_owner="intruder")], [])
+
+
+def with_failures(worker, statuses, *, gap=1):
+    """The fixture ledger with failed permit calls between disposition and permit."""
+    rows = [dict(r, worker="pod", monotonic_ns=10 * r["monotonic_ns"]) for r in worker]
+    at = next(i for i, r in enumerate(rows) if r["stage"] == "permit")
+    base = {k: v for k, v in rows[at].items() if k != "permit_id"}
+    failed = [
+        dict(
+            base,
+            stage="permit_failed",
+            permit_try=n,
+            status=status,
+            reason="worker identity is unproved",
+            monotonic_ns=10 + gap * n,
+        )
+        for n, status in enumerate(statuses, 1)
+    ]
+    return rows[:at] + failed + rows[at:]
+
+
+@pytest.mark.parametrize("arm", ["kafka", "pg"])
+def test_permit_retries_of_a_claimed_delivery_are_accepted(arm):
+    sender, restart, terminal, worker, permits = packets(arm)
+    worker = with_failures(worker, [409, 0, 503])
+    result = j6.verify(arm, sender, restart, terminal, worker, permits)
+    assert result["status"] == "PASS"
+    assert result["dispositions"] == {"CLAIMED": 1}
+
+
+def test_an_exhausted_permit_retry_leaves_an_unacknowledged_delivery():
+    sender, restart, terminal, worker, permits = packets("pg")
+    worker = with_failures(worker, [])
+    lost = {k: v for k, v in worker[1].items() if k not in {"permit_id", "monotonic_ns", "stage"}}
+    lost["delivery_id"] = "lost"
+    exhausted = [
+        dict(lost, stage="admitted", monotonic_ns=-9),
+        dict(lost, stage="disposition", monotonic_ns=-8),
+        dict(lost, stage="permit_failed", permit_try=1, status=409, reason="", monotonic_ns=-7),
+        dict(lost, stage="permit_failed", permit_try=2, status=0, reason="x", monotonic_ns=-6),
+        dict(lost, stage="released", monotonic_ns=-5),
+    ]
+    result = j6.verify("pg", sender, restart, terminal, exhausted + worker, permits)
+    assert result["status"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("non_transient", "PERMIT_RETRY_RULE"),
+        ("duplicate", "PERMIT_RETRY_RULE"),
+        ("past_bound", "PERMIT_RETRY_RULE"),
+        ("try_gap", "PERMIT_FAILURE_RECORD"),
+        ("try_text", "PERMIT_FAILURE_RECORD"),
+        ("other_binding", "PERMIT_FAILURE_RECORD"),
+        ("other_worker", "PERMIT_FAILURE_RECORD"),
+        ("status_float", "PERMIT_FAILURE_RECORD"),
+        ("status_range", "PERMIT_FAILURE_RECORD"),
+        ("long_reason", "PERMIT_FAILURE_RECORD"),
+        ("before_disposition", "PERMIT_FAILURE_RECORD"),
+        ("after_permit", "PERMIT_FAILURE_RECORD"),
+        ("out_of_order", "PERMIT_FAILURE_RECORD"),
+        ("no_admission", "MISSING_DELIVERY_ADMISSION"),
+    ],
+)
+def test_permit_failures_outside_the_amendment_3_rule_are_rejected(change, reason):
+    sender, restart, terminal, worker, permits = packets("pg")
+    worker = with_failures(worker, [409, 409])
+    first, second = (r for r in worker if r["stage"] == "permit_failed")
+    if change == "non_transient":
+        first["status"] = 400
+    elif change == "duplicate":
+        for row in worker:
+            row.update(disposition="DUPLICATE_ALREADY_CLAIMED")
+    elif change == "past_bound":
+        second["monotonic_ns"] = j6.DELIVERY_BOUND_NS
+        for row in worker:
+            if row["stage"] not in {"admitted", "disposition", "permit_failed"}:
+                row["monotonic_ns"] += j6.DELIVERY_BOUND_NS
+    elif change == "try_gap":
+        second["permit_try"] = 3
+    elif change == "try_text":
+        first["permit_try"] = "1"
+    elif change == "other_binding":
+        second["attempt_number"] = 2
+    elif change == "other_worker":
+        second["worker"] = "other-pod"
+    elif change == "status_float":
+        first["status"] = 409.0
+    elif change == "status_range":
+        first["status"] = 99
+    elif change == "long_reason":
+        first["reason"] = "x" * (j6.PERMIT_REASON_CHARS + 1)
+    elif change == "before_disposition":
+        first["monotonic_ns"] = 5
+    elif change == "after_permit":
+        second["monotonic_ns"] = 25
+    elif change == "out_of_order":
+        first["monotonic_ns"], second["monotonic_ns"] = 12, 11
+    elif change == "no_admission":
+        worker.append(dict(second, delivery_id="unadmitted"))
+    with pytest.raises(j6.EvidenceError, match=reason):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+def test_a_repeated_stage_other_than_a_failed_permit_call_is_still_rejected():
+    sender, restart, terminal, worker, permits = packets("pg")
+    worker = with_failures(worker, [409])
+    worker.insert(4, dict(next(r for r in worker if r["stage"] == "permit")))
+    with pytest.raises(j6.EvidenceError, match="REPEATED_DELIVERY_STAGE"):
+        j6.verify("pg", sender, restart, terminal, worker, permits)
+
+
+def refusal_row(sequence, stage="identity", status=409, reason="slot has no observed container"):
+    data = {"sequence": sequence, "stage": stage, "status": status, "reason": reason}
+    return {"kind": "refusal", "data": data}
+
+
+def test_witness_refusals_are_counted_by_stage_and_status():
+    rows = [
+        {"kind": "permit", "data": {}},
+        refusal_row(2),
+        refusal_row(1, "binding", 400, "invalid J6 permit binding"),
+        refusal_row(3, "journal", 503, "permit journal unavailable"),
+    ]
+    assert j6.witness_refusals(rows) == {
+        "count": 3,
+        "by_stage": {"binding/400": 1, "identity/409": 1, "journal/503": 1},
+    }
+    assert j6.witness_refusals([]) == {"count": 0, "by_stage": {}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        refusal_row(1, "auth", 401),
+        refusal_row(1, "identity", 503),
+        refusal_row(0),
+        refusal_row(j6.REFUSAL_CAP + 1),
+        refusal_row("1"),
+        refusal_row(1, reason="é" * 129),
+        refusal_row(1, reason=None),
+    ],
+    ids=["stage", "status", "zero", "cap", "text", "long", "none"],
+)
+def test_malformed_witness_refusals_are_rejected(bad):
+    with pytest.raises(j6.EvidenceError, match="WITNESS_REFUSAL_RECORD"):
+        j6.witness_refusals([refusal_row(2), bad])
+
+
+def test_a_repeated_witness_refusal_sequence_is_rejected():
+    with pytest.raises(j6.EvidenceError, match="WITNESS_REFUSAL_RECORD"):
+        j6.witness_refusals([refusal_row(1), refusal_row(1)])
+
+
+def ledger_delivery(disposition="CLAIMED", statuses=(409, 409), permit=True):
+    """One delivery as the worker writes it: admission carries only the notice."""
+    notice = {"delivery_id": "d", "transport": "kafka", "event_id": EVENT, "lane": 0, "slot": 0}
+    notice.update(event_type="attempt.dispatch", offset=4)
+    binding = dict(notice, **ATTEMPT, disposition=disposition, worker_id="pod:0")
+    if disposition == "CLAIMED":
+        binding.update(claim_request_id="r", claim_token_sha256="a" * 64)
+    stages = {
+        "admitted": dict(notice, stage="admitted", worker="pod", monotonic_ns=0),
+        "disposition": dict(binding, stage="disposition", worker="pod", monotonic_ns=10),
+    }
+    if permit:
+        stages["permit"] = dict(binding, stage="permit", worker="pod", monotonic_ns=90)
+    failures = [
+        dict(binding, stage="permit_failed", worker="pod", permit_try=n, status=s, reason="")
+        | {"monotonic_ns": 10 + 10 * n}
+        for n, s in enumerate(statuses, 1)
+    ]
+    return stages, failures
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("duplicate", "PERMIT_RETRY_RULE"),
+        ("attempt", "PERMIT_FAILURE_RECORD"),
+        ("try", "PERMIT_FAILURE_RECORD"),
+    ],
+    ids=["duplicate", "attempt", "try"],
+)
+def test_check_permit_failures_binds_each_retry(change, reason):
+    stages, failures = ledger_delivery()
+    j6.check_permit_failures("d", stages, failures)
+    if change == "duplicate":
+        stages, failures = ledger_delivery("DUPLICATE_ALREADY_CLAIMED")
+    elif change == "attempt":
+        failures[1]["attempt_number"] = 2
+    else:
+        failures[0]["permit_try"] = 2
+    with pytest.raises(j6.EvidenceError, match=reason):
+        j6.check_permit_failures("d", stages, failures)
+
+
+def test_check_permit_failures_lets_the_last_failure_end_without_a_retry():
+    # A last non-transient or late failure is allowed: it was not retried.
+    stages, failures = ledger_delivery("DUPLICATE_ALREADY_CLAIMED", (400,), permit=False)
+    failures[0]["monotonic_ns"] = 5 * j6.DELIVERY_BOUND_NS
+    j6.check_permit_failures("d", stages, failures)
+    stages, failures = ledger_delivery(statuses=(409, 500), permit=False)
+    j6.check_permit_failures("d", stages, failures)

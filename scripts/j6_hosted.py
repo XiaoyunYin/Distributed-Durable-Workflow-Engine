@@ -32,7 +32,9 @@ from j6_cluster import (
     restart_summary,
     started_pod_id,
     stop_text,
+    tail,
     wait_for,
+    withhold,
 )
 from j6_equivalence import DB, ROLE_LABEL, SWITCHES, check_arm, collect, compare
 from j6_observe import (
@@ -106,6 +108,38 @@ INSTRUMENTATION = {
     "witness_statement_timeout_ms": 2000,
     "j6_stage_trace": True,
 }
+# Order-free checker report fields. Violations come from map iteration, and the
+# two busy-time sums add floats in map order, so live and offline differ in order
+# and in the last bits (R558; q10 busy_seconds ...982 vs ...004).
+CHECKER_FLOAT_SUMS = ("busy_seconds", "reexecuted_seconds")
+CHECKER_FLOAT_TOLERANCE = 1e-9
+
+
+def checker_agreement(live, offline):
+    """True when two checker reports agree up to violation order and float sum order."""
+
+    def comparable(report):
+        report = json.loads(json.dumps(report))
+        sums = {}
+        for part in (report, report.get("campaign")):
+            if isinstance(part, dict) and isinstance(part.get("violations"), list):
+                part["violations"] = sorted(part["violations"])
+        if isinstance(report.get("campaign"), dict):
+            sums = {name: report["campaign"].pop(name) for name in CHECKER_FLOAT_SUMS}
+        return report, sums
+
+    left, left_sums = comparable(live)
+    right, right_sums = comparable(offline)
+    return left == right and all(
+        math.isclose(left_sums[k], right_sums[k], rel_tol=0, abs_tol=CHECKER_FLOAT_TOLERANCE)
+        for k in left_sums
+    )
+
+
+# Amendment 3: the witness logs each permit refusal; keep a bounded, scrubbed tail.
+WITNESS_LOG_LINES = 4000
+WITNESS_LOG_BYTES = 1 << 20
+
 ROUTE_INVENTORY = {
     "public": "/v1/workflows",
     "private": ["/v1/j6/claim-delivery", "/v1/j6/publication-status"],
@@ -599,6 +633,19 @@ print(json.dumps(result))
         require(len(paths) == 2, "J6 relay trace inventory is incomplete")
         return paths
 
+    def capture_witness_log(self, output):
+        """Retain the witness container's log tail, scrubbed and bounded, as witness.log."""
+        raw = self.cluster.ns(
+            "logs",
+            "deploy/witness",
+            "-c",
+            "witness",
+            f"--tail={WITNESS_LOG_LINES}",
+            f"--limit-bytes={WITNESS_LOG_BYTES}",
+        )
+        text = withhold(tail(raw, WITNESS_LOG_BYTES))
+        (output / "witness.log").write_bytes(text.encode("utf-8") + b"\n")
+
     def run_checker(self, state, output, sender, schedule_row, pods, censored, close):
         checker = state / "checker"
         invocations = invocation_export([state / name for name in CONSUMERS], pods)
@@ -620,6 +667,8 @@ print(json.dumps(result))
                 f"{STATE}/arrivals.json",
                 "-witness-export",
                 f"{STATE}/invocations.json",
+                # Amendment 3: accept and report superseded TIMED_OUT claims.
+                "-j6-superseded-claims",
             ]
         )
 
@@ -661,8 +710,22 @@ print(json.dumps(result))
         for transient in ("workflow_ids", "trace"):
             live.pop(transient, None)
             offline.pop(transient, None)
-        require(live == offline and live_rc == offline_rc, "J6 checker live/offline verdict drift")
+        require(
+            checker_agreement(live, offline) and live_rc == offline_rc,
+            "J6 checker live/offline verdict drift",
+        )
         require(live_rc == 0 and live["valid"], "J6 independent checker failed")
+        superseded = None
+        if not censored:
+            superseded = live["campaign"]["j6_superseded_claims"]
+            require(
+                set(superseded) == {"unexecuted_claims", "unfinished_invocations"}
+                and all(
+                    isinstance(v, list) and v == sorted(v) and all(isinstance(i, str) for i in v)
+                    for v in superseded.values()
+                ),
+                "J6 checker did not report its superseded claims",
+            )
         trace = read(checker / "snapshot.json")["snapshot"]["engine.workflow_executions"]["rows"]
         require(
             {r["workflow_id"]: (r["state"], r["revision"]) for r in trace}
@@ -679,6 +742,7 @@ print(json.dumps(result))
                 "coverage": "structural-with-W8-checked-residuals"
                 if censored
                 else "terminal-campaign",
+                "j6_superseded_claims": superseded,
             },
         )
 
@@ -1036,6 +1100,7 @@ print(json.dumps(result))
             start = time.monotonic()
             self.export(state, output)
             relays = self.capture_logs(run["pods"], output)
+            self.capture_witness_log(output)
             verifier_args = [
                 sys.executable,
                 str(ROOT / "scripts/j6_verify.py"),
@@ -1238,6 +1303,8 @@ print(json.dumps(result))
                 path = output / "task.jsonl"
                 if not path.exists() and self.cluster.namespace:
                     self.capture_logs(pod_rows(self.cluster), output)
+                if not (output / "witness.log").exists() and self.cluster.namespace:
+                    self.capture_witness_log(output)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as err:
             report["export_error"] = bounded(err, 2000)
         # A pod that restarted or is not Ready is explained by its last termination and its

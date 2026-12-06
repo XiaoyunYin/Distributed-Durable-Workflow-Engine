@@ -273,3 +273,40 @@ func TestJ6WitnessRedactsCredentialsFromStartupErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestJ6WitnessRefusalIsJournaledAsItsOwnKind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.jsonl")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := &journal{file: file}
+	slot := 1
+	refused(j, j6witness.Refusal{Sequence: 1, Stage: "identity", Status: 409, Reason: "slot has no observed container", DeliveryID: "d", Slot: &slot})
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row struct {
+		Kind string            `json:"kind"`
+		Data j6witness.Refusal `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil || row.Kind != "refusal" || row.Data.Stage != "identity" || row.Data.Status != 409 || *row.Data.Slot != 1 {
+		t.Fatalf("refusal journal row drift: %s %v", raw, err)
+	}
+	if !strings.Contains(mainSource(t), "Redact:  func(text string) string { return redactText(text, secrets) }") {
+		t.Fatal("J6 witness refusals must be redacted with the startup secrets")
+	}
+}
+
+func mainSource(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}

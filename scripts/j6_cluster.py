@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from dur053_k3 import TRANSIENT_PULL_ERROR, configure_calico, lock_addon_images
-from j2_checker import build as build_checker
+from j6_checker import build as build_checker
 from j6_overlay import CHECKER, CONSUMERS, FIXTURE, ROLE, ROOT, STATE, encode, image_digest, sha
 from j6_plan import (
     DIAGNOSTIC_FIELD_CHARS,
@@ -1273,7 +1273,7 @@ class Cluster:
         with self.step("tools"):
             self.prepare_tools()
         with self.step("checker"):
-            build_checker(self.scratch / "checker")
+            build_checker(self.scratch / "checker", head)
             checker = json.loads(CHECKER.read_bytes())
             require(
                 sha((self.scratch / "checker").read_bytes()) == checker["sha256"],

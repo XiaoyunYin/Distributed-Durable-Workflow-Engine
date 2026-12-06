@@ -41,6 +41,15 @@ BINDING = (
     *CLAIM[4:],
 )
 BLANK = {"cut": None, "status": "INVALID"}
+# Amendment 3: a CLAIMED delivery may re-request its permit after a transient
+# refusal (status 0 = no HTTP response) while the 1 s delivery bound from
+# admission has room. Every failed call is one `permit_failed` worker row.
+PERMIT_RETRY_STATUSES = frozenset({0, 409, 503})
+DELIVERY_BOUND_NS = 10**9
+PERMIT_REASON_CHARS = 256
+# Amendment 3: the witness journals each permit refusal with its stage.
+REFUSAL_STATUS = {"binding": 400, "identity": 409, "kafka": 409, "state": 409, "journal": 503}
+REFUSAL_CAP = 1024
 OUTBOX_LINEAGE = ("event_type", "workflow_id", "payload", "created_at", "aggregate_revision")
 
 
@@ -516,11 +525,54 @@ def project_binding(row):
     return {field: row[field] for field in BINDING if field in row}
 
 
+def check_permit_failures(delivery_id, stages, failures):
+    """Failed permit calls of one delivery, in ledger order.
+
+    They are tries 1..n of the delivery's own binding, after its disposition and
+    before any permit. Only a CLAIMED delivery retries, only after a transient
+    refusal, and only while the delivery bound from admission still has room.
+    """
+    admit, disposition, permit = (stages.get(k) for k in ("admitted", "disposition", "permit"))
+    previous = disposition["monotonic_ns"] if disposition else None
+    for n, row in enumerate(failures, 1):
+        status = row["status"]
+        require(
+            disposition is not None
+            and type(row["permit_try"]) is int
+            and row["permit_try"] == n
+            and row["worker"] == disposition["worker"]
+            and project_binding(row) == project_binding(disposition)
+            and all(admit[k] == row[k] for k in project_binding(admit))
+            and type(status) is int
+            and (status == 0 or 100 <= status <= 599)
+            and isinstance(row["reason"], str)
+            and len(row["reason"]) <= PERMIT_REASON_CHARS
+            and previous <= row["monotonic_ns"]
+            and (permit is None or row["monotonic_ns"] <= permit["monotonic_ns"]),
+            "PERMIT_FAILURE_RECORD",
+            (delivery_id, n),
+        )
+        previous = row["monotonic_ns"]
+        if n < len(failures) or permit is not None:
+            require(
+                disposition["disposition"] == "CLAIMED"
+                and status in PERMIT_RETRY_STATUSES
+                and row["monotonic_ns"] < admit["monotonic_ns"] + DELIVERY_BOUND_NS,
+                "PERMIT_RETRY_RULE",
+                (delivery_id, n),
+            )
+
+
 def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed, close_label):
     ledger = defaultdict(dict)
+    failures = defaultdict(list)
     in_flight = {}
     for row in worker_rows:
         if "delivery_id" not in row or row["stage"] == "busy":
+            continue
+        if row["stage"] == "permit_failed":
+            # The one repeatable stage; its order and rules are checked per delivery.
+            failures[row["delivery_id"]].append(row)
             continue
         delivery = ledger[row["delivery_id"]]
         stage = row["stage"]
@@ -605,10 +657,13 @@ def reconcile_delivery(arm, tables, worker_rows, permit_rows, records, committed
                 (event["event_id"], binding["relay_attempt"]),
             )
     issued, completed, executed = defaultdict(list), set(), set()
+    for delivery_id in sorted(failures.keys() - ledger.keys()):
+        require(False, "MISSING_DELIVERY_ADMISSION", delivery_id)
     for delivery_id, stages in ledger.items():
         admit = stages.get("admitted")
         require(admit is not None, "MISSING_DELIVERY_ADMISSION", delivery_id)
         require(admit["transport"] == arm, "CROSS_PATH_DELIVERY", delivery_id, integrity=True)
+        check_permit_failures(delivery_id, stages, failures.get(delivery_id, []))
         for stage in ("permit", "ack_issue", "ack_complete", "execute_start", "execute_end"):
             if stage not in stages:
                 continue
@@ -882,6 +937,34 @@ def witness_input(rows, restart_label, close_label):
     return cuts["initial"][0], cuts[restart_label][0], cuts[close_label][0], permits
 
 
+def witness_refusals(rows):
+    """Count the witness's journaled permit refusals by stage and status.
+
+    Each record is typed and bounded. Refusals are diagnostics: they never stand
+    in for a permit, and a delivery without a permit was never acknowledged.
+    """
+    counts, seen = Counter(), set()
+    for row in rows:
+        if row["kind"] != "refusal":
+            continue
+        data = row["data"]
+        sequence = data["sequence"]
+        require(
+            type(sequence) is int
+            and 1 <= sequence <= REFUSAL_CAP
+            and sequence not in seen
+            and data["stage"] in REFUSAL_STATUS
+            and data["status"] == REFUSAL_STATUS[data["stage"]]
+            and isinstance(data["reason"], str)
+            and len(data["reason"].encode()) <= PERMIT_REASON_CHARS,
+            "WITNESS_REFUSAL_RECORD",
+            sequence,
+        )
+        seen.add(sequence)
+        counts[f"{data['stage']}/{data['status']}"] += 1
+    return {"count": len(seen), "by_stage": dict(sorted(counts.items()))}
+
+
 def claim_brackets(rows, close):
     durable = index(close["snapshot"]["tables"]["claims"], key, "SECOND_ACCEPTED_CLAIM")
     seen = {}
@@ -1003,6 +1086,7 @@ def main():
 
         result = verify_arm(restart, close)
         result["claim_brackets"] = claim_brackets(witness, close)
+        result["witness_refusals"] = witness_refusals(witness)
         check_relay_trace(relay, close["snapshot"]["tables"]["publications"])
         if args.require_backlog_floor:
             backlog = len(result["restart"]["backlog_identities"])

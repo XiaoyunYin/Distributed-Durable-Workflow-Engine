@@ -88,6 +88,8 @@ SOURCE_INPUTS = (
     "scripts/j6_verify.py",
     "scripts/j6_equivalence.py",
     "scripts/j6_results.py",
+    "scripts/j6_checker.py",
+    "deploy/j6/checker.lock.json",
     "deploy/j6/Dockerfile",
     "deploy/j6/witness-reader.sql",
     "deploy/runtime-switches.json",

@@ -61,6 +61,7 @@ func main() {
 	namespace := flag.String("namespace", "", "export every durable submission in this namespace")
 	requireTerminal := flag.Bool("require-terminal", false, "fail on non-terminal accepted work")
 	clockProbe := flag.Bool("clock-probe", false, "bracket a database clock query with observer UTC")
+	j6Superseded := flag.Bool("j6-superseded-claims", false, "J6 Amendment 3: accept and report superseded TIMED_OUT claims without a complete invocation; requires arrivals")
 	flag.Parse()
 	if *lifecyclePath != "" || *leaseAuditPath != "" {
 		if *lifecyclePath == "" || *leaseAuditPath == "" || *snapshotPath != "" || *campaignPath != "" || *witnessPath != "" || *clockProbe || *preFaultRevision != 0 || *recoveryRevision != 0 || *recoveryEpoch != 0 || *staleAttemptNumber != 0 || *workflowIDs != "" || *namespace != "" || *requireTerminal {
@@ -81,6 +82,9 @@ func main() {
 	}
 	if (*campaignPath == "") != (*witnessPath == "") {
 		fatal(fmt.Errorf("arrivals and witness-export required together"))
+	}
+	if *j6Superseded && *campaignPath == "" {
+		fatal(fmt.Errorf("j6-superseded-claims requires arrivals and witness-export"))
 	}
 	phase := checkerPhases(os.Getenv("J2_CHECKER_PHASES") == "1")
 	emit := func(trace invariants.Trace, ids []string) bool {
@@ -117,7 +121,8 @@ func main() {
 			if err := json.Unmarshal(ledger, &witness); err != nil {
 				fatal(err)
 			}
-			campaign := invariants.ReconcileCampaign(trace, arrivals, witness, baseVerdict, integrityErr)
+			campaign := invariants.ReconcileCampaignWith(trace, arrivals, witness, baseVerdict, integrityErr,
+				invariants.CampaignOptions{J6SupersededClaims: *j6Superseded})
 			phase.mark("campaign_check")
 			result.Campaign = &campaign
 			result.Valid = result.Valid && campaign.Valid

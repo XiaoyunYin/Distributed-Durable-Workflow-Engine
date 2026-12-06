@@ -2271,7 +2271,14 @@ def setup_cluster(monkeypatch, tmp_path, script=None, calls=None):
     monkeypatch.setattr(cluster_module, "run_capped", scripted_capture)
     monkeypatch.setitem(sys.modules, "yaml", SimpleNamespace(safe_load_all=lambda _raw: [{"a": 1}]))
     monkeypatch.setattr(cluster_module, "CHECKER", checker)
-    monkeypatch.setattr(cluster_module, "build_checker", lambda t: Path(t).write_bytes(b"checker"))
+    built_from = []
+
+    def build_checker(target, head):
+        built_from.append(head)
+        Path(target).write_bytes(b"checker")
+
+    monkeypatch.setattr(cluster_module, "build_checker", build_checker)
+    cluster.checker_built_from = built_from
     monkeypatch.setattr(cluster_module, "download", lambda _e, path: path.write_bytes(b"x"))
     monkeypatch.setattr(cluster_module, "lock_addon_images", lambda _docs, _pinned: [])
     monkeypatch.setattr(cluster_module, "configure_calico", lambda _docs, _config: None)
@@ -5201,3 +5208,203 @@ def test_the_job_records_the_frame_of_an_unexpected_exception_as_its_stop(
         for row in campaign["cell_ledger"].values()
         if row["reason"]
     )
+
+
+Q10_VIOLATIONS = [
+    "claimed attempt missing invocation witness: wf-000135/pure.echo/0/1",
+    "claimed attempt missing invocation witness: wf-000121/pure.echo/0/1",
+]
+
+
+def checker_report(violations=(), busy=0.23485804199999982, superseded=None):
+    campaign = {
+        "valid": not violations,
+        "violations": list(violations),
+        "accepted": 420,
+        "busy_seconds": busy,
+        "reexecuted_seconds": 0,
+        "executions": [{"workflow_id": "wf", "invocations": 1}],
+    }
+    if superseded is not None:
+        campaign["j6_superseded_claims"] = superseded
+    return {"status": "PASS", "valid": not violations, "campaign": campaign}
+
+
+def test_checker_agreement_ignores_violation_and_float_sum_order():
+    # q10 (R558): same two violations in another order, busy_seconds summed in another order.
+    live = checker_report(Q10_VIOLATIONS)
+    offline = checker_report(Q10_VIOLATIONS[::-1], busy=0.23485804200000004)
+    assert hosted.checker_agreement(live, offline)
+    assert live["campaign"]["violations"] == Q10_VIOLATIONS, "agreement must not reorder evidence"
+    accepted = {"unexecuted_claims": ["a", "b"], "unfinished_invocations": []}
+    assert hosted.checker_agreement(
+        checker_report(superseded=accepted), checker_report(superseded=dict(accepted))
+    )
+
+
+@pytest.mark.parametrize(
+    "offline",
+    [
+        checker_report(Q10_VIOLATIONS[:1]),
+        checker_report([*Q10_VIOLATIONS, Q10_VIOLATIONS[0]]),
+        checker_report([Q10_VIOLATIONS[0], "other violation"]),
+        checker_report(Q10_VIOLATIONS, busy=0.23485904),
+        checker_report(Q10_VIOLATIONS, superseded={"unexecuted_claims": []}),
+        {**checker_report(Q10_VIOLATIONS), "status": "FAIL"},
+        {**checker_report(Q10_VIOLATIONS), "violations": ["structural"]},
+    ],
+    ids=["missing", "duplicated", "different", "busy", "superseded", "status", "structural"],
+)
+def test_checker_agreement_still_rejects_real_drift(offline):
+    assert not hosted.checker_agreement(checker_report(Q10_VIOLATIONS), offline), (
+        "J6 checker agreement accepted a real live/offline drift"
+    )
+
+
+def checker_job(monkeypatch, tmp_path, reports):
+    """Run `Job.run_checker` with the kubectl exec and the report reader scripted."""
+    seen = []
+    lock = tmp_path / "lock.json"
+    lock.write_text(json.dumps({"sha256": "d" * 64}))
+    rows = [{"workflow_id": "wf", "state": "SUCCEEDED", "revision": 3}]
+
+    def run(args, **kwargs):
+        seen.append(list(args))
+        return subprocess.CompletedProcess(args, 0)
+
+    def report(path, snapshot=None, **_kwargs):
+        if snapshot is not None:
+            snapshot.write_text(
+                json.dumps({"snapshot": {"engine.workflow_executions": {"rows": rows}}})
+            )
+        return reports[path.name], {}
+
+    monkeypatch.setattr(hosted, "CHECKER", lock)
+    monkeypatch.setattr(hosted, "path_digest", lambda _p: "d" * 64)
+    monkeypatch.setattr(hosted, "invocation_export", lambda *_a: {"ledgers": []})
+    monkeypatch.setattr(hosted, "checker_input", lambda *_a: {"rows": []})
+    monkeypatch.setattr(hosted, "indexed_report", report)
+    monkeypatch.setattr(hosted.subprocess, "run", run)
+    job = SimpleNamespace(cluster=SimpleNamespace(context="kind-j6", namespace="j6-ns"))
+    state, output = tmp_path / "state", tmp_path / "out"
+    (state / "checker").mkdir(parents=True)
+    output.mkdir()
+    close = {"snapshot": {"tables": {"workflows": rows}}}
+    return job, state, output, close, seen
+
+
+def test_run_checker_uses_the_j6_mode_and_retains_its_accepted_cases(monkeypatch, tmp_path):
+    accepted = {"unexecuted_claims": ["wf/pure.echo/0/1"], "unfinished_invocations": []}
+    reports = {
+        "checker-live.json": checker_report(superseded=accepted),
+        "checker-offline.json": checker_report(superseded=accepted, busy=0.234858042),
+    }
+    job, state, output, close, seen = checker_job(monkeypatch, tmp_path, reports)
+    hosted.Job.run_checker(job, state, output, None, None, [], False, close)
+    assert len(seen) == 2 and all(args.count("-j6-superseded-claims") == 1 for args in seen), (
+        "J6 checker runs must pass the J6 mode"
+    )
+    assert "-snapshot" in seen[1] and "-namespace" in seen[0]
+    replay = json.loads((output / "checker-replay.json").read_text())
+    assert replay["j6_superseded_claims"] == accepted, "J6 accepted cases left the evidence"
+
+
+def test_run_checker_without_proof_inputs_has_no_j6_mode(monkeypatch, tmp_path):
+    reports = {"checker-live.json": checker_report(), "checker-offline.json": checker_report()}
+    job, state, output, close, seen = checker_job(monkeypatch, tmp_path, reports)
+    hosted.Job.run_checker(job, state, output, None, None, [], True, close)
+    assert all("-j6-superseded-claims" not in args and "-arrivals" not in args for args in seen)
+    assert json.loads((output / "checker-replay.json").read_text())["j6_superseded_claims"] is None
+
+
+@pytest.mark.parametrize(
+    "superseded",
+    [None, {"unexecuted_claims": ["b", "a"], "unfinished_invocations": []}, {"other": []}],
+)
+def test_run_checker_requires_the_reported_j6_cases(monkeypatch, tmp_path, superseded):
+    reports = {
+        name: checker_report(superseded=superseded)
+        for name in ("checker-live.json", "checker-offline.json")
+    }
+    job, state, output, close, _ = checker_job(monkeypatch, tmp_path, reports)
+    with pytest.raises((ValueError, KeyError)):
+        hosted.Job.run_checker(job, state, output, None, None, [], False, close)
+
+
+def test_run_checker_order_drift_alone_is_not_a_verdict_drift(monkeypatch, tmp_path):
+    accepted = {"unexecuted_claims": [], "unfinished_invocations": []}
+    reports = {
+        "checker-live.json": checker_report(Q10_VIOLATIONS, superseded=accepted),
+        "checker-offline.json": checker_report(Q10_VIOLATIONS[::-1], superseded=accepted),
+    }
+    job, state, output, close, _ = checker_job(monkeypatch, tmp_path, reports)
+    # Order is not drift, but the checker still fails the arm on its violations.
+    with pytest.raises(ValueError, match="J6 independent checker failed"):
+        hosted.Job.run_checker(job, state, output, None, None, [], False, close)
+
+
+def test_witness_log_is_retained_scrubbed_and_bounded(monkeypatch, tmp_path):
+    seen = []
+    secret = cluster_module.register_secret("witness-secret-value-0123")
+    body = (
+        b"2026/12/06 J6 witness permit refused sequence=1 stage=identity status=409 "
+        b'delivery=d reason="slot has no observed container"\n'
+        b"token=" + secret.encode() + b"\n" + b"x" * (hosted.WITNESS_LOG_BYTES + 10)
+    )
+
+    def ns(*args, **_kwargs):
+        seen.append(args)
+        return body
+
+    job = SimpleNamespace(cluster=SimpleNamespace(ns=ns))
+    hosted.Job.capture_witness_log(job, tmp_path)
+    [args] = seen
+    assert args[:4] == ("logs", "deploy/witness", "-c", "witness")
+    assert f"--limit-bytes={hosted.WITNESS_LOG_BYTES}" in args
+    text = (tmp_path / "witness.log").read_text(encoding="utf-8")
+    assert secret not in text, "J6 witness log leaked a registered secret"
+    assert len(text.encode()) <= hosted.WITNESS_LOG_BYTES + 200
+    short = b'J6 witness permit refused stage=identity reason="slot has no observed container"\n'
+    job = SimpleNamespace(cluster=SimpleNamespace(ns=lambda *_a, **_k: short))
+    hosted.Job.capture_witness_log(job, tmp_path)
+    assert "stage=identity" in (tmp_path / "witness.log").read_text(encoding="utf-8")
+
+
+def test_j6_runs_its_own_checker_lock_and_leaves_the_j2_lock():
+    j6_lock = json.loads(overlay.CHECKER.read_bytes())
+    j2_lock = json.loads(
+        (overlay.ROOT / "experiments/portfolio/load-envelope/checker.lock.json").read_bytes()
+    )
+    assert overlay.CHECKER == overlay.ROOT / "deploy/j6/checker.lock.json"
+    assert j6_lock["schema"] == "j6.checker-lock.v1" and j6_lock["source"] == "reviewed-head"
+    assert j2_lock["sha256"] == "823646d3fbd3584b6d22d305ab7aefd4d3f74f9b4e6e12f5604b122bc7be717e"
+    assert j6_lock["sha256"] != j2_lock["sha256"]
+    assert j6_lock["supersedes_for_j6"]["sha256"] == j2_lock["sha256"]
+    for field in ("go_version", "package", "env", "flags", "gomemlimit"):
+        assert j6_lock[field] == j2_lock[field], f"J6 checker recipe drift: {field}"
+    assert {"scripts/j6_checker.py", "deploy/j6/checker.lock.json"} <= set(planning.SOURCE_INPUTS)
+
+
+def test_setup_builds_the_checker_from_the_reviewed_head(monkeypatch, tmp_path):
+    cluster, _ = setup_cluster(monkeypatch, tmp_path)
+    cluster.setup(BUILT, SETUP_HEAD)
+    assert cluster.checker_built_from == [SETUP_HEAD]
+
+
+def test_j6_checker_lock_and_worktree_stage_fail_closed(monkeypatch, tmp_path):
+    import j6_checker
+
+    lock = tmp_path / "lock.json"
+    lock.write_text(json.dumps({"schema": "j6.checker-lock.v1", "source": "registration-head"}))
+    with pytest.raises(ValueError, match="schema drift"):
+        j6_checker.read_lock(lock)
+    assert j6_checker.read_lock()["sha256"] == json.loads(overlay.CHECKER.read_bytes())["sha256"]
+    root = tmp_path / "root"
+    (root / "pkg").mkdir(parents=True)
+    (root / "go.mod").write_bytes(b"module x\n")
+    (root / "pkg" / "a.go").write_bytes(b"package pkg\r\n")
+    monkeypatch.setattr(j6_checker, "ROOT", root)
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    with pytest.raises(ValueError, match="CR bytes"):
+        j6_checker.stage(staged, None, ["go.mod", "pkg"])

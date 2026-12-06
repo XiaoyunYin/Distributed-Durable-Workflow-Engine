@@ -15,6 +15,15 @@ import (
 
 const SlotAnnotation = "j6.durable-agent/slots"
 
+// ErrNoObservedContainer means the API server does not show a running container
+// for the slot yet. A replacement pod can claim before its status catches up, so
+// the permit handler lists again inside its request budget (Amendment 3).
+// ErrAmbiguousOwner is refused at once.
+var (
+	ErrNoObservedContainer = errors.New("slot has no observed container")
+	ErrAmbiguousOwner      = errors.New("ambiguous slot ownership")
+)
+
 type ContainerState struct {
 	ID       string    `json:"containerID"`
 	Finished time.Time `json:"finishedAt"`
@@ -122,13 +131,13 @@ func findWorker(pods []Pod, container string, slot int) (string, string, error) 
 				continue
 			}
 			if worker != "" || pod.Metadata.Name == "" || pod.Metadata.UID == "" {
-				return "", "", errors.New("ambiguous slot ownership")
+				return "", "", ErrAmbiguousOwner
 			}
 			worker, uid = pod.Metadata.Name+":"+strconv.Itoa(slot), pod.Metadata.UID
 		}
 	}
 	if worker == "" {
-		return "", "", errors.New("slot has no observed container")
+		return "", "", ErrNoObservedContainer
 	}
 	return worker, uid, nil
 }

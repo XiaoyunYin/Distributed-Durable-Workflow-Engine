@@ -66,6 +66,19 @@ func (j *journal) append(kind string, record any) error {
 	return j.file.Sync()
 }
 
+// refused logs and journals one bounded, redacted permit refusal (Amendment 3).
+// A journal error is logged and changes no permit response.
+func refused(j *journal, r j6witness.Refusal) {
+	log.Printf("J6 witness permit refused sequence=%d stage=%s status=%d delivery=%s reason=%q",
+		r.Sequence, r.Stage, r.Status, r.DeliveryID, r.Reason)
+	if r.Sequence == j6witness.MaxRefusals {
+		log.Printf("J6 witness permit refusals reached %d; later refusals are not reported", j6witness.MaxRefusals)
+	}
+	if err := j.append("refusal", r); err != nil {
+		log.Printf("J6 witness refusal journal failed: %v", err)
+	}
+}
+
 func secret(path string) (string, error) {
 	value, err := os.ReadFile(path)
 	if err != nil || strings.TrimSpace(string(value)) == "" {
@@ -174,7 +187,9 @@ func run(ctx context.Context, c config) error {
 		return err
 	}
 	authority := &j6witness.Authority{Arm: c.Arm, Token: permit, LocateWorker: pods.Worker, ReadKafka: broker.Delivery, ReadState: db.Delivery,
-		Journal: func(record j6witness.PermitRecord) error { return j.append("permit", record) }}
+		Journal: func(record j6witness.PermitRecord) error { return j.append("permit", record) },
+		Redact:  func(text string) string { return redactText(text, secrets) },
+		Refused: func(r j6witness.Refusal) { refused(j, r) }}
 	mux := http.NewServeMux()
 	mux.Handle(j6witness.PermitPath, authority)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"durable-agent-execution-engine/internal/j6"
 	"github.com/google/uuid"
@@ -18,6 +19,35 @@ import (
 
 const PermitPath = "/v1/j6/permit"
 const maxBindingBytes = 8192
+
+// permitBudget is the registered witness budget for one permit request.
+// relistInterval paces the identity re-list inside it (Amendment 3).
+const (
+	permitBudget   = 900 * time.Millisecond
+	relistInterval = 25 * time.Millisecond
+)
+
+// MaxRefusalReason bounds the reason text of a refusal, and MaxRefusals bounds
+// how many refusals are reported, so the journal and log stay bounded.
+const (
+	MaxRefusalReason = 256
+	MaxRefusals      = 1024
+)
+
+// Refusal records why a permit was not issued. It carries no secret: no token,
+// no claim token and no proof row, only the delivery's public identity.
+type Refusal struct {
+	Sequence    int       `json:"sequence"`
+	Stage       string    `json:"stage"`
+	Status      int       `json:"status"`
+	Reason      string    `json:"reason"`
+	DeliveryID  string    `json:"delivery_id,omitempty"`
+	EventID     string    `json:"event_id,omitempty"`
+	Slot        *int      `json:"slot,omitempty"`
+	WorkerID    string    `json:"worker_id,omitempty"`
+	Disposition string    `json:"disposition,omitempty"`
+	At          time.Time `json:"at"`
+}
 
 type Claim struct {
 	j6.Attempt
@@ -49,9 +79,76 @@ type Authority struct {
 	ReadKafka    func(context.Context, j6.Notice) (Record, error)
 	ReadState    func(context.Context, j6.Notice) (Proof, error)
 	Journal      func(PermitRecord) error
+	// Redact, when set, removes secrets from a refusal reason before it is bounded.
+	Redact func(string) string
+	// Refused, when set, receives each of the first MaxRefusals refusals after an
+	// authenticated request (log and journal; an error there changes no response).
+	Refused func(Refusal)
 
-	mu     sync.Mutex
-	issued map[string]struct{}
+	mu       sync.Mutex
+	issued   map[string]struct{}
+	refusals int
+}
+
+// boundReason cuts a reason to MaxRefusalReason bytes on a rune boundary.
+func boundReason(reason string) string {
+	if len(reason) <= MaxRefusalReason {
+		return reason
+	}
+	cut := MaxRefusalReason
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
+}
+
+func (a *Authority) refuse(w http.ResponseWriter, stage string, status int, public, reason string, b *j6.PermitBinding) {
+	http.Error(w, public, status)
+	if a.Refused == nil {
+		return
+	}
+	a.mu.Lock()
+	a.refusals++
+	sequence := a.refusals
+	a.mu.Unlock()
+	if sequence > MaxRefusals {
+		return
+	}
+	if a.Redact != nil {
+		reason = a.Redact(reason)
+	}
+	r := Refusal{Sequence: sequence, Stage: stage, Status: status, Reason: boundReason(reason), At: time.Now().UTC()}
+	if b != nil {
+		slot := b.Slot
+		r.DeliveryID, r.EventID, r.Slot, r.WorkerID, r.Disposition = b.DeliveryID, b.EventID, &slot, b.WorkerID, b.Disposition
+	}
+	a.Refused(r)
+}
+
+// locate proves the slot's worker. While the API server shows no running container
+// for the slot, it lists again until the request budget ends; every other answer,
+// including ambiguous ownership, is returned at once.
+func (a *Authority) locate(ctx context.Context, slot int) (string, string, error) {
+	for {
+		worker, podUID, err := a.LocateWorker(ctx, slot)
+		if !errors.Is(err, ErrNoObservedContainer) {
+			return worker, podUID, err
+		}
+		timer := time.NewTimer(relistInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", "", err
+		case <-timer.C:
+		}
+	}
+}
+
+func errText(err error, otherwise string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return otherwise
 }
 
 func exactBinding(raw []byte) (j6.PermitBinding, error) {
@@ -156,32 +253,36 @@ func (a *Authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBindingBytes))
 	b, decodeErr := exactBinding(raw)
 	if err != nil || decodeErr != nil || !validBinding(b) || b.Transport != a.Arm {
-		http.Error(w, "invalid J6 permit binding", http.StatusBadRequest)
+		reason := errText(err, errText(decodeErr, "binding is not valid for this arm"))
+		a.refuse(w, "binding", http.StatusBadRequest, "invalid J6 permit binding", reason, nil)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 900*time.Millisecond)
+	ctx, cancel := context.WithTimeout(r.Context(), permitBudget)
 	defer cancel()
-	worker, podUID, err := a.LocateWorker(ctx, b.Slot)
+	worker, podUID, err := a.locate(ctx, b.Slot)
 	if err != nil || podUID == "" || worker != b.WorkerID {
-		http.Error(w, "worker identity is unproved", http.StatusConflict)
+		reason := errText(err, "observed slot owner "+worker+" without the delivering worker")
+		a.refuse(w, "identity", http.StatusConflict, "worker identity is unproved", reason, &b)
 		return
 	}
 	if b.Transport == "kafka" {
 		record, err := a.ReadKafka(ctx, b.Notice)
 		if err != nil || record.EventID != b.EventID || record.EventType != b.EventType ||
 			record.Attempt != b.Attempt || record.Lane != b.Lane || record.Offset != *b.Offset {
-			http.Error(w, "Kafka position is unproved", http.StatusConflict)
+			reason := errText(err, "record at the delivered offset differs from the notice")
+			a.refuse(w, "kafka", http.StatusConflict, "Kafka position is unproved", reason, &b)
 			return
 		}
 	}
 	proof, err := a.ReadState(ctx, b.Notice)
 	if err != nil || !supports(b, proof) {
-		http.Error(w, "durable disposition is unproved", http.StatusConflict)
+		reason := errText(err, "durable state "+proof.State+" does not support the disposition")
+		a.refuse(w, "state", http.StatusConflict, "durable disposition is unproved", reason, &b)
 		return
 	}
 	record := PermitRecord{Permit: j6.Permit{PermitID: uuid.NewString(), Binding: b}, Proof: proof, PodUID: podUID}
 	if err := a.persist(ctx, record); err != nil {
-		http.Error(w, "permit journal unavailable", http.StatusServiceUnavailable)
+		a.refuse(w, "journal", http.StatusServiceUnavailable, "permit journal unavailable", err.Error(), &b)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
