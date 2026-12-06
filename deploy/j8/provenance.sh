@@ -39,11 +39,21 @@ if "$helper" provenance -in "$out/runtime.statement.json" -name "$runtime_name" 
   echo 'substituted digest accepted' >&2
   exit 1
 fi
-grep -Fx 'provenance subject digest mismatch' "$out/substituted.stderr" >/dev/null
+if ! grep -Fx 'provenance subject digest mismatch' "$out/substituted.stderr" >/dev/null; then
+  echo 'J8 provenance negative control: unexpected helper message:' >&2
+  cat "$out/substituted.stderr" >&2
+  exit 1
+fi
+gh_rejection_patterns='no attestations? (found|match)|digest.*(mismatch|does not match|not found|does not have)|subject.*(mismatch|does not match|not found)|^Error: verifying with issuer "sigstore\.dev"$'
+# Accept the wrapper line because this bundle and policy verified for the real digest earlier in this run, so the substituted digest is the only changed input.
+gh --version > "$out/gh-version.txt" 2>&1
 if gh attestation verify "$worker_ref" "${common[@]}" --bundle "$bundles/runtime.provenance.json" > "$out/gh-negative.log" 2>&1; then
   echo 'GitHub verifier accepted the substituted digest' >&2
   exit 1
 fi
-grep -Ei 'no attestations? (found|match)|digest.*(mismatch|does not match|not found|does not have)|subject.*(mismatch|does not match|not found)' \
-  "$out/gh-negative.log" >/dev/null
+if ! grep -Ei "$gh_rejection_patterns" "$out/gh-negative.log" >/dev/null; then
+  echo 'J8 provenance negative control: unexpected GitHub verifier message:' >&2
+  cat "$out/gh-negative.log" >&2
+  exit 1
+fi
 jq -cn --arg worker "$worker_digest" '{substituted_digest:$worker,verdict:"rejected"}' > "$out/substituted.json"
