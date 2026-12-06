@@ -20,6 +20,7 @@ on:
       - 'scripts/j8_mutation_index.py'
       - 'scripts/mutation_shards.py'
       - 'tests/test_j8_mutation_index.py'
+      - 'tests/test_j8_readback.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'requirements-worker.txt'
@@ -27,21 +28,25 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Seal a candidate or release a reviewed seal
+        description: Seal a candidate, release a reviewed seal, or verify a published release
         type: choice
-        options: [seal, release]
+        options: [seal, release, readback]
         default: seal
         required: true
       candidate_sha:
-        description: Exact reviewed main commit, equal to the selected workflow ref
+        description: Exact reviewed main commit (the published tag target for readback)
         type: string
         required: true
       tag:
-        description: Exact unused vMAJOR.MINOR.PATCH release tag
+        description: Exact vMAJOR.MINOR.PATCH tag (already published for readback)
         type: string
         required: true
       authorization_record:
         description: Identifier of the single Claude-recorded publication grant
+        type: string
+        required: false
+      release_run_id:
+        description: Original J8 release workflow run ID (required for readback)
         type: string
         required: false
 permissions:
@@ -659,10 +664,6 @@ jobs:
     environment: j8-release-publish
     permissions:
       contents: write
-    outputs:
-      asset_manifest: ${{ steps.publish.outputs.asset_manifest }}
-      tag_object: ${{ steps.publish.outputs.tag_object }}
-      draft_id: ${{ steps.publish.outputs.draft_id }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -688,7 +689,6 @@ jobs:
           name: j8-draft-${{ github.run_attempt }}
           path: ${{ runner.temp }}/j8-release-stage
       - name: Verify the actual draft ID, peeled tag and attachments against the grant before publication
-        id: publish
         env:
           J8_RELEASE_GRANT: ${{ secrets.J8_RELEASE_GRANT }}
           J8_GRANT_HASH: ${{ needs.evaluate.outputs.grant_hash }}
@@ -697,10 +697,16 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
           bash deploy/j8/publish.sh publish "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-release-stage"
-          dir="$RUNNER_TEMP/j8-release-stage"
-          printf 'asset_manifest=%s\n' "$(jq -ec . "$dir/assets.json")" >> "$GITHUB_OUTPUT"
-          printf 'tag_object=%s\n' "$(jq -er .Object "$dir/tag.json")" >> "$GITHUB_OUTPUT"
-          printf 'draft_id=%s\n' "$(jq -er .ID "$dir/draft.json")" >> "$GITHUB_OUTPUT"
+      - name: Prepare the public asset checksum manifest
+        run: |
+          jq -ec 'map({Name,SHA256})' "$RUNNER_TEMP/j8-release-stage/assets.json" > "$RUNNER_TEMP/j8-readback-assets.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: j8-readback-manifest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/j8-readback-assets.json
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
@@ -711,10 +717,12 @@ jobs:
 
   public_readback:
     needs: release_publish
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'readback' || (inputs.mode == 'release' && needs.release_publish.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions: {}
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -725,27 +733,10 @@ jobs:
       - name: Fetch public attachments and verify release provenance and offline verdicts
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_ASSETS: ${{ needs.release_publish.outputs.asset_manifest }}
-          EXPECTED_TAG_OBJECT: ${{ needs.release_publish.outputs.tag_object }}
-          EXPECTED_RELEASE_ID: ${{ needs.release_publish.outputs.draft_id }}
+          J8_RELEASE_RUN_ID: ${{ inputs.release_run_id }}
         run: |
           CGO_ENABLED=0 go build -p 1 -buildvcs=false -mod=readonly -trimpath -o "$RUNNER_TEMP/j8-release" ./cmd/j8-release
-          # The readback job receives checksums and object IDs only. Every
-          # attachment, including the replay archive, is downloaded publicly.
-          dir="$RUNNER_TEMP/j8-readback"
-          mkdir "$dir"
-          printf '%s\n' "$EXPECTED_ASSETS" > "$dir/assets.json"
-          jq -n --arg object "$EXPECTED_TAG_OBJECT" '{Object:$object}' > "$dir/tag.json"
-          bash deploy/j8/publish.sh readback /dev/null "$dir"
-          bash deploy/j8/replay.sh verify "$RUNNER_TEMP/j8-release" "$dir/public/j8-offline-replay-linux-amd64.tar.gz" "$dir"
-          jq -e .candidate "$dir/public/release-evidence.json" > "$dir/build.json"
-          sum=$(jq -er '.Files["mutation-index.json"]' "$dir/build.json")
-          printf '%s  %s\n' "$sum" "$dir/public/mutation-index.json" | sha256sum --check --status
-          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg tag "$J8_TAG" \
-            '.schema=="j8.mutation-index.v1" and .producer=="build_scan" and
-              .repository==$repo and .candidate_sha==$sha and .tag==$tag' "$dir/public/mutation-index.json" >/dev/null
-          jq -e .sealed_build "$dir/public/release-evidence.json" > "$dir/predicate.json"
-          bash deploy/j8/provenance.sh readback "$RUNNER_TEMP/j8-release" "$dir/build.json" "$dir/public" "$dir/provenance" "$dir/predicate.json"
+          bash deploy/j8/readback.sh "$RUNNER_TEMP/j8-release" "$RUNNER_TEMP/j8-readback"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() && !cancelled() }}
         with:
