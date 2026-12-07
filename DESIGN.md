@@ -15,7 +15,7 @@ can be checked from durable records.
 flowchart LR
   C[Client] --> A[Go API]
   A --> P[(PostgreSQL state)]
-  S[Schedulers + interpreter<br/>lease epochs] --> P
+  S[Schedulers + interpreter<br/>lease epoch + nonce] --> P
   P --> O[Transactional outbox] --> K[Kafka] --> W[Python workers]
   W --> A
   P --> I[Invariant checker]
@@ -26,8 +26,10 @@ The Go API validates submissions and the scheduler advances versioned workflow
 graphs. PostgreSQL owns the workflow, its history and which attempt may commit.
 Kafka carries task notices. Workers claim work through the API before executing
 it and report outcomes back through that same boundary. The opt-in load-test
-namespace sets limits on active workflows and pending outbox records. New
-work above either configured limit gets HTTP `429` with `Retry-After`. [API error mapping](internal/api/server.go)
+namespace sets limits on active workflows and pending outbox records. At the
+active-workflow limit, new submissions receive HTTP `429` (`ADMISSION_LIMIT`).
+At the pending-outbox limit, they receive HTTP `503` (`BACKPRESSURE`).
+Both responses include `Retry-After`. [API error mapping](internal/api/server.go)
 · [Admission guard](internal/state/admission.go) · [API test](internal/api/server_test.go).
 
 ### Recovery after a worker exits before recording a result
@@ -80,8 +82,8 @@ pilot preserves normal and worker-kill traces for pure activity execution.
 | Decision | Alternatives and trade-off | Evidence |
 | --- | --- | --- |
 | **PostgreSQL is the single authority.** Workflow state, history, ownership, claims and the outbox share a transaction boundary. | A broker-led state machine or independent stores for state and dispatch introduce additional coordination. The shared database makes commits inspectable and concentrates availability and contention in PostgreSQL. | [Durable state schema](migrations/000002_durable_state.up.sql) · [Transport schema](migrations/000006_m3_transport.up.sql) |
-| **Fence writes with lease epochs.** The current epoch, workflow revision and attempt identity constrain writes. | Expiry alone permits a paused owner to wake up and write after takeover. A transaction-level fence adds database coordination and requires bounded lock waits. | [Preserved-process network isolation](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) · [Failure case study](experiments/portfolio/recruiter/failure-case-study.md) |
-| **Commit a transactional outbox and retain Kafka.** | Publishing directly from the state transaction creates a dual-write gap. Kafka and direct PostgreSQL dispatch can use the same outbox. In the single-host Docker Desktop/WSL2 pure-activity study, direct notification had lower terminal latency than Kafka across three repeats per configuration and 24 measured workflows per repeat. Ready-to-claim latency was unresolved. Kafka retains task notices for consumers that fall behind, at the cost of running a broker; see Task transport. | [Matched dispatch comparison](experiments/m7/dur035/results.json) · [Task transport](#task-transport) |
+| **Fence scheduler writes with the lease epoch and nonce.** Under the partition-row lock, the store matches the owner, epoch and per-grant nonce and checks expiry against the database clock. A new lease lifetime after release, expiry or takeover increments the epoch and mints a fresh nonce. A live same-owner reacquisition keeps both. Workflow revision and attempt identity also constrain writes. | An asynchronous standby promotion lost a committed takeover, allowing the same owner and epoch to be reissued. The nonce distinguishes those grants. The transaction-level fence adds database coordination and requires bounded lock waits. | [Lease implementation](internal/state/store.go) · [Promotion rerun](experiments/portfolio/postgres-promotion/j10-lt1-2c5e0e17/results.md) · [Preserved-process network isolation](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) · [Failure case study](experiments/portfolio/recruiter/failure-case-study.md) |
+| **Commit a transactional outbox and retain Kafka.** | Publishing directly from the state transaction creates a dual-write gap. Kafka and direct PostgreSQL dispatch can use the same outbox. In the single-host Docker Desktop/WSL2 pure-activity study, direct notification had lower terminal latency than Kafka across three repeats per configuration and 24 measured workflows per repeat. The direct-versus-Kafka comparison of outbox pickup delay was unresolved. Kafka retains task notices for consumers that fall behind, at the cost of running a broker. | [Matched dispatch comparison](experiments/m7/dur035/results.json) · [Task transport](#task-transport) |
 | **Use at-least-once delivery with idempotency and reconciliation.** | Broker-level exactly-once processing cannot atomically include an arbitrary external API. Stable claim, receipt and effect identities limit duplicate application at cooperating boundaries. Ambiguous effects need durable reconciliation and may pause progress. | [Worker tests](tests/test_kafka_worker.py) · [Effect and approval schema](migrations/000010_m4_recovery_effects_approvals.up.sql) |
 | **Interpret declarative graphs with pinned versions.** | Deterministic code replay lets authors express workflows in a general-purpose language. A graph interpreter makes the allowed transitions explicit and persists the state needed for recovery. Authors work within the interpreter's node types and retain compatible activity implementations. | [Graph persistence](internal/state/graph.go) · [Versioned workflow schema](migrations/000002_durable_state.up.sql) |
 | **Bind approval to the exact proposed effect.** | A coarse approval flag leaves room for a changed resource, changed arguments or a later workflow revision to inherit permission. The grant binds the approved identity and canonical arguments, adding validation, persistence and an audit trail. | [Grant binding schema](migrations/000013_m4_effect_grant_binding.up.sql) · [PostgreSQL integration tests](internal/incident/production_integration_test.go) |
@@ -92,14 +94,25 @@ pilot preserves normal and worker-kill traces for pure activity execution.
 The Kafka task path can publish ahead of its consumers and retain notices in
 the broker. The PostgreSQL-only task path keeps the task backlog in the
 outbox and waits for a durable claim or duplicate disposition for each
-handoff. Both paths use Kafka for events. In the backlog-recovery comparison, reconciled drain from the
-restart command took 23.93–30.65 s via Kafka and 55.92–72.00 s via PostgreSQL
-task dispatch. The three claim-before-ack test pairs each ran on their own
-GitHub-hosted runner with single-node kind, about 290 unclaimed attempts at
-restart after a 150 s outage, and 2.00 pure workflows/s. First durable progress
-was unresolved. The comparison includes pod startup, lane resumption and
-relay coupling, so it measures the complete paths as configured and does not isolate retention's share.
-[Backlog-recovery results](experiments/portfolio/backlog-recovery/j6-v1/results.md).
+handoff. Both paths use Kafka for events.
+
+Reconciled drain measures the time from the consumer restart command to the
+last durable change required to verify that the workflow and transport
+backlogs drained, including durable consumer progress on the Kafka task path.
+The endpoint qualifies after 30 continuous seconds of quiet within a 600 s
+deadline. Reconciled drain took 23.93–30.65 s via Kafka and 55.92–72.00 s via
+PostgreSQL-only task dispatch. The comparison used three paired tests that
+acknowledged a task only after a durable claim or durable duplicate disposition,
+using a test-only acknowledgment mode. Each pair ran on its own GitHub-hosted
+runner with single-node kind and fixed consumer slots, with about 290
+unclaimed attempts at restart after a 150 s consumer outage at 2.00 pure
+workflows/s. The first durable progress comparison was unresolved. The
+comparison measures the complete task paths as configured
+and does not isolate retention's share. Drain timing includes pod startup,
+resumption of consumer lanes and the interaction between relay publication
+and consumer claims.
+[Backlog-recovery results](experiments/portfolio/backlog-recovery/j6-v1/results.md) ·
+[Drain protocol](experiments/portfolio/backlog-recovery/protocol.md).
 
 PostgreSQL also stores a dead-letter-style quarantine for malformed or
 unmatched broker records. The transaction stores the record and reason and
@@ -111,12 +124,15 @@ acknowledge the poison record without creating executable work.
 
 ### Identity and deployment compatibility
 
-The public API validates JWTs and derives the actor and namespace access
-from the authenticated identity. Worker control uses Kubernetes TokenReview
-for projected service account tokens. The hosted API qualification exercised
-the Kubernetes identity boundary on single-node kind. The release Compose
-quickstart uses a test-only TokenReview fixture.
+Local development Compose exposes an unauthenticated public API. The v0.2.0
+release profile enables JWT authentication and namespace authorization. The
+API derives the actor and namespace access from the authenticated identity.
+Worker control uses Kubernetes TokenReview for projected service account
+tokens. The hosted API qualification exercised that Kubernetes identity
+boundary on single-node kind. The release quickstart uses a test-only
+TokenReview fixture.
 [Public API authentication](internal/api/public_auth.go) ·
+[Release Compose profile](deploy/j8/compose.yaml) ·
 [Worker TokenReview](internal/k6auth/tokenreview.go) ·
 [Hosted qualification](experiments/portfolio/public-api-auth/46307787503/results.md) ·
 [Release quickstart](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64).
@@ -150,21 +166,22 @@ worker restarts. Its retry timing honors the recorded `Retry-After` minimum.
 
 ### Release pipeline
 
-The seal run builds both stock images, produces SBOMs and scans, and records
-the build artifacts by hash. A detached review maps policy decisions to the
-sealed scan matches. The release run evaluates that seal and the owner grant
-bound to the candidate, seal and reviewed scan before authorizing publication.
-It promotes the sealed image bytes, then checks the published digests with
-the cold quickstart and contract gates before publishing the tag and assets.
+The pipeline builds both stock images once, produces SBOMs and scans, and
+records artifact hashes. A separate scan review maps policy decisions to the
+recorded scan findings. Before publication, the release workflow checks the
+recorded release approval against the candidate commit and the exact build
+and scan review artifacts. It promotes the same image bytes and checks the
+published digests with the cold quickstart and API contract checks before
+publishing the tag and assets.
 [Release workflow](.github/workflows/j8.yml) ·
-[Grant implementation](internal/j8release/grant.go) ·
+[Release approval implementation](internal/j8release/grant.go) ·
 [Release results](experiments/portfolio/release-verification/v0.2.0/results.md).
 
-The release workflow signs a custom Sigstore in-toto sealed-build predicate
-for each image digest. It records the earlier build and the release workflow's
-verification and promotion of that build. This is a promotion statement with
-its own predicate type. SLSA build provenance describes the build itself.
-[Sealed-build attestation protocol](experiments/portfolio/release-verification/protocol.md#sealed-build-attestation).
+The release workflow uses Sigstore to sign a custom in-toto attestation for
+each image digest. Its predicate records the earlier build and the release
+workflow's verification and promotion of those bytes. The predicate type is
+specific to this project and distinct from the SLSA provenance predicate.
+[Release attestation protocol](experiments/portfolio/release-verification/protocol.md#sealed-build-attestation).
 
 ## Build versus buy
 
@@ -190,14 +207,18 @@ parsers. The mutation gate requires a healthy baseline and the expected
 contract-specific failure after an injected change. [Named fault results](experiments/m5/f01-f11-results.json)
 · [Reference model](internal/reference/model.go) · [Mutation gate](mutations/README.md).
 
-The README lists the mutation manifest count, the release-specific execution
-index, and the earlier test inventory and mutation snapshots.
+The README lists the release's mutation-gate executions, the final manifest
+count, and the earlier test inventory and mutation snapshots.
 [Correctness evidence](README.md#correctness-evidence).
 
 The Kubernetes lifecycle checker uses durable evidence and observed
-interventions to evaluate the exercised scenarios. Its accepted report retains
-the invalid episode and details what was observable in each arm.
-[Kubernetes lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md).
+interventions to evaluate the exercised scenarios. On single-node kind on one
+GitHub-hosted runner per job, aggregate safety checks recorded zero lost or
+duplicated submissions among 118,038 accepted, and zero stale result commits.
+160 of 161 episodes passed. One retained invalid episode with censored
+evidence prevents a complete campaign verdict.
+[Kubernetes lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md) ·
+[Episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json).
 
 ## Incident-investigation prototype
 
@@ -221,9 +242,12 @@ before calls and rejects a reservation that would exceed the cap.
   cover process and container faults and voluntary eviction.
   [Kubernetes lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md#limitations) ·
   [Kind package](deploy/k8s/README.md) · [Deployment resources](deploy/k8s/base/resources.yaml).
-- KEDA is configured and its autoscaling behavior has yet to be exercised.
+- The kind package includes a KEDA ScaledObject. The smoke test exercised
+  authenticated demand polling with scaling paused. Autoscaling behavior
+  was not measured.
   The runtime exports Prometheus counters and gauges. Stage-latency
   histograms are not built. [KEDA configuration](deploy/k8s/base/resources.yaml)
+  · [Kind smoke test](experiments/portfolio/k8s-recovery/k3-smoke-v1/42031189823/manifest.json)
   · [Metrics implementation](internal/telemetry/metrics.go).
 - The default demo runs pure activities. Approval and effect tests use
   simulated actions. The Python incident agent remains a separate prototype.
