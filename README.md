@@ -8,10 +8,14 @@ activities. The engine recovers committed progress after a scheduler loses its
 lease, a worker restarts or a notice arrives twice. It rejects stale writes
 and pauses uncertain external actions for reconciliation.
 
+Across 161 Kubernetes lifecycle drills on single-node kind, checks found
+**zero lost or duplicated submissions among 118,038 accepted** (160 drills
+passed, and one was invalid because its evidence was incomplete).
+
 **Stack:** Go, PostgreSQL, Kafka, Kubernetes (kind), Python, Terraform/AWS,
 GitHub Actions, OpenTelemetry/Prometheus.
 
-Run the [v0.2.0 release quickstart](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64) or explore the [measured results](#measured-results).
+Run the [v0.2.0 release quickstart](#quickstart-linuxamd64) or explore the [measured results](#measured-results).
 
 ## Results at a glance
 
@@ -37,12 +41,12 @@ under. Details follow in [Measured results](#measured-results) and the
 | PostgreSQL standby promotion | Promotion took 0.315–0.346 s after confirmed outage. The writer was redirected in 10.9–13.7 s. 9 of 10 scenarios passed. The synchronous scenarios lost no acknowledged marker. Each asynchronous scenario with a WAL cut lost the one marker acknowledged after it | 10 original scenarios, one run each, on one GitHub-hosted runner with one kind node. Single-host process loss with one marker every 5 s | [Promotion results](experiments/portfolio/postgres-promotion/j10-m1-56fbc628/results.md) |
 | Lease recovery | 60 takeovers, 60 useful recoveries, 180 rejected stale-owner operations (renew, release and fenced transition), and zero false takeovers | Single-host Docker Desktop/WSL2 process faults. 60 crash or pause episodes, 10 per fault and lease-setting combination, one affected workflow each | [Lease study](experiments/m7/dur027/results.json) |
 | Outbox wake-up | PostgreSQL LISTEN/NOTIFY cut median outbox pickup delay from 142.7 ms with 250 ms polling to 5.25 ms. The per-run ranges did not overlap (135.1–162.4 ms vs 5.18–6.20 ms) | Single-host Docker Desktop/WSL2 with four workers. One pure activity per workflow at 2 offered workflows/s, 3 runs per configuration, 24 measured workflows per run | [Dispatch study](experiments/m7/dur035/results.json) |
-| Public API authentication | All 389 registered access-control checks passed in the complete reviewed qualification. Of those, 379 returned the expected HTTP status and 10 had no HTTP status | Registered single-host fixture, one kind node, one Kafka partition per topic | [Authentication results](experiments/portfolio/public-api-auth/46307787503/results.md) |
+| Public API authentication | All 389 registered access-control checks passed in the complete reviewed qualification. Of those, 379 returned the expected HTTP status. The other 10 had no HTTP status (5 startup, 3 offline and 2 fixture checks) | Registered single-host fixture, one kind node, one Kafka partition per topic | [Authentication results](experiments/portfolio/public-api-auth/46307787503/results.md) |
 | Recovery with a recorded provider | All 33 test cases passed. With the retry policy off, the worker invoked the provider again once in 3 of 3 pre-receipt kills. In 3 of 3 post-receipt kills, no further calls occurred within the observation window. Every successful test case had one accepted receipt and one consumption | Recorded provider stub, not a live LLM. Single-node kind on one GitHub-hosted runner, 3 repeats per scenario, one Kafka partition. At-least-once provider calls, not exactly-once side effects | [Core recovery scenarios](experiments/portfolio/recorded-llm-recovery/j4-46849750378-1/results.md#core-cells-b2-policy-off) |
 | Provider retry policy | With the opt-in policy, provider work stayed within four durable reservations per step across scripted worker restarts. After each of 3 exhausted steps, no additional calls were observed during redelivery and the observation window | Same recorded stub and runner, six scripted fault sequences, seed 37, 2,000 ms HTTP deadline, 3 repeats per scenario | [Retry policy scenarios](experiments/portfolio/recorded-llm-recovery/j4-46849750378-1/results.md#b2-provider-resilience-cells-opt-in-policy-on) |
-| Workflow-deadline alerting | During a 298.018 s worker outage, oldest-claimable and deadline-budget alerts fired 30.246 s and 95.246 s after scale-down and cleared 575.246 s and 645.246 s after restore. 13,302 of 19,268 accepted workflows met the 2.854 s deadline | One campaign at 7.136100570066256 offered workflows/s on single-node kind on one shared GitHub-hosted runner, admission disabled | [Alerting results](experiments/portfolio/observability/j3-r426-46122607713/results.md#registered-claim) |
-| Lease fencing on AWS | The original worker's late result was rejected as `STALE_ATTEMPT` in the preserved-process network-isolation episode | Four-arm AWS single-region campaign; controller-started cold standby, shared dependency host; one episode of this arm committed | [Network isolation episode](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) |
-| Recovery times by fault scenario | Time from intervention to replacement, first progress and terminal state for 35 fault scenarios (161 episodes). For short-workflow worker scale-down, median time to terminal state was 57.918–58.434 s at baseline and 0.882–0.987 s with drain, over 19 and 20 affected workflows, respectively | Same single-node kind campaign. Ranges are per-episode medians. Percentiles are not pooled across episodes. The campaign did not exercise node loss | [Recovery clocks](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md) |
+| Workflow-deadline alerting | During a 298.018 s worker outage, oldest-claimable and deadline-budget alerts fired 30.246 s and 95.246 s after scale-down and cleared 575.246 s and 645.246 s after restore. 13,302 of 19,268 accepted workflows met the 2.854 s deadline | One campaign at about 7.14 offered workflows/s on single-node kind on one shared GitHub-hosted runner, admission disabled | [Alerting results](experiments/portfolio/observability/j3-r426-46122607713/results.md#registered-claim) |
+| Stale-result rejection on AWS | The API rejected the original worker's late result as `STALE_ATTEMPT` after network isolation left the process running | One committed episode of this test in a four-arm campaign in one AWS region, with a controller-started cold standby and a shared dependency host | [Network isolation episode](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) |
+| Recovery times by test configuration | Time from intervention to replacement, first progress and terminal state for 35 test configurations (161 episodes). For short-workflow worker scale-down, median time to terminal state was 57.918–58.434 s at baseline and 0.882–0.987 s with drain, over 19 and 20 affected workflows, respectively | Same single-node kind campaign. Ranges are per-episode medians. Percentiles are not pooled across episodes. The campaign did not exercise node loss | [Recovery clocks](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md) |
 | Checkpoint trade-off | Every-chunk checkpointing took 7.6x the boundary-only median completion time and cut median replay by 99 chunks | Single-host Docker Desktop/WSL2; 200-chunk activity, in-process panic, 3 runs per checkpoint setting | [Checkpoint study](experiments/m7/dur028/results.json) |
 | Load envelope | Test cases at 7.136 offered workflows/s passed in 3 of 3 jobs. Every job recorded a drain failure from 14.272 workflows/s up. The continuous test that stepped from the 7.136 workflows/s hold to 24.331 workflows/s exceeded its 600 s drain deadline in all 3 jobs, so none qualified for a soak observation | Synthetic short workload on single-node kind with PostgreSQL, Kafka and workers colocated on each of 3 GitHub-hosted runners, admission disabled | [Load-envelope results](experiments/portfolio/load-envelope/j2-load-envelope-v1/results.md) |
 | Mutation gate | For v0.2.0, hosted Bash and PowerShell CI each executed all 1,940 mutation-gate cases (1,936 behavioral + 4 configuration tripwires). The final manifest declares 1,949 cases | Release executions are from commit `7e8bf49`. The final manifest is from commit `1d12a63`. See [Correctness evidence](#correctness-evidence) for execution details | [Release mutation index](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/v0.2.0/mutation-index.json) · [Manifest at that commit](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/blob/1d12a63/mutations/manifest.json) |
@@ -57,6 +61,29 @@ outcomes (the scheduler sweep, the direct-versus-Kafka dispatch comparison and
 the safeguard ablations) are reported with their limits under
 [Measured results](#measured-results), and
 [Operating limits](#operating-limits) lists what is not supported.
+
+## Quickstart (Linux/amd64)
+
+Use Bash, Docker Engine with Compose, `sudo`, `jq`, `curl`, OpenSSL and GNU core
+utilities. The quickstart uses an isolated Docker image store, project and
+volumes. Use a dedicated Linux machine if its default Docker daemon is already
+active.
+
+Download `j8-release-linux-amd64.tar.gz` and `release-evidence.json` from the
+[v0.2.0 release](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/tag/v0.2.0).
+Before extracting the archive, check its SHA-256 against the matching filename
+under `candidate.Files` in the evidence file.
+
+```sh
+mkdir j8-release
+tar -xzf j8-release-linux-amd64.tar.gz -C j8-release
+bash j8-release/quickstart.sh qualify "$PWD/j8-check"
+```
+
+The release API uses JWT authentication and namespace authorization. The
+quickstart uses a test-only TLS TokenReview fixture for worker authentication.
+It exposes only loopback endpoints and deletes its credentials and project
+volumes at teardown. [Full release instructions](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64).
 
 ## Repository map
 
@@ -82,7 +109,7 @@ the safeguard ablations) are reported with their limits under
 flowchart LR
   C[Client] --> A[Go API]
   A --> P[(PostgreSQL state)]
-  S[Schedulers + interpreter<br/>lease epoch + nonce] --> P
+  S[Schedulers + interpreter<br/>lease epoch + per-grant nonce] --> P
   P --> O[Transactional outbox] --> K[Kafka] --> W[Python workers]
   W --> A
   P --> I[Invariant checker]
@@ -105,7 +132,7 @@ DBOS, Restate and AWS Step Functions.
   tests covered rollouts, process kills, worker scale-down and voluntary eviction
   under a PodDisruptionBudget. [Lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md#safety)
   · [Episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json)
-  · [Recovery times by fault scenario](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md).
+  · [Recovery times by test configuration](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md).
 - **Graceful worker drain.** On the same single-host kind setup, abandoned
   attempts fell from **39 of 58** active at intervention in the baseline
   to **0 of 59** with drain enabled. The totals join 15 valid matched pairs
@@ -158,10 +185,11 @@ capacity and independent-host recovery unevaluated.
 
 ## Evidence highlights
 
-- **Lease fencing.** In the preserved-process network isolation episode of
-  the four-arm AWS single-region study, the original worker's late result was
-  rejected as `STALE_ATTEMPT`. The campaign used a controller-started cold
-  standby and a shared dependency host. [Network isolation episode](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json)
+- **Stale-result rejection on AWS.** The API rejected the original worker's
+  late result as `STALE_ATTEMPT` after network isolation left the process running.
+  The test had one committed episode in a four-arm campaign in one AWS region,
+  with a controller-started cold standby and a shared dependency host.
+  [Network isolation episode](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json)
   · [Failure case study](experiments/portfolio/recruiter/failure-case-study.md).
 - **Recovery through the deployed path.** A normal run and a worker-kill run
   in the single-host Compose pure-activity pilot reached durable terminal
@@ -243,13 +271,14 @@ sudo unshare --net -- ./fault-checker -offline -trace fixtures/F01.jsonl -durabl
 ```
 
 To run the published images, use the
-[Linux/amd64 release quickstart](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64).
+[Linux/amd64 release quickstart](#quickstart-linuxamd64).
 
 ## Run locally
 
-Prerequisites: Git, Go with `GOTOOLCHAIN=auto` (module pin Go 1.27.4),
-CPython 3.12.7, uv 0.9.5 or newer, Docker Desktop 29.7.2 or newer with
-Docker Compose v5, and PowerShell 7 or Windows PowerShell 5.1.
+Use Git, Go with `GOTOOLCHAIN=auto` (module pin Go 1.27.4), CPython 3.12.7,
+uv 0.9.5 or newer, Docker Desktop with Docker Compose v5, and PowerShell 7 or
+Windows PowerShell 5.1. The recorded setup used Docker Desktop 4.86.0 and
+Docker Engine 29.7.2. [Local readiness record](experiments/m7/dur036-readiness.json#L9-L15).
 
 ```powershell
 pwsh ./scripts/bootstrap.ps1 -StartServices
@@ -323,5 +352,5 @@ Compose exposes an unauthenticated public API. The v0.2.0 release profile
 enables JWT authentication and namespace authorization. Its quickstart uses
 a test-only TokenReview fixture.
 [Release Compose profile](deploy/j8/compose.yaml) ·
-[Release quickstart](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64) ·
+[Release quickstart](#quickstart-linuxamd64) ·
 [Measured boundaries and known limitations](DESIGN.md#known-limitations).

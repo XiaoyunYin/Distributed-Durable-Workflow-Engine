@@ -15,7 +15,7 @@ can be checked from durable records.
 flowchart LR
   C[Client] --> A[Go API]
   A --> P[(PostgreSQL state)]
-  S[Schedulers + interpreter<br/>lease epoch + nonce] --> P
+  S[Schedulers + interpreter<br/>lease epoch + per-grant nonce] --> P
   P --> O[Transactional outbox] --> K[Kafka] --> W[Python workers]
   W --> A
   P --> I[Invariant checker]
@@ -82,7 +82,7 @@ pilot preserves normal and worker-kill traces for pure activity execution.
 | Decision | Alternatives and trade-off | Evidence |
 | --- | --- | --- |
 | **PostgreSQL is the single authority.** Workflow state, history, ownership, claims and the outbox share a transaction boundary. | A broker-led state machine or independent stores for state and dispatch introduce additional coordination. The shared database makes commits inspectable and concentrates availability and contention in PostgreSQL. | [Durable state schema](migrations/000002_durable_state.up.sql) · [Transport schema](migrations/000006_m3_transport.up.sql) |
-| **Fence scheduler writes with the lease epoch and nonce.** Under the partition-row lock, the store matches the owner, epoch and per-grant nonce and checks expiry against the database clock. A new lease lifetime after release, expiry or takeover increments the epoch and mints a fresh nonce. A live same-owner reacquisition keeps both. Workflow revision and attempt identity also constrain writes. | An asynchronous standby promotion lost a committed takeover, allowing the same owner and epoch to be reissued. The nonce distinguishes those grants. The transaction-level fence adds database coordination and requires bounded lock waits. | [Lease implementation](internal/state/store.go) · [Promotion rerun](experiments/portfolio/postgres-promotion/j10-lt1-2c5e0e17/results.md) · [Preserved-process network isolation](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) · [Failure case study](experiments/portfolio/recruiter/failure-case-study.md) |
+| **Fence scheduler writes with the lease epoch and per-grant nonce.** Under the partition-row lock, the store matches the owner, epoch and per-grant nonce and checks expiry against the database clock. A new lease lifetime after release, expiry or takeover increments the epoch and creates a fresh per-grant nonce. A live same-owner reacquisition keeps both. Workflow revision and attempt identity also constrain writes. | An asynchronous standby promotion lost a committed takeover, allowing the same owner and epoch to be reissued. The per-grant nonce distinguishes those grants. The transaction-level fence adds database coordination and requires bounded lock waits. | [Lease implementation](internal/state/store.go) · [Promotion rerun](experiments/portfolio/postgres-promotion/j10-lt1-2c5e0e17/results.md) · [Preserved-process network isolation](experiments/portfolio/cloud-recovery/dur049-aws-20260923-full-0adbac0/network-isolation.json) · [Failure case study](experiments/portfolio/recruiter/failure-case-study.md) |
 | **Commit a transactional outbox and retain Kafka.** | Publishing directly from the state transaction creates a dual-write gap. Kafka and direct PostgreSQL dispatch can use the same outbox. In the single-host Docker Desktop/WSL2 pure-activity study, direct notification had lower terminal latency than Kafka across three repeats per configuration and 24 measured workflows per repeat. The direct-versus-Kafka comparison of outbox pickup delay was unresolved. Kafka retains task notices for consumers that fall behind, at the cost of running a broker. | [Matched dispatch comparison](experiments/m7/dur035/results.json) · [Task transport](#task-transport) |
 | **Use at-least-once delivery with idempotency and reconciliation.** | Broker-level exactly-once processing cannot atomically include an arbitrary external API. Stable claim, receipt and effect identities limit duplicate application at cooperating boundaries. Ambiguous effects need durable reconciliation and may pause progress. | [Worker tests](tests/test_kafka_worker.py) · [Effect and approval schema](migrations/000010_m4_recovery_effects_approvals.up.sql) |
 | **Interpret declarative graphs with pinned versions.** | Deterministic code replay lets authors express workflows in a general-purpose language. A graph interpreter makes the allowed transitions explicit and persists the state needed for recovery. Authors work within the interpreter's node types and retain compatible activity implementations. | [Graph persistence](internal/state/graph.go) · [Versioned workflow schema](migrations/000002_durable_state.up.sql) |
@@ -224,7 +224,7 @@ evidence prevents a complete campaign verdict.
 
 A separate Python prototype evaluates retrieval-grounded incident diagnosis.
 The held-out hybrid retrieval arm in one synthetic study made one
-provider call for each of 60 cases. Mean model cost was $0.00022085 per
+provider call for each of 60 cases. Mean model cost was about $0.0002 per
 case, with 2.335 s median provider latency measured by the scorer. The
 reported latency covers the remote provider call as timed by the scorer.
 The report gives per-unit wall time separately and does not specify scorer
@@ -245,10 +245,10 @@ before calls and rejects a reservation that would exceed the cap.
 - The kind package includes a KEDA ScaledObject. The smoke test exercised
   authenticated demand polling with scaling paused. Autoscaling behavior
   was not measured.
-  The runtime exports Prometheus counters and gauges. Stage-latency
-  histograms are not built. [KEDA configuration](deploy/k8s/base/resources.yaml)
+  By default, the runtime exports Prometheus counters and gauges. Relay stage
+  latency histograms are opt-in. [KEDA configuration](deploy/k8s/base/resources.yaml)
   · [Kind smoke test](experiments/portfolio/k8s-recovery/k3-smoke-v1/42031189823/manifest.json)
-  · [Metrics implementation](internal/telemetry/metrics.go).
+  · [Metrics implementation](internal/telemetry/metrics.go) · [Runtime switches](deploy/runtime-switches.json#L53-L60).
 - The default demo runs pure activities. Approval and effect tests use
   simulated actions. The Python incident agent remains a separate prototype.
   A live model call running as a crash-resumable activity on the Go engine is not
