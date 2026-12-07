@@ -166,7 +166,7 @@ expiry. Scanner errors, stale/partial reports, omitted expected packages and
 unresolved finding dispositions fail closed. A cleared report supports only
 the registered scan decision at its database cut.
 
-Generate a GitHub SLSA build provenance attestation for each sealed `subject-name`
+Generate a GitHub SLSA build provenance attestation (superseded by the [sealed-build attestation](#sealed-build-attestation)) for each sealed `subject-name`
 and `subject-digest` from the same hosted workflow run that built the image.
 Bind staged archives to that build run, candidate SHA and reviewed workflow
 identity before approval. The provenance job checks both subjects against the

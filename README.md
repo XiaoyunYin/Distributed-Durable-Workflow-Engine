@@ -19,7 +19,9 @@ holds under. Details follow in [Measured results](#measured-results) and the
 
 | Result | Headline | Conditions | Record |
 | --- | --- | --- | --- |
-| Lease-fencing bug found under standby promotion | A pre-registered lost-takeover drill found a fencing bug: after asynchronous promotion the surviving scheduler reacquired the lost owner and epoch, and a stale-owner write was acknowledged (`UNSAFE`). A bounded TLA+ model reproduced the violation, a per-grant lease nonce fixed it (R511), and the rerun passed both lost-takeover cells with the stale owner and worker denied and fresh work advancing. Across the 10 original cells the standby was promoted 0.315-0.346 s after confirmed outage and the writer was re-pointed in 10.9-13.7 s; 9 of 10 cells passed, the synchronous arm lost no acknowledged marker, and each asynchronous cell with a WAL cut lost the one marker acknowledged after it | 10 cells, one run each, on one GitHub-hosted runner with one kind node; a single-host process loss at one marker every 5 s. The rerun is 2 cells, one run each, one isolated promotion with one lost suffix, async arm only. No site-loss, high-availability or production claim | [Promotion results](experiments/portfolio/postgres-promotion/j10-m1-56fbc628/results.md) · [Rerun after the fix](experiments/portfolio/postgres-promotion/j10-lt1-2c5e0e17/results.md) · [Lease-fencing model](experiments/portfolio/lease-fencing-model/47268283150/results.md) |
+| Lease-fencing bug found under standby promotion | A pre-registered lost-takeover drill found a fencing bug: after asynchronous promotion the surviving scheduler reacquired the lost owner and epoch, and a stale-owner write was acknowledged (`UNSAFE`). A bounded TLA+ model reproduced the violation, a per-grant lease nonce fixed it, and the rerun passed both lost-takeover cells with the stale owner and worker denied and fresh work advancing. Across the 10 original cells the standby was promoted 0.315-0.346 s after confirmed outage and the writer was re-pointed in 10.9-13.7 s; 9 of 10 cells passed, the synchronous arm lost no acknowledged marker, and each asynchronous cell with a WAL cut lost the one marker acknowledged after it | 10 cells, one run each, on one GitHub-hosted runner with one kind node; a single-host process loss at one marker every 5 s. The rerun is 2 cells, one run each, one isolated promotion with one lost suffix, async arm only. No site-loss, high-availability or production claim | [Promotion results](experiments/portfolio/postgres-promotion/j10-m1-56fbc628/results.md) · [Rerun after the fix](experiments/portfolio/postgres-promotion/j10-lt1-2c5e0e17/results.md) · [Lease-fencing model](experiments/portfolio/lease-fencing-model/47268283150/results.md) |
+| Verifiable release (v0.2.0) | Both published image digests verified. Three cold quickstarts passed. Offline replay accepted the historical fixture and rejected its failing control | Stock Linux/amd64 images, one GitHub-hosted runner per Compose quickstart with a test-only TokenReview fixture. Replay ran with networking disabled | [v0.2.0 results](experiments/portfolio/release-verification/v0.2.0/results.md) |
+| Backlog recovery: Kafka vs PostgreSQL-only tasks | Reconciled drain took 23.93–30.65 s via Kafka and 55.92–72.00 s via PostgreSQL-only task dispatch | Three claim-before-ack test pairs, each on its own GitHub-hosted runner with single-node kind. About 290 unclaimed attempts at restart after a 150 s consumer outage at 2.00 pure workflows/s. Kafka carried events in both arms | [Backlog-recovery results](experiments/portfolio/backlog-recovery/j6-v1/results.md) |
 | Kubernetes lifecycle faults | 160 of 161 episodes passed (one retained invalid); 118,038 accepted submissions; zero lost or duplicated accepted submissions, zero stale result commits | Single-node kind on one GitHub-hosted runner per job. Rollouts, process kills, worker scale-down and voluntary eviction under a PodDisruptionBudget. Synthetic short and long workflows; 5 matched baseline/treatment pairs per core event and duration, 3 episodes per coverage event | [Lifecycle report](experiments/portfolio/k8s-recovery/k4-v1/acceptance/results.md#safety) |
 | Lease recovery | 60 takeovers, 60 useful recoveries, 180 fenced stale-owner writes, zero false takeovers | Single-host Docker Desktop/WSL2 process faults; 60 crash or pause episodes, 10 per fault and lease-setting combination, one affected workflow each | [Lease study](experiments/m7/dur027/results.json) |
 | Graceful worker drain | Abandoned attempts fell from 39 of 58 active (baseline) to 0 of 59 (drain enabled) | Same single-node kind setup; 15 valid matched short-workflow pairs, 5 each for worker rollout, scale-down and voluntary eviction | [Paired episode data](experiments/portfolio/k8s-recovery/k4-v1/acceptance/k4-summary.json) |
@@ -33,14 +35,14 @@ holds under. Details follow in [Measured results](#measured-results) and the
 | Recovery clocks by fault cell | Intervention-to-replacement, first-progress and terminal clocks for 35 fault cells (161 episodes). Example: short-workflow worker scale-down terminal median 57.918-58.434 s baseline vs 0.882-0.987 s with drain, over 19 and 20 affected workflows | Same single-node kind campaign. Ranges are per-episode medians (percentiles are not pooled across episodes). One node, so no node-loss recovery | [Recovery clocks](experiments/portfolio/k8s-recovery/k4-recovery-clocks.md) |
 | Checkpoint trade-off | Every-chunk checkpointing took 7.6x the boundary-only median completion time and cut median replay by 99 chunks | Single-host Docker Desktop/WSL2; 200-chunk activity, in-process panic, 3 runs per checkpoint setting | [Checkpoint study](experiments/m7/dur028/results.json) |
 | Load envelope | Cells at 7.136 offered workflows/s passed in 3 of 3 jobs; every job recorded a drain failure from 14.272 workflows/s up. The continuous episode stepping from the 7.136 hold to 24.331 workflows/s expired its 600 s drain in all 3 jobs, so none qualified for a soak observation | Synthetic short workload; single-node kind with PostgreSQL, Kafka and workers colocated on each of 3 GitHub-hosted runners, admission disabled | [Load-envelope results](experiments/portfolio/load-envelope/j2-load-envelope-v1/results.md) |
-| Mutation gate | The manifest declares 1,411 cases at commit `dbc6ba9` | Declarations, not executions; the historical runs are listed under [Correctness evidence](#correctness-evidence) | [Manifest](mutations/manifest.json) |
+| Mutation gate | The manifest declares 1,949 cases at commit `1d12a63` | Release executions and historical snapshots are listed under [Correctness evidence](#correctness-evidence) | [Manifest at that commit](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/blob/1d12a63/mutations/manifest.json) · [Release mutation index](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/v0.2.0/mutation-index.json) |
 
 ### Scope and limits
 
 Every result above comes from a bounded test environment: a single host with
-Docker Desktop/WSL2, a single-node kind cluster on GitHub-hosted runners, or
-one single-region AWS campaign. None is a production, capacity or
-independent-host claim. Engine-path studies with unresolved or lower-throughput
+Docker Desktop/WSL2, Linux Compose or single-node kind on GitHub-hosted runners,
+or one single-region AWS campaign. None is a production, capacity or independent-host claim.
+Engine-path studies with unresolved or lower-throughput
 outcomes (the scheduler sweep, the direct-versus-Kafka dispatch comparison and
 the safeguard ablations) are reported with their limits under
 [Measured results](#measured-results), and
@@ -164,9 +166,13 @@ capacity and independent-host recovery unevaluated.
 
 ## Correctness evidence
 
-The [mutation manifest](mutations/manifest.json) declares **1,411 cases** at
-commit `dbc6ba9`. That counts declarations, not executions. The committed
-reports are earlier snapshots. The
+The manifest declares **1,949 cases** at commit `1d12a63`.
+For v0.2.0, the release mutation index records **1,940 executed cases per
+shell** on hosted Bash and PowerShell CI at commit `7e8bf49`.
+[Manifest at 1d12a63](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/blob/1d12a63/mutations/manifest.json) ·
+[v0.2.0 mutation index](https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/v0.2.0/mutation-index.json).
+
+The committed reports are earlier snapshots. The
 [PowerShell report](mutations/results-powershell.json) records 18 passing
 cases at commit `4f98911`, including 17 behavioral detections and one
 configuration tripwire, in one hosted run. The
@@ -185,6 +191,46 @@ The [claim-to-evidence map](experiments/portfolio/recruiter/claim-evidence.md)
 links to the retained backend, platform and incident-agent studies.
 [Experiment reproduction notes](experiments/README.md) ·
 [Scripted demo](demos/recruiter-demo.gif) ([tape and instructions](demos/README.md)).
+
+## Verify this release
+
+Verify each v0.2.0 image against its signed sealed-build predicate.
+[Release results and evidence](experiments/portfolio/release-verification/v0.2.0/results.md#signed-attestations).
+
+```sh
+gh attestation verify oci://ghcr.io/xiaoyunyin/distributed-durable-workflow-engine-runtime@sha256:24e8c09254a1e5fcb538d9b7cc1e167de2b0dc8964ec21cafa83cfab9d7d0821 -R XiaoyunYin/Distributed-Durable-Workflow-Engine --predicate-type https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/attestations/j8/sealed-build/v1 --signer-workflow XiaoyunYin/Distributed-Durable-Workflow-Engine/.github/workflows/j8.yml
+gh attestation verify oci://ghcr.io/xiaoyunyin/distributed-durable-workflow-engine-worker@sha256:572ecb847d1b8d062e482e32fe98b703c78a12b63b0b4bab3967ea2814f2635c -R XiaoyunYin/Distributed-Durable-Workflow-Engine --predicate-type https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/attestations/j8/sealed-build/v1 --signer-workflow XiaoyunYin/Distributed-Durable-Workflow-Engine/.github/workflows/j8.yml
+```
+
+Omitting `--predicate-type` finds no matching attestation because GitHub CLI
+defaults to the SLSA provenance predicate. [GitHub CLI reference](https://cli.github.com/manual/gh_attestation_verify).
+
+On Linux/amd64, download and check the replay bundle, then run both cases in
+an isolated network namespace. The first exits `0` with `valid:true`. The
+failing control exits `1` with `valid:false`.
+[Replay evidence](experiments/portfolio/release-verification/v0.2.0/results.md#offline-replay).
+
+```sh
+base=https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/releases/download/v0.2.0
+bundle=j8-offline-replay-linux-amd64.tar.gz
+curl -fLO "$base/$bundle"
+curl -fLO "$base/$bundle.sha256"
+sha256sum --check "$bundle.sha256" &&
+  mkdir j8-replay &&
+  tar -xzf "$bundle" -C j8-replay &&
+  cd j8-replay &&
+  sha256sum --check SHA256SUMS &&
+  sudo unshare --net -- ./fault-checker -offline -trace fixtures/F01.jsonl -durable-trace fixtures/F01.json
+```
+
+After those checks pass, run the failing control from `j8-replay`.
+
+```sh
+sudo unshare --net -- ./fault-checker -offline -trace fixtures/F01.jsonl -durable-trace fixtures/F01-missing-submission.json
+```
+
+To run the published images, use the
+[Linux/amd64 release quickstart](deploy/j8/README.md#release-compose-quickstart-on-linuxamd64).
 
 ## Run locally
 
