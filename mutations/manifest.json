@@ -29245,6 +29245,150 @@
       "requires_database": false
     },
     {
+      "id": "j8-r575-readback-empty-manifest",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "select(type==\"array\" and length>0)",
+      "new": "select(type==\"array\")",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_empty_or_missing_manifest"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-duplicate-asset",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "select((map(.Name)|unique|length)==length) | map({Name,SHA256})",
+      "new": "map({Name,SHA256})",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_invalid_or_duplicate_manifest_names"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-asset-names",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "die 'public release asset names do not match the manifest'",
+      "new": ":",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_mismatched_manifest_names"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-asset-sha",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "printf '%s  %s\\n' \"$sum\" \"$dir/public/$name\" | sha256sum --check --status || die \"public asset $name SHA-256 mismatch\"",
+      "new": ":",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_mismatched_asset_digest"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-evaluation-binding",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "length==1 and (.[0] | .Release==$binding[0] and (.GrantSHA256|test(\"\\\\A[a-f0-9]{64}\\\\z\")))",
+      "new": "length==1 and (.[0].GrantSHA256|test(\"\\\\A[a-f0-9]{64}\\\\z\"))",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_mismatched_evaluation"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-grant-hash",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "die 'public sealed-build predicate does not match the release evaluation and grant hash'",
+      "new": ":",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_mismatched_grant_hash"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-tag-dispatch-sha",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "[[ \"$remote_target\" == \"$J8_CANDIDATE_SHA\" ]]",
+      "new": "[[ \"$remote_target\" == \"$GITHUB_SHA\" ]]",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_rejects_tag_at_dispatch_sha"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r575-readback-provenance-invocation",
+      "kind": "behavioral",
+      "file": "deploy/j8/provenance.sh",
+      "old": "invocation=\"https://github.com/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt\"",
+      "new": "invocation=\"https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT\"",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_provenance_uses_the_original_release_signer_and_invocation"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
+      "id": "j8-r576-readback-omit-http-body",
+      "kind": "behavioral",
+      "file": "deploy/j8/readback.sh",
+      "old": "sed 's/^/| /' \"$output\" >&2",
+      "new": ":",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "tests/test_j8_readback.py::test_readback_logs_403_status_headers_and_body"
+      ],
+      "expected": "AssertionError",
+      "requires_database": false
+    },
+    {
       "id": "j8-r3-missing-shard",
       "kind": "behavioral",
       "file": "scripts/j8_mutation_index.py",

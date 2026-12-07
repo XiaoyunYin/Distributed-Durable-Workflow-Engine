@@ -171,6 +171,27 @@ Release acceptance also requires the three cold runner results and public
 readback. The release notes link the full table of accepted exposures and
 deadlines in `release-evidence.json`.
 
+### Repeat public readback for a published tag
+
+Use the published tag's full commit SHA and the original J8 publication run
+ID. Dispatch from protected `main`, which can be ahead of the candidate.
+
+```sh
+gh workflow run j8.yml --ref main \
+  -f mode=readback \
+  -f candidate_sha="$RELEASED_SHA" -f tag="$PUBLISHED_TAG" \
+  -f release_run_id="$RELEASE_RUN_ID"
+```
+
+For `v0.2.0`, the original publication run is `47715277842`. The readback
+job needs the retained release-stage and draft artifacts from the publishing
+attempt (three-day retention). It authenticates to GitHub to read those
+receipts and release metadata. All release attachments are downloaded
+anonymously and checked against the original inventory. The job also checks
+the tag target, the mutation index and the original run's signed provenance,
+then runs both replay verdict cases with networking disabled. It uses a
+read-only job token and requires no publication grant.
+
 ## Release Compose quickstart on Linux/amd64
 
 Download `j8-release-linux-amd64.tar.gz` and `release-evidence.json` from the

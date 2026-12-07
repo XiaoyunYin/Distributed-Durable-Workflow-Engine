@@ -209,20 +209,5 @@ case "$stage" in
     jq -e --arg id "$draft_id" --arg tag "$J8_TAG" '(.id|tostring)==$id and .tag_name==$tag and .draft==false' \
       "$work/published.json" >/dev/null
     ;;
-  readback)
-    unset GH_TOKEN GITHUB_TOKEN
-    tag_object
-    curl -fsS "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$J8_TAG" > "$work/release.json"
-    jq -e --arg tag "$J8_TAG" --arg id "${EXPECTED_RELEASE_ID:?}" \
-      '(.draft==false) and (.tag_name==$tag) and (.id|tostring)==$id' "$work/release.json" >/dev/null
-    mkdir "$dir/public"
-    jq -e --slurpfile expected "$dir/assets.json" \
-      '[.assets[].name]|sort==($expected[0]|map(.Name)|sort)' "$work/release.json" >/dev/null
-    while IFS=$'\t' read -r name sum; do
-      [[ "$name" =~ ^[a-z0-9][a-z0-9._-]+$ && "$sum" =~ ^[a-f0-9]{64}$ ]]
-      curl --proto '=https' -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$J8_TAG/$name" -o "$dir/public/$name"
-      printf '%s  %s\n' "$sum" "$dir/public/$name" | sha256sum --check --status
-    done < <(jq -er '.[]|[.Name,.SHA256]|@tsv' "$dir/assets.json")
-    ;;
   *) echo "unknown J8 publication stage" >&2; exit 2 ;;
 esac

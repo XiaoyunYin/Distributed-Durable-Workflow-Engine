@@ -8,15 +8,23 @@ out=$5
 predicate=$6
 mkdir -p "$out"
 predicate_type=https://github.com/XiaoyunYin/Distributed-Durable-Workflow-Engine/attestations/j8/sealed-build/v1
-jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" --arg workflow "$GITHUB_WORKFLOW_SHA" \
-  --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg tag "$J8_TAG" --slurpfile build "$images" '
+if [[ "$stage" == readback ]]; then
+  read -r source workflow run attempt < <(jq -er '[.CandidateSHA,.WorkflowSHA,.Run,.Attempt]|@tsv' "$7" | tr -d '\r')
+else
+  source=$GITHUB_SHA
+  workflow=$GITHUB_WORKFLOW_SHA
+  run=$GITHUB_RUN_ID
+  attempt=$GITHUB_RUN_ATTEMPT
+fi
+jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$source" --arg workflow "$workflow" \
+  --arg run "$run" --arg attempt "$attempt" --arg tag "$J8_TAG" --slurpfile build "$images" '
     .Release == {Repository:$repo,CandidateSHA:$source,WorkflowSHA:$workflow,Tag:$tag,Run:$run,Attempt:$attempt}
     and (.Build | del(.ArtifactID,.ManifestSHA256)) == ($build[0] | {Repository,CandidateSHA,WorkflowSHA,Tag,Run,Attempt})
   ' "$predicate" >/dev/null
 common=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/j8.yml"
-  --signer-digest "$GITHUB_WORKFLOW_SHA" --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+  --signer-digest "$workflow" --source-digest "$source" --source-ref refs/heads/main --deny-self-hosted-runners
   --predicate-type "$predicate_type")
-invocation="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+invocation="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
 for role in runtime worker; do
   image=$(jq -er --arg role "$role" '.Images[$role].Name' "$images")
   digest=$(jq -er --arg role "$role" '.Images[$role].Digest' "$images")
