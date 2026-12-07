@@ -8,8 +8,9 @@ Keep the report private while the maintainer investigates and coordinates
 disclosure.
 
 If the reporting button is unavailable, contact the repository owner privately
-for an alternate reporting channel. Avoid public issues, pull requests and
-discussion threads for vulnerability details.
+for an alternate reporting channel. If you need a private contact, open a
+public issue asking how to reach the maintainer privately. Keep all
+vulnerability details out of public issues, pull requests and discussion threads.
 
 The latest published software release is eligible for security fixes. Historical
 evidence releases and prereleases are provided for reproduction.
